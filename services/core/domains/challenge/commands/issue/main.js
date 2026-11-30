@@ -120,7 +120,7 @@ export default async ({
     account &&
     account.state.password &&
     // A missing password is a wrong password, not an error in the comparison.
-    (typeof payload.password != "string" ||
+    (!payload.password ||
       !(await deps.compare(payload.password, account.state.password)))
   )
     throw deps.badRequestError.message("This password is incorrect.");
