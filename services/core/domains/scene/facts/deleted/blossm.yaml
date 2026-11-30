@@ -44,3 +44,7 @@ testing:
 
 #don't change
 procedure: fact
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-scene-deleted@blossm-network-development.iam.gserviceaccount.com

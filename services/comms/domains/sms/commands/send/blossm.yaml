@@ -69,3 +69,16 @@ testing:
 
 #don't change
 procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-sms-send@blossm-network-development.iam.gserviceaccount.com
+
+# Granted to the runtime identity by the deployment.
+keys:
+  - ring: secrets-bucket
+    name: twilio-account-sid
+    use: decrypt
+  - ring: secrets-bucket
+    name: twilio-auth-token
+    use: decrypt

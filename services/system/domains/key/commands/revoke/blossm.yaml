@@ -79,3 +79,7 @@ testing:
 
 #don't change
 procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-key-revoke@blossm-network-development.iam.gserviceaccount.com

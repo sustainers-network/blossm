@@ -358,3 +358,16 @@ testing:
 
 #don't change
 procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-session-save@blossm-network-development.iam.gserviceaccount.com
+
+# Granted to the runtime identity by the deployment.
+keys:
+  - ring: email
+    name: address
+    use: encrypt
+  - ring: secrets-bucket
+    name: email-hmac-key
+    use: decrypt

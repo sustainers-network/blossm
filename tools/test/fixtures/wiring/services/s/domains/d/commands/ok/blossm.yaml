@@ -6,3 +6,5 @@ dependencies:
 devDependencies:
   dev-only-package: "*"
 procedure: command
+runtimeServiceAccounts:
+  development: ok@p.iam.gserviceaccount.com

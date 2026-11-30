@@ -6,3 +6,5 @@ commands:
   - name: elsewhere
     network: some.other.network
 procedure: command-gateway
+runtimeServiceAccounts:
+  development: gateway@p.iam.gserviceaccount.com

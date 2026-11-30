@@ -10,3 +10,7 @@ commands:
 
 #don't change
 procedure: command-gateway
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-challenge-gateway@blossm-network-development.iam.gserviceaccount.com

@@ -2,3 +2,5 @@ name: out-of-scope
 domain: w
 service: wallet
 procedure: command
+runtimeServiceAccounts:
+  development: a-name-longer-than-thirty-characters@p.iam.gserviceaccount.com

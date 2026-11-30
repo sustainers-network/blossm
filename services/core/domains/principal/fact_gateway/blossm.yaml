@@ -9,3 +9,7 @@ facts:
 
 #don't change
 procedure: fact-gateway
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-principal-fact-gateway@blossm-network-development.iam.gserviceaccount.com
