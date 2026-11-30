@@ -42,7 +42,9 @@ keys:
 From `@blossm/cli` `0.0.1964` the deployment then does the rest: it creates
 the account if it is missing and grants it the services it calls, the queues
 it enqueues to and the keys it declares. The first deploy of a new identity
-needs a deployer who holds `roles/iam.serviceAccountAdmin`. See
+needs a deployer who holds `roles/iam.serviceAccountAdmin`. So does the first
+deploy of a service that queues tasks: tasks are delivered as the service's
+own identity, and the deployer gives it leave to act as itself. See
 [Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/master/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
 
 Two kinds of access are **not** granted by a deployment and stay as one
@@ -144,7 +146,8 @@ cd services/core/domains/scene && blossm roles upload -e development
 Roles files exist for `core.account`, `core.group`, `core.scene` and
 `system.node`. The routes that require a privilege today, and so need the
 bucket, are `core.principal` `add-roles` and `remove-roles`, `core.scene`
-`delete`, `system.key` `create`, `system.connection` `open` and
+`delete`, `system.node` `verify`, `system.key` `create`, `revoke` and the
+`state` fact, `system.connection` `open` and
 `system.updates` `push`. Each gateway identity needs read on the bucket, which the
 deployment does not grant:
 
@@ -164,15 +167,14 @@ if another package happens to bring it along.
 
 `yarn check-wiring` fails a pull request that adds such an import, and
 `yarn check-imports` fails one that imports a name a package does not export.
-One known case remains and is listed in `tools/check_wiring.mjs`:
-`system.updates.create-token` imports `@blossm/uuid` without listing it.
+No known case remains.
 
 ## 5. Session gateway routes
 
-The session command gateway routes only `start`. When `save`, `terminate` or
-`change-scene` is deployed, add its route back to
-`services/core/domains/session/command_gateway/blossm.yaml` and redeploy the
-gateway.
+The session command gateway's source routes `start`, `save`, `terminate` and
+`change-scene`. Only `start` is deployed. Redeploy the gateway once the other
+three commands and what they call are deployed, see
+[SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md).
 
 ## 6. Environments
 
@@ -186,3 +188,18 @@ No PostgreSQL view-store adapter exists, and `config.yaml` has no
 `vendors.viewStore`, so view stores, projections and the view gateway cannot
 be generated yet. The view gateway is scoped to the `session` context: a view
 with another scope needs its own gateway.
+
+## 8. Rate limiting
+
+Nothing limits how fast a client may call a gateway until the environment has
+a load balancer with a Cloud Armor policy. `config.yaml` names one under
+`vendors.cloud.gcp.loadBalancers.<env>`; without an entry, gateways are mapped
+straight onto their services as before. The operator creates the shared parts
+once, see "Gateways behind a load balancer" in the
+[Toolbox README](https://github.com/blossm-network/toolbox#readme). Sign-in
+codes are limited per caller only behind it, see `services/core/RISKS.md`.
+
+## 9. Known risks
+
+Each service lists what it knowingly leaves open in its own `RISKS.md`:
+[core](../services/core/RISKS.md), [system](../services/system/RISKS.md).
