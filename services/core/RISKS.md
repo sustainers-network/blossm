@@ -22,10 +22,9 @@ it is closed.
   the session takes an account's principal. Nothing decides anything from
   `sub`; code that starts to would read the wrong principal.
 
-- **Logging out right after signing in or changing scene can answer 412.**
-  `terminate` writes a numbered event. The events `upgrade` and
-  `change-scene` write are queued, so for a moment the session's event count
-  is behind. Asking again succeeds.
+- **Two commands on one session at the same moment: one answers 412.**
+  Every session event is numbered, so the second to arrive is refused and
+  can be sent again. That is what stops two of them from both landing.
 - **`terminate` and `change-scene` skip the gateway's session checks.** They
   are routed with `protection: context` so that a session in a deleted scene
   can still leave it and log out. Each refuses a terminated session itself; a
