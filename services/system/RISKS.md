@@ -23,3 +23,17 @@ it is closed.
 - **After a key is replaced, its node can be refused for a while.** Toolbox
   keeps a node's connection token per network, not per key, so it can go on
   presenting the old key's token until that copy expires.
+
+## Node
+
+- **A node's verification never expires.** `node.verify` checks the DNS
+  record once. A domain that changes hands keeps its old node verified, and
+  that node keeps making keys, until someone removes it.
+- **A network name is kept as it was written.** `Example.com`, `example.com`
+  and `example.com.` can each be registered and each verify against the same
+  domain's DNS. Only that domain's owner can publish the proof for any of
+  them, so this gives nobody another's network.
+- **On a local network no DNS is asked.** With `NODE_ENV` set to `local`,
+  `node.verify` verifies any node that calls it.
+- **A node registered before verification existed** must verify before it
+  can make another key. Keys it already holds keep working.
