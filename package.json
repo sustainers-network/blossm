@@ -22,6 +22,7 @@
     "check-wiring": "node tools/check_wiring.mjs",
     "check-imports": "node tools/check_imports.mjs",
     "test-units": "node tools/test_units.mjs",
+    "deploy-all": "node tools/deploy_all.mjs",
     "test-tools": "node --test \"tools/test/*.test.mjs\""
   },
   "devDependencies": {
