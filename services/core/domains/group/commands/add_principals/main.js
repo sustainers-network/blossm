@@ -24,6 +24,13 @@ const groupRoles = async ({ principal, root, aggregateFn }) => {
 };
 
 export default async ({ context, payload, root, aggregateFn }) => {
+  // A member always holds a role. Validation lets an empty root or service
+  // through, and a network can't be empty.
+  if (payload.principals.some((p) => !p.roles.length || !p.root || !p.service))
+    throw deps.badRequestError.message(
+      "Each principal needs a root, a service, a network and a role."
+    );
+
   // The principals joining the group, and the members gaining a role in it.
   const principalsToAdd = [];
   const principalsToPromote = [];
