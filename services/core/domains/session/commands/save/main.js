@@ -48,6 +48,16 @@ const getEventsForPermissionsMerge = async ({
     })
   );
 
+  // Every role the account's principal takes over from the session principal.
+  const handedOver = sessionPrincipalAggregate
+    ? [
+        ...sessionPrincipalAggregate.state.roles.filter(
+          (role) => role.subject.domain != "group"
+        ),
+        ...sessionGroups.flatMap(({ roles }) => roles),
+      ]
+    : [];
+
   return {
     accountRoot,
     events: [
@@ -113,17 +123,19 @@ const getEventsForPermissionsMerge = async ({
             },
           },
         ]),
-      // The session principal gives up its roles for those groups.
-      ...(sessionGroups.some(({ roles }) => roles.length)
+      // The session principal gives up every role it hands over. Numbered from
+      // what the principal was when this was worked out: these events wait
+      // for the challenge to be answered, and if the principal has changed by
+      // then, this one is refused and none of the others are written.
+      ...(handedOver.length
         ? [
             {
               domain: "principal",
               service: process.env.SERVICE,
               action: "remove-roles",
               root: sessionPrincipalAggregate.root,
-              payload: {
-                roles: sessionGroups.flatMap(({ roles }) => roles),
-              },
+              correctNumber: sessionPrincipalAggregate.lastEventNumber + 1,
+              payload: { roles: handedOver },
             },
           ]
         : []),
