@@ -100,6 +100,25 @@ testing:
       context:
         domain: bogus
       code: 403
+    # A node that hasn't proven its network gets no key.
+    - pre:
+        - domain: node
+          service: system
+          root: some-unverified-node-root
+          action: register
+          payload:
+            network: some.unverified-network
+      payload:
+        name: some name
+        roles:
+          - NodeNetwork
+      context:
+        domain: node
+        node:
+          root: some-unverified-node-root
+          service: system
+          network: sustainers.network
+      code: 403
 
 #don't change
 procedure: command

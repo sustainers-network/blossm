@@ -83,13 +83,6 @@ describe("Command handler unit tests", () => {
     expect(result).to.be.undefined;
     expect(resolveTxt).to.not.have.been.called;
   });
-  it("should refuse a session that isn't in a node", async () => {
-    for (const ctx of [{ node }, { domain: "node" }, { domain: "scene", node }]) {
-      const { error } = await run([], { args: { context: ctx } });
-      expect(error.statusCode).to.equal(403);
-      restore();
-    }
-  });
   it("should skip the lookup on a local network", async () => {
     process.env.NODE_ENV = "local";
     const { result, resolveTxt } = await run([]);

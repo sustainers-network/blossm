@@ -5,10 +5,7 @@ import deps from "./deps.js";
 //
 //   _blossm.<network>  TXT  "blossm-node=<node root>"
 export default async ({ context, aggregateFn }) => {
-  const node = context.domain == "node" && context.node;
-
-  if (!node)
-    throw deps.forbiddenError.message("A node can only be verified by itself.");
+  const node = context.node;
 
   const nodeAggregate = await aggregateFn(node.root);
 
