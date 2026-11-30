@@ -1,20 +1,5 @@
 import deps from "./deps.js";
 
-// Context keys a token carries for itself. A scene's subject domain becomes a
-// context key, so it must never be one of these.
-const RESERVED = [
-  "session",
-  "device",
-  "principal",
-  "account",
-  "scene",
-  "domain",
-  "network",
-  "challenge",
-  "connection",
-  "key",
-];
-
 export default async ({ payload, context, claims, aggregateFn, queryAggregatesFn }) => {
   // Get aggregates for the principal, this session, and the context to be switched in to.
   const [sessionAggregate, sceneAggregate, principalGroupAggregates] = await Promise.all([
@@ -63,13 +48,6 @@ export default async ({ payload, context, claims, aggregateFn, queryAggregatesFn
   // Remove the old context domain.
   delete context[context.domain];
 
-  // Make sure the scene's subject can't replace a part of the session.
-  const subjectDomain = sceneAggregate.state.subject.domain;
-  if (RESERVED.includes(subjectDomain) || Object.hasOwn(context, subjectDomain))
-    throw deps.forbiddenError.message("This scene isn't accessible.", {
-      info: { scene: payload.scene },
-    });
-
   // Create a new token inheriting from the current session.
   const token = await deps.createJwt({
     options: {
@@ -80,6 +58,14 @@ export default async ({ payload, context, claims, aggregateFn, queryAggregatesFn
     },
     payload: {
       context: {
+        // Add the routing information of the new scene. It goes first, so
+        // everything below wins over it: a scene's subject can never replace
+        // the session, the principal or anything else the token holds.
+        [sceneAggregate.state.subject.domain]: {
+          root: sceneAggregate.state.subject.root,
+          service: sceneAggregate.state.subject.service,
+          network: sceneAggregate.state.subject.network,
+        },
         // Inherit the current session's context.
         ...context,
         // Add the scene.
@@ -90,13 +76,6 @@ export default async ({ payload, context, claims, aggregateFn, queryAggregatesFn
         },
         // Add the domain of the new scene.
         domain: sceneAggregate.state.subject.domain,
-
-        // Add the routing information of the new scene.
-        [sceneAggregate.state.subject.domain]: {
-          root: sceneAggregate.state.subject.root,
-          service: sceneAggregate.state.subject.service,
-          network: sceneAggregate.state.subject.network,
-        },
       },
     },
     signFn: (message) =>

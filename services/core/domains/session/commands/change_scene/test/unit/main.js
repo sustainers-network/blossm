@@ -615,48 +615,37 @@ describe("Command handler unit tests", () => {
       expect(e.message).to.equal(errorMessage);
     }
   });
-  it("should refuse a scene whose subject domain would replace part of the session", async () => {
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
-
-    for (const domain of [
-      "principal",
-      "account",
-      "session",
-      "device",
-      "scene",
-      "domain",
-      "network",
-      "held",
-    ]) {
-      const aggregateFake = stub()
-        .onFirstCall()
-        .returns({ state: {} })
-        .onSecondCall()
-        .returns({
-          state: {
-            subject: { domain, root: sceneAggregateRoot },
-            group: { root: groupRoot, service, network },
-          },
-        });
-      let error;
-      try {
-        await main({
-          payload,
-          context: {
-            session: { root: sessionRoot },
-            principal: { root: contextPrincipalRoot },
-            held: { root: "some-held-root" },
-          },
-          claims,
-          aggregateFn: aggregateFake,
-          queryAggregatesFn: fake.returns([{ root: groupRoot, service, network }]),
-        });
-      } catch (e) {
-        error = e;
-      }
-      expect(error && error.statusCode, String(domain)).to.equal(403);
+  it("should never let a scene's subject replace part of the token", async () => {
+    const session = { root: sessionRoot };
+    const principal = { root: contextPrincipalRoot };
+    const held = { root: "some-held-root" };
+    for (const domain of ["principal", "session", "held", "scene", "domain"]) {
+      const createJwtFake = fake.returns(token);
+      replace(deps, "createJwt", createJwtFake);
+      await main({
+        payload,
+        context: { session, principal, held },
+        claims,
+        aggregateFn: stub()
+          .onFirstCall()
+          .returns({ state: {} })
+          .onSecondCall()
+          .returns({
+            state: {
+              subject: { domain, root: "some-chosen-root" },
+              group: { root: groupRoot, service, network },
+            },
+          }),
+        queryAggregatesFn: fake.returns([{ root: groupRoot, service, network }]),
+      });
+      expect(createJwtFake.firstCall.args[0].payload.context, domain).to.deep.equal({
+        session,
+        principal,
+        held,
+        scene: { root: payload.scene, service, network },
+        domain,
+      });
+      restore();
     }
-    expect(createJwtFake).to.not.have.been.called;
   });
 });

@@ -196,38 +196,7 @@ testing:
         session:
           root: some-root
       code: 400
-    # 3. Should throw if the scene's subject would replace the session's principal.
-    - pre:
-        - domain: scene
-          service: core
-          root: some-principal-scene-root
-          action: register
-          payload:
-            subject:
-              domain: principal
-              root: some-victim-principal-root
-              service: core
-              network: local.network
-            group:
-              root: some-group-root
-              service: core
-              network: local.network
-      payload:
-        scene: some-principal-scene-root
-      claims:
-        iss: some-iss
-        aud: some-aud
-        exp: 20000
-      context:
-        # In the scene's group since step 0.
-        principal:
-          root: some-principal-root
-          service: some-principal-service
-          network: local.network
-        session:
-          root: some-root
-      code: 403
-    # 4. Should throw if the session has been terminated.
+    # 3. Should throw if the session has been terminated.
     - pre:
         # Make sure the session is terminated.
         - domain: session
