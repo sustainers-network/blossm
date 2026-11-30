@@ -14,6 +14,14 @@ it is closed.
   network can register a scene, since `scene.register` is not on a gateway.
   Putting it back on a gateway reopens this.
 
+- **An account merge is worked out when `save` is called and applied when
+  the code is answered**, up to three minutes later. A role or membership
+  taken from the session's principal inside that window is still handed to
+  the account's. Closing it means working the merge out at answer time.
+- **A token's `sub` stays the first principal the session had**, also after
+  the session takes an account's principal. Nothing decides anything from
+  `sub`; code that starts to would read the wrong principal.
+
 ## Scene
 
 - **Scenes can't be registered from outside.** `scene.register` is internal.
