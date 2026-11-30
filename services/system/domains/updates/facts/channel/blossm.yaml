@@ -57,6 +57,29 @@ testing:
       context:
         some: context
       code: 403
+    # A name that would add a second channel.
+    - query:
+        name: some-name,some-other-name
+        context: some-context
+        network: local.network
+      context:
+        some-context:
+          root: some-context-root
+          service: some-context-service
+          network: some-context-network
+      code: 403
+    # A key that would add a second channel.
+    - query:
+        name: some-name
+        key: some-key,some-other-key
+        context: some-context
+        network: local.network
+      context:
+        some-context:
+          root: some-context-root
+          service: some-context-service
+          network: some-context-network
+      code: 403
 
 #don't change
 procedure: fact

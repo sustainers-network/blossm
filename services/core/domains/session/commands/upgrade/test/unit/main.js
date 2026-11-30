@@ -72,6 +72,7 @@ describe("Command handler unit tests", () => {
     replace(deps, "createJwt", createJwtFake);
 
     const aggregateFake = fake.returns({
+      lastEventNumber: 4,
       state: { upgraded: false },
     });
 
@@ -86,6 +87,7 @@ describe("Command handler unit tests", () => {
       events: [
         {
           action: "upgrade",
+          correctNumber: 5,
           payload: {
             principal: {
               root: principalRoot,
@@ -152,6 +154,7 @@ describe("Command handler unit tests", () => {
     replace(deps, "createJwt", createJwtFake);
 
     const aggregateFake = fake.returns({
+      lastEventNumber: 4,
       state: { upgraded: false },
     });
 
@@ -166,6 +169,7 @@ describe("Command handler unit tests", () => {
       events: [
         {
           action: "upgrade",
+          correctNumber: 5,
           payload: {
             a: 1,
           },
@@ -220,6 +224,7 @@ describe("Command handler unit tests", () => {
     replace(deps, "createJwt", createJwtFake);
 
     const aggregateFake = fake.returns({
+      lastEventNumber: 4,
       state: { upgraded: false },
     });
 
@@ -239,6 +244,7 @@ describe("Command handler unit tests", () => {
       events: [
         {
           action: "upgrade",
+          correctNumber: 5,
           payload: {
             principal: {
               root: principalRoot,
@@ -307,6 +313,7 @@ describe("Command handler unit tests", () => {
     replace(deps, "createJwt", createJwtFake);
 
     const aggregateFake = fake.returns({
+      lastEventNumber: 4,
       state: { terminated: deps.stringDate() },
     });
 
@@ -326,6 +333,7 @@ describe("Command handler unit tests", () => {
     replace(deps, "createJwt", createJwtFake);
 
     const aggregateFake = fake.returns({
+      lastEventNumber: 4,
       state: { terminated: deps.stringDate() },
     });
 
@@ -361,6 +369,7 @@ describe("Command handler unit tests", () => {
     replace(deps, "createJwt", createJwtFake);
 
     const aggregateFake = fake.returns({
+      lastEventNumber: 4,
       state: { upgraded: false },
     });
 
