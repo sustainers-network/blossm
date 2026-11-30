@@ -34,7 +34,9 @@ dependencies:
   "grip": "*"
   "faas-grip": "*"
   "@blossm/gcp-secret": "*"
-  "@blossm/channel-name": "*"
+  # The first version that puts the network in the name and refuses parts
+  # it can't write unambiguously.
+  "@blossm/channel-name": ">=0.0.11"
   "@blossm/errors": "*"
 
 devDependencies:
