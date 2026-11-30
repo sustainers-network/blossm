@@ -25,23 +25,19 @@ const REQUEST_WINDOW = 15 * SECONDS_IN_MINUTE * 1000;
 // on a forwarding header as it came would otherwise let a caller be someone
 // new on every request, just by writing something new in front.
 const caller = (ip) => {
-  const address = String(ip).toLowerCase();
-  if (!isIP(address)) return undefined;
-  if (!isIPv6(address) || address.includes(".")) return address;
-  const [head, tail] = address.split("::");
+  if (!isIP(ip)) return undefined;
+  if (!isIPv6(ip)) return ip;
+  // Write out the groups that "::" stands for, then keep the first four.
+  const [head, tail] = ip.split("::");
   const before = head ? head.split(":") : [];
   const after = tail ? tail.split(":") : [];
-  const groups =
+  return (
     tail === undefined
       ? before
-      : [...before, ...Array(8 - before.length - after.length).fill("0"), ...after];
-  const network = groups
+      : [...before, ...Array(8 - before.length - after.length).fill("0"), ...after]
+  )
     .slice(0, 4)
-    .map((group) => group.replace(/^0+(?=.)/, ""))
     .join(":");
-  // Addresses under ::/64, such as an IPv4 one written in IPv6, are not one
-  // network.
-  return network == "0:0:0:0" ? address : network;
 };
 
 // Counts this request, and refuses it if a limit is reached.

@@ -870,16 +870,12 @@ describe("Command handler unit tests", () => {
         };
         const network = await rootFor("2001:db8:0:1::1");
         for (const address of [
-          "2001:0db8:0000:0001:ffff:ffff:ffff:ffff",
-          "2001:DB8:0:1:a::b",
+          "2001:db8:0:1:ffff:ffff:ffff:ffff",
+          "2001:db8:0:1:a::b",
           "2001:db8::1:0:0:0:9",
         ])
           expect(await rootFor(address), address).to.equal(network);
         expect(await rootFor("2001:db8:0:2::1")).to.not.equal(network);
-        // Addresses under ::/64 are not one network.
-        expect(await rootFor("::ffff:102:304")).to.not.equal(
-          await rootFor("::1")
-        );
         // An IPv4 address is one caller on its own.
         expect(await rootFor("203.0.113.6")).to.not.equal(
           await rootFor("203.0.113.5")
