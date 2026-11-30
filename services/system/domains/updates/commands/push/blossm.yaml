@@ -169,7 +169,7 @@ testing:
           root: some-node-root
           service: some-node-service
           network: some-node-network
-      code: 403
+      code: 400
     # A part that would name a second channel.
     - payload:
         name: some-name
