@@ -103,3 +103,7 @@ testing:
 
 #don't change
 procedure: view-store
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-sessions-view-store@blossm-network-development.iam.gserviceaccount.com

@@ -243,3 +243,16 @@ testing:
 
 #don't change
 procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-challenge-issue@blossm-network-development.iam.gserviceaccount.com
+
+# Granted to the runtime identity by the deployment.
+keys:
+  - ring: jwt
+    name: challenge
+    use: sign
+  - ring: secrets-bucket
+    name: email-hmac-key
+    use: decrypt

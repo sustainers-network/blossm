@@ -141,3 +141,7 @@ testing:
                 agent: some-agent
 #don't change
 procedure: projection
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-sessions-projection@blossm-network-development.iam.gserviceaccount.com

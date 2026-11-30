@@ -245,3 +245,7 @@ testing:
 
 #don't change
 procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-group-remove-principals@blossm-network-development.iam.gserviceaccount.com

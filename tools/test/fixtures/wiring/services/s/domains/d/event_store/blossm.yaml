@@ -6,3 +6,5 @@ actions:
 schema:
   kept: Number
 procedure: event-store
+runtimeServiceAccounts:
+  development: ok@p.iam.gserviceaccount.com

@@ -83,3 +83,7 @@ testing:
 
 #don't change
 procedure: fact
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-updates-channel@blossm-network-development.iam.gserviceaccount.com

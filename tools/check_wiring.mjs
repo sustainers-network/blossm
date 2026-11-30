@@ -193,6 +193,41 @@ export const check = (
         );
   }
 
+  // Every procedure runs as an identity of its own. Without one it deploys as
+  // config.yaml's default, and a shared one holds every sharer's access.
+  // Google caps the part before the @ at 30 characters.
+  const identities = new Map();
+  for (const p of procedures) {
+    if (p.error || !p.config.procedure) continue;
+    const accounts = Object.entries(p.config.runtimeServiceAccounts ?? {});
+    if (!accounts.length)
+      add(
+        "no-runtime-identity",
+        p.dir,
+        "blossm.yaml",
+        "blossm.yaml names no `runtimeServiceAccounts`"
+      );
+    for (const [env, account] of accounts) {
+      const id = String(account).split("@")[0];
+      const sharer = identities.get(`${env} ${account}`);
+      if (sharer)
+        add(
+          "shared-runtime-identity",
+          p.dir,
+          `${env}:${id}`,
+          `runs as ${id} in ${env}, and so does ${sharer}`
+        );
+      else identities.set(`${env} ${account}`, p.dir);
+      if (id.length > 30)
+        add(
+          "runtime-identity-too-long",
+          p.dir,
+          `${env}:${id}`,
+          `${id} is longer than the 30 characters Google allows`
+        );
+    }
+  }
+
   // b. every route of a gateway has a procedure behind it.
   const routes = [
     ["command-gateway", "commands", ["command"]],

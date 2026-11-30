@@ -213,3 +213,7 @@ testing:
 
 #don't change
 procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-scene-register@blossm-network-development.iam.gserviceaccount.com

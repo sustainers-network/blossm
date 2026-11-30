@@ -180,3 +180,7 @@ testing:
 
 #don't change
 procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-scene-delete@blossm-network-development.iam.gserviceaccount.com

@@ -67,3 +67,7 @@ testing:
 
 #don't change
 procedure: fact
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-principal-groups@blossm-network-development.iam.gserviceaccount.com

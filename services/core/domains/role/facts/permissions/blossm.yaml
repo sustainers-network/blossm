@@ -80,3 +80,7 @@ testing:
 
 #don't change
 procedure: fact
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-role-permissions@blossm-network-development.iam.gserviceaccount.com

@@ -123,3 +123,7 @@ testing:
 
 #don't change
 procedure: event-store
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-account@blossm-network-development.iam.gserviceaccount.com

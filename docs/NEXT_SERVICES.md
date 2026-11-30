@@ -12,7 +12,7 @@ page has been run yet.
 
 | Topic | Inherited README | This project | Still to do |
 | --- | --- | --- | --- |
-| Runtime identity | Every service runs as the project's default compute account, which holds invoker, storage and KMS roles for the whole project | One service account per service, named in the procedure's `blossm.yaml` | Name one in each procedure before its first deploy |
+| Runtime identity | Every service runs as the project's default compute account, which holds invoker, storage and KMS roles for the whole project | One service account per service, named in the procedure's `blossm.yaml` | An event store's identity needs its database grants before its first deploy, see below |
 | Secrets | A `secrets-bucket` key ring and a storage bucket, named in `config.yaml` | Not created | Create both, name the bucket, store the secrets |
 | Roles | A storage bucket for `roles.yaml` files, named in `config.yaml` | Not created | Create it, name it, upload the roles |
 | Dependencies | Each procedure lists its packages in `blossm.yaml` | Same | Some procedures import packages they do not list |
@@ -22,11 +22,10 @@ page has been run yet.
 `config.yaml` sets a default `runtimeServiceAccounts.development`. It is the
 session event store's own identity, `blossm-session`, which can read the
 database password and use the store's block keys. **A procedure deployed
-without its own identity runs with that access.** Four procedures name their
-own today: the `public-key` fact, the root fact gateway, the session `start`
-command and the session command gateway. The others do not.
-
-Before deploying a procedure, add to its `blossm.yaml`:
+without its own identity runs with that access.** So every procedure names
+its own in its `blossm.yaml`, and the keys it uses, and `yarn check-wiring`
+fails one that names none, shares one, or names one longer than Google's 30
+characters:
 
 ```yaml
 runtimeServiceAccounts:
@@ -36,8 +35,11 @@ runtimeServiceAccounts:
 keys:
   - ring: jwt
     name: access
-    use: verify
+    use: sign
 ```
+
+An event store is `blossm-<domain>`, a command gateway `blossm-<domain>-gateway`
+and a fact gateway `blossm-<domain>-fact-gateway`.
 
 From `@blossm/cli` `0.0.1964` the deployment then does the rest: it creates
 the account if it is missing and grants it the services it calls, the queues
@@ -46,6 +48,13 @@ needs a deployer who holds `roles/iam.serviceAccountAdmin`. So does the first
 deploy of a service that queues tasks: tasks are delivered as the service's
 own identity, and the deployer gives it leave to act as itself. See
 [Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/master/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
+
+A new event store's identity needs two grants before its first deploy, or its
+service cannot start: `roles/cloudsql.client` on the project and
+`roles/secretmanager.secretAccessor` on `blossm-postgres-password`, as in
+steps 1 and 8 of [DEVELOPMENT_SETUP.md](DEVELOPMENT_SETUP.md). A declared key
+must exist before the deploy that grants it: `jwt/challenge`, `jwt/updates`
+and `email/address` do not yet.
 
 Two kinds of access are **not** granted by a deployment and stay as one
 command per identity until the generator covers them: read access to the
