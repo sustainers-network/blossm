@@ -5,7 +5,6 @@ NodeAdmin:
     - system:node:delete
     - system:key:create
     - system:key:delete
-    - system:key:read
 
 NodeNetwork:
   title: Node Network

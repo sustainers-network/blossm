@@ -23,6 +23,12 @@ it is closed.
   earlier is refused by the gateways' key check on every strict route, from
   `@blossm/cli` `0.0.1966`. Gateways deployed with an older CLI let such a
   token pass routes with `privileges: none` until it expires, up to 90 days.
+- **A key's state is read only from inside this deployment.** The
+  `key.state` fact returns the stored hash of the secret, so it is on no
+  gateway: a node sees its secret once, in the answer to `key.create`.
+  Putting the fact on a gateway again would hand that hash to anyone the
+  route lets in. A gateway whose core network is another network has no way
+  to read it, so key sign-in there does not work.
 - **After a key is replaced, its node can be refused for a while.** Toolbox
   keeps a node's connection token per network, not per key, so it can go on
   presenting the old key's token until that copy expires.
