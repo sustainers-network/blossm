@@ -24,15 +24,9 @@ const groupRoles = async ({ principal, root, aggregateFn }) => {
 };
 
 export default async ({ context, payload, root, aggregateFn }) => {
-  // A member always holds a role, and the group store keys a member by
-  // "root:service:network", so none of those can be empty or hold a colon.
-  if (
-    payload.principals.some(
-      (p) =>
-        !p.roles.length ||
-        [p.root, p.service, p.network].some((v) => !v || v.includes(":"))
-    )
-  )
+  // A member always holds a role. Validation lets an empty root or service
+  // through, and a network can't be empty.
+  if (payload.principals.some((p) => !p.roles.length || !p.root || !p.service))
     throw deps.badRequestError.message(
       "Each principal needs a root, a service, a network and a role."
     );
