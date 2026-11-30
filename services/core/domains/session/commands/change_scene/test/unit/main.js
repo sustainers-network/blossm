@@ -86,7 +86,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
@@ -122,6 +122,7 @@ describe("Command handler unit tests", () => {
       events: [
         {
           action: "change-scene",
+          correctNumber: 5,
           payload: {
             scene: {
               root: newSceneRoot,
@@ -212,7 +213,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
@@ -253,6 +254,7 @@ describe("Command handler unit tests", () => {
       events: [
         {
           action: "change-scene",
+          correctNumber: 5,
           payload: {
             scene: {
               root: newSceneRoot,
@@ -350,7 +352,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
@@ -413,7 +415,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
@@ -462,7 +464,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
@@ -577,7 +579,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
@@ -613,6 +615,39 @@ describe("Command handler unit tests", () => {
       expect(2).to.equal(3);
     } catch (e) {
       expect(e.message).to.equal(errorMessage);
+    }
+  });
+  it("should never let a scene's subject replace part of the token", async () => {
+    const session = { root: sessionRoot };
+    const principal = { root: contextPrincipalRoot };
+    const held = { root: "some-held-root" };
+    for (const domain of ["principal", "session", "held", "scene", "domain"]) {
+      const createJwtFake = fake.returns(token);
+      replace(deps, "createJwt", createJwtFake);
+      await main({
+        payload,
+        context: { session, principal, held },
+        claims,
+        aggregateFn: stub()
+          .onFirstCall()
+          .returns({ state: {} })
+          .onSecondCall()
+          .returns({
+            state: {
+              subject: { domain, root: "some-chosen-root" },
+              group: { root: groupRoot, service, network },
+            },
+          }),
+        queryAggregatesFn: fake.returns([{ root: groupRoot, service, network }]),
+      });
+      expect(createJwtFake.firstCall.args[0].payload.context, domain).to.deep.equal({
+        session,
+        principal,
+        held,
+        scene: { root: payload.scene, service, network },
+        domain,
+      });
+      restore();
     }
   });
 });

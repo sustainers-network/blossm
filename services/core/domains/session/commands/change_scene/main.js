@@ -58,6 +58,14 @@ export default async ({ payload, context, claims, aggregateFn, queryAggregatesFn
     },
     payload: {
       context: {
+        // Add the routing information of the new scene. It goes first, so
+        // everything below wins over it: a scene's subject can never replace
+        // the session, the principal or anything else the token holds.
+        [sceneAggregate.state.subject.domain]: {
+          root: sceneAggregate.state.subject.root,
+          service: sceneAggregate.state.subject.service,
+          network: sceneAggregate.state.subject.network,
+        },
         // Inherit the current session's context.
         ...context,
         // Add the scene.
@@ -68,13 +76,6 @@ export default async ({ payload, context, claims, aggregateFn, queryAggregatesFn
         },
         // Add the domain of the new scene.
         domain: sceneAggregate.state.subject.domain,
-
-        // Add the routing information of the new scene.
-        [sceneAggregate.state.subject.domain]: {
-          root: sceneAggregate.state.subject.root,
-          service: sceneAggregate.state.subject.service,
-          network: sceneAggregate.state.subject.network,
-        },
       },
     },
     signFn: (message) =>
@@ -94,6 +95,9 @@ export default async ({ payload, context, claims, aggregateFn, queryAggregatesFn
       {
         action: "change-scene",
         root: context.session.root,
+        // Numbered, like every session event, so the session's count is
+        // never behind when the next command numbers its own.
+        correctNumber: sessionAggregate.lastEventNumber + 1,
         payload: {
           scene: {
             root: payload.scene,

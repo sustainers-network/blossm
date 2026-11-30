@@ -10,6 +10,7 @@ dependencies:
   "@blossm/uuid": "*"
   "@blossm/duration-consts": "*"
   "@blossm/datetime": "*"
+  "@blossm/errors": "*"
 
 devDependencies:
   "mocha": "^11.6.0"
@@ -48,6 +49,36 @@ testing:
             service:
             network:
       code: 200
+    # A session with no key can't open a connection.
+    - payload:
+        key: access
+      context:
+        principal:
+          root: some-principal-root
+          service: some-principal-service
+          network: some.principal-network
+        node:
+          root: some-node-root
+          service: some-node-service
+          network: some.node-network
+      code: 403
+    # Nor can a connection renew itself.
+    - payload:
+        key: access
+      context:
+        principal:
+          root: some-principal-root
+          service: some-principal-service
+          network: some.principal-network
+        key:
+          root: some-key-root
+          service: some-key-service
+          network: some.key-network
+        connection:
+          root: some-connection-root
+          service: some-connection-service
+          network: some.connection-network
+      code: 403
 
 #don't change
 procedure: command
