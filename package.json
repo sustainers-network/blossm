@@ -26,7 +26,7 @@
   },
   "devDependencies": {
     "@blossm/array-difference": "^0.0.11",
-    "@blossm/channel-name": "^0.0.10",
+    "@blossm/channel-name": "^0.0.11",
     "@blossm/command-post": ">=0.0.312",
     "@blossm/crypt": "^0.0.10",
     "@blossm/duration-consts": "^0.0.7",
@@ -64,7 +64,7 @@
     ]
   },
   "dependencies": {
-    "@blossm/cli": "0.0.1965",
+    "@blossm/cli": "0.0.1966",
     "global": "^4.4.0"
   }
 }

@@ -11,11 +11,6 @@ it is closed.
   or key must be letters, digits, `-` and `_`. A view keyed by something with
   a dot or a colon in it could not be subscribed to. Root ids and the names in
   this repository hold neither.
-- **`updates.push` only works with a `@blossm/channel-name` that takes a
-  network.** The channel's format and what it refuses live in that package.
-  With an older one installed the network is left out of the name and any
-  node could push to any channel. `blossm.yaml` still asks for `*`; it gets a
-  minimum version once the release exists.
 - **A subscriber and a publisher meet only if both spell the view's network
   the same way.** A view served from one network and subscribed to from
   another has not been tried.
@@ -25,9 +20,9 @@ it is closed.
 
 - **A revoked key's open connection is ended by the gateways, not here.**
   Revoking stops the key authenticating at once. A connection token it opened
-  earlier is refused by the gateways' key check (Toolbox, on every strict
-  route) once that Toolbox release is deployed. Before that, such a token
-  still passes routes with `privileges: none` until it expires, up to 90 days.
+  earlier is refused by the gateways' key check on every strict route, from
+  `@blossm/cli` `0.0.1966`. Gateways deployed with an older CLI let such a
+  token pass routes with `privileges: none` until it expires, up to 90 days.
 - **After a key is replaced, its node can be refused for a while.** Toolbox
   keeps a node's connection token per network, not per key, so it can go on
   presenting the old key's token until that copy expires.

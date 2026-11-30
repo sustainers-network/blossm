@@ -114,7 +114,7 @@ From the render evidence. The event store name matches the live service.
 Minimum version: `@blossm/cli` `0.0.1964`, with
 `@blossm/deploy-cli-template` `0.0.687` and `@blossm/merge-cli-template`
 `0.0.651` (Toolbox PR 174, release source `1941b149e`). The four services
-below were deployed with it. The repository now pins `0.0.1965`, which has
+below were deployed with it. The repository now pins `0.0.1966`, which has
 not built or deployed anything here yet. What each release added:
 
 | CLI | Adds |
@@ -123,12 +123,13 @@ not built or deployed anything here yet. What each release added:
 | `0.0.1963` | Public gateways turn the invoker check off instead of binding `allUsers`. |
 | `0.0.1964` | `blossm deploy` creates a missing runtime identity, and each build grants the service, queue and key access its procedure needs. |
 | `0.0.1965` | A command gateway's suite sends each command its first valid example payload, so the request reaches the command. A suite can now fail where a command's prerequisites, such as a secret, do not exist yet. Projections push to the `updates` domain in the `system` service. |
+| `0.0.1966` | Queued tasks and Scheduler jobs are delivered as the service's own identity, not a shared one; `blossm deploy` gives a service that queues leave to act as itself. Gateways refuse a token without the context a route is scoped to, and one that holds a revoked key. Caller tokens and key secrets stay out of internal URLs. Channel names carry their network. Commands get the caller's address as Google saw it. Token cookies are `SameSite=Lax`. An environment can put its gateways behind a load balancer. |
 
 The commands below use the operator's global `blossm`, and only that one.
 `npx --no-install blossm` would run this repository's older pinned copy.
 
 ```bash
-npm install -g @blossm/cli@0.0.1965
+npm install -g @blossm/cli@0.0.1966
 npm ls -g @blossm/cli
 command -v blossm
 ```
