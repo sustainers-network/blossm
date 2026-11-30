@@ -2,8 +2,8 @@ name: set-password
 domain: account
 service: core
 
-# This command must be issued from an account context
-# and requires core:account:update permission
+# This command must be issued from an account context. It needs no permission:
+# it only acts on the account in the caller's own token.
 contexts:
   - account
 
@@ -60,6 +60,48 @@ testing:
       context:
         account:
           root: some-account-root
+          service: some-service
+          network: some.network
+      code: 400
+
+    # Should return 400 for a password shorter than 8 bytes, on an account with none
+    - pre:
+        - domain: account
+          service: core
+          root: some-passwordless-account-root
+          action: register
+          payload:
+            email: some-other@email.com
+            principal:
+              root: some-other-principal
+              service: some-service
+              network: some.network
+      payload:
+        password: short
+      context:
+        account:
+          root: some-passwordless-account-root
+          service: some-service
+          network: some.network
+      code: 400
+
+    # Should return 400 for a password longer than 72 bytes, on an account with none
+    - pre:
+        - domain: account
+          service: core
+          root: some-passwordless-account-root
+          action: register
+          payload:
+            email: some-other@email.com
+            principal:
+              root: some-other-principal
+              service: some-service
+              network: some.network
+      payload:
+        password: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      context:
+        account:
+          root: some-passwordless-account-root
           service: some-service
           network: some.network
       code: 400
