@@ -220,6 +220,26 @@ testing:
         password: "some-password"
         email: some@otheremail.com
       code: 409
+    # 10. Should return 400, not 500, if the account has a password and none is sent.
+    - pre:
+        - domain: account
+          service: core
+          root: a-passworded-account-root
+          action: register
+          payload:
+            emailHmac:
+              type: hmac
+              secretKey: email-hmac-key
+              message: passworded@email.com
+            password: "#some-password"
+            principal:
+              root: a-passworded-principal
+              service: some-service
+              network: some.network
+      context: {}
+      payload:
+        email: passworded@email.com
+      code: 400
 
 #don't change
 procedure: command

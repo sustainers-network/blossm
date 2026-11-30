@@ -190,4 +190,20 @@ describe("Command handler unit tests", () => {
       })
     ).to.equal(400);
   });
+  it("should refuse a principal with no role or an empty part", async () => {
+    for (const principal of [
+      { ...outsider, roles: [] },
+      { ...outsider, root: "", roles: ["GroupMember"] },
+      { ...outsider, service: "", roles: ["GroupMember"] },
+    ])
+      for (const groupRoot of [root, undefined])
+        expect(
+          await statusCode({
+            payload: { principals: [principal] },
+            root: groupRoot,
+            context,
+            aggregateFn: stores(),
+          })
+        ).to.equal(400);
+  });
 });
