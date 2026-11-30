@@ -95,6 +95,9 @@ export default async ({ payload, context, claims, aggregateFn, queryAggregatesFn
       {
         action: "change-scene",
         root: context.session.root,
+        // Numbered, like every session event, so the session's count is
+        // never behind when the next command numbers its own.
+        correctNumber: sessionAggregate.lastEventNumber + 1,
         payload: {
           scene: {
             root: payload.scene,

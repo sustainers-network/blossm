@@ -86,7 +86,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
@@ -122,6 +122,7 @@ describe("Command handler unit tests", () => {
       events: [
         {
           action: "change-scene",
+          correctNumber: 5,
           payload: {
             scene: {
               root: newSceneRoot,
@@ -212,7 +213,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
@@ -253,6 +254,7 @@ describe("Command handler unit tests", () => {
       events: [
         {
           action: "change-scene",
+          correctNumber: 5,
           payload: {
             scene: {
               root: newSceneRoot,
@@ -350,7 +352,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
@@ -413,7 +415,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
@@ -462,7 +464,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
@@ -577,7 +579,7 @@ describe("Command handler unit tests", () => {
 
     const aggregateFake = stub()
       .onFirstCall()
-      .returns({ state: {} })
+      .returns({ state: {}, lastEventNumber: 4 })
       .onSecondCall()
       .returns({
         state: {
