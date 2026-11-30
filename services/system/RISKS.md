@@ -11,3 +11,15 @@ it is closed.
   or key must be letters, digits, `-` and `_`. A view keyed by something with
   a dot or a colon in it could not be subscribed to. Root ids and the names in
   this repository hold neither.
+
+## Key and connection
+
+- **A revoked key's open connection keeps working on some routes.** Revoking
+  stops the key authenticating at once and takes its role away, which gateways
+  notice within five minutes. But a connection token it opened earlier still
+  passes routes with `privileges: none` until it expires, up to 90 days.
+  Closing that needs a connection check in the Toolbox gateways, like the one
+  for terminated sessions.
+- **After a key is replaced, its node can be refused for a while.** Toolbox
+  keeps a node's connection token per network, not per key, so it can go on
+  presenting the old key's token until that copy expires.

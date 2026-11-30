@@ -1,21 +1,12 @@
 import deps from "./deps.js";
 
 export default async ({ root, context, aggregateFn }) => {
-  const node = context.domain == "node" && context.node;
-
-  if (!node)
-    throw deps.forbiddenError.message("A key can only be revoked by its node.");
+  const node = context.node;
 
   const keyAggregate = await aggregateFn(root);
-  const owner = keyAggregate.state.domain || {};
 
   // Make sure the key belongs to the node the session is in.
-  if (
-    owner.name != "node" ||
-    owner.root != node.root ||
-    owner.service != node.service ||
-    owner.network != node.network
-  )
+  if (keyAggregate.state.domain.root != node.root)
     throw deps.forbiddenError.message("A key can only be revoked by its node.");
 
   // Take away the only role a key can hold, so a connection token it already

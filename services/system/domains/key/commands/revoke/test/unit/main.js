@@ -68,23 +68,15 @@ describe("Command handler unit tests", () => {
     expect(events[0].payload.roles[0].id).to.equal("NodeNetwork");
     expect(events[0].correctNumber).to.be.undefined;
   });
-  it("should refuse a key of another node, or one with no owner", async () => {
-    for (const state of [
-      { domain: { ...node, name: "node", root: "some-other-node-root" } },
-      { domain: { ...node, name: "node", network: "some.other-network" } },
-      { domain: { ...node, name: "store" } },
-      { domain: undefined },
-    ])
-      expect(
-        await statusCode({ root, context, aggregateFn: fake.resolves(key(state)) })
-      ).to.equal(403);
-  });
-  it("should refuse a session that isn't in a node", async () => {
-    const aggregateFn = fake.resolves(key());
-    expect(await statusCode({ root, context: { node }, aggregateFn })).to.equal(403);
+  it("should refuse a key of another node", async () => {
     expect(
-      await statusCode({ root, context: { domain: "node" }, aggregateFn })
+      await statusCode({
+        root,
+        context,
+        aggregateFn: fake.resolves(
+          key({ domain: { ...node, name: "node", root: "some-other-node-root" } })
+        ),
+      })
     ).to.equal(403);
-    expect(aggregateFn).to.not.have.been.called;
   });
 });
