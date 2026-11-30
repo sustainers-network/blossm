@@ -10,6 +10,13 @@ deploy of any procedure not named in
 **The operator runs every gcloud and `blossm` command here.** Nothing on this
 page has been run yet.
 
+`yarn deploy-all --plan` lists every procedure in the order it has to be
+deployed, with what on this page still blocks each one. It reads only this
+repository. `yarn deploy-all` then deploys the ready ones in that order and
+stops at the first whose service does not come up as expected: a new ready
+revision, running as the procedure's own identity, with no error in its log,
+and for a gateway an answer on `/_check-in`. `--from <directory>` resumes.
+
 | Topic | Inherited README | This project | Still to do |
 | --- | --- | --- | --- |
 | Runtime identity | Every service runs as the project's default compute account, which holds invoker, storage and KMS roles for the whole project | One service account per service, named in the procedure's `blossm.yaml` | Name one in each procedure before its first deploy |

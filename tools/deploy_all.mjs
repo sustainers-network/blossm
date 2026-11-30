@@ -1,0 +1,298 @@
+// Deploys every procedure in dependency order, checking each one before the
+// next. Stops at the first that fails.
+//
+//   node tools/deploy_all.mjs --plan            the order and what blocks each; no cloud access
+//   node tools/deploy_all.mjs                   deploy every ready procedure
+//   node tools/deploy_all.mjs --dry-run         build and test each without deploying
+//   node tools/deploy_all.mjs --from <dir>      start at this procedure
+//   node tools/deploy_all.mjs -e <environment>  default: config.yaml's defaultEnv
+//
+// Anything but --plan runs `blossm deploy` and gcloud as the active gcloud
+// account.
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parse } from "yaml";
+// The CLI's own rules, at the versions the pinned @blossm/cli deploys with.
+import directCallees from "@blossm/merge-cli-template/src/direct_callees.js";
+import operationHash from "@blossm/operation-hash";
+import operationShortName from "@blossm/operation-short-name";
+import { loadProcedures, SOURCE_FILES } from "./check_wiring.mjs";
+import { OUT_OF_SCOPE } from "./gate.mjs";
+
+const REPO = fileURLToPath(new URL("..", import.meta.url));
+
+// A build pulls the images of what its tests run against, and grants access
+// on what its service calls, so those deploy first. Calls only go from a later
+// kind to an earlier or the same one, which `order` asserts. Deploying kind by
+// kind also puts the stores, facts and commands a gateway's suite signs in
+// with ahead of every gateway, without repeating the CLI's list of them.
+const KINDS = [
+  "event-store",
+  "view-store",
+  "fact",
+  "command",
+  "projection",
+  "view-composite",
+  "job",
+  "command-gateway",
+  "fact-gateway",
+  "view-gateway",
+];
+const VIEW_KINDS = [
+  "view-store",
+  "projection",
+  "view-composite",
+  "view-gateway",
+];
+const GATEWAY_ROUTES = {
+  "command-gateway": "commands",
+  "fact-gateway": "facts",
+  "view-gateway": "views",
+};
+
+const same = (a, b) =>
+  ["procedure", "name", "domain", "service", "context"].every(
+    (k) => (a[k] ?? null) == (b[k] ?? null)
+  );
+
+// Procedures in deploy order, each with `calls`: the procedures it needs
+// deployed first, and `missing`: callees that are not in this repository.
+export const order = (procedures, { coreIsOwn = true } = {}) => {
+  const rank = (p) => KINDS.indexOf(p.config.procedure);
+  const sorted = [...procedures].sort(
+    (a, b) => rank(a) - rank(b) || a.dir.localeCompare(b.dir)
+  );
+  for (const p of sorted) {
+    if (rank(p) < 0)
+      throw new Error(`${p.dir}: unknown procedure "${p.config.procedure}"`);
+    p.calls = [];
+    p.missing = [];
+    for (const callee of directCallees(p.config, { coreIsOwn })) {
+      const found = sorted.find((q) => same(q.config, callee));
+      if (!found) p.missing.push(Object.values(callee).join("."));
+      else if (rank(found) > rank(p))
+        throw new Error(
+          `${p.dir} calls ${found.dir}, a later kind. Reorder KINDS.`
+        );
+      else p.calls.push(found);
+    }
+  }
+  const out = [];
+  const visiting = new Set();
+  const visit = (p) => {
+    if (out.includes(p)) return;
+    if (visiting.has(p)) throw new Error(`${p.dir} depends on itself`);
+    visiting.add(p);
+    p.calls.forEach(visit);
+    visiting.delete(p);
+    out.push(p);
+  };
+  sorted.forEach(visit);
+  return out;
+};
+
+// The Cloud Run service name, as the CLI's caller bindings compute it.
+export const serviceName = (config, region) => {
+  const parts = [
+    config.name,
+    config.domain,
+    config.service,
+    config.context,
+    config.procedure,
+  ].filter(Boolean);
+  return `${region}-${operationShortName(parts)}-${operationHash(...parts)}`;
+};
+
+// Why a procedure cannot be deployed correctly yet. Call in deploy order: a
+// procedure is also blocked by a blocked callee.
+export const blockers = (p, { app, env, source }) => {
+  const gcp = app.vendors?.cloud?.gcp ?? {};
+  const out = [];
+  if (!p.config.runtimeServiceAccounts?.[env])
+    out.push("names no runtime identity of its own");
+  if (VIEW_KINDS.includes(p.config.procedure) && !app.vendors?.viewStore)
+    out.push("no view store is configured");
+  // ponytail: a text match on the call. Parse if a secret is ever read another way.
+  if (/\bsecret\(/.test(source) && !gcp.secretsBuckets?.[env])
+    out.push("reads a secret, and no secrets bucket is configured");
+  const routes = p.config[GATEWAY_ROUTES[p.config.procedure]] ?? [];
+  if (
+    routes.some((r) => Array.isArray(r.privileges)) &&
+    !gcp.rolesBuckets?.[env]
+  )
+    out.push(
+      "has a route that needs a privilege, and no roles bucket is configured"
+    );
+  for (const name of p.missing) out.push(`calls ${name}, which is not here`);
+  const waits = p.calls.filter((callee) => callee.blockers.length);
+  if (waits.length)
+    out.push(`waits for ${waits.map((callee) => callee.dir).join(", ")}`);
+  return out;
+};
+
+export const plan = (root, env) => {
+  const app = parse(fs.readFileSync(path.join(root, "config.yaml"), "utf8"));
+  env ??= app.defaultEnv;
+  const procedures = order(
+    loadProcedures(root).filter(
+      (p) =>
+        p.config.procedure &&
+        !OUT_OF_SCOPE.some((prefix) => p.dir.startsWith(prefix))
+    ),
+    // Without a core network of its own to call, this application is the core.
+    { coreIsOwn: !app.core }
+  );
+  for (const p of procedures) {
+    const source = SOURCE_FILES.map((f) => path.join(root, p.dir, f))
+      .filter((f) => fs.existsSync(f))
+      .map((f) => fs.readFileSync(f, "utf8"))
+      .join("\n");
+    p.blockers = blockers(p, { app, env, source });
+    p.region = p.config.region ?? app.vendors.cloud.gcp.defaults.region;
+    p.service = serviceName(p.config, p.region);
+    p.identity = p.config.runtimeServiceAccounts?.[env];
+  }
+  return { app, env, procedures };
+};
+
+const gcloud = (...args) =>
+  execFileSync("gcloud", [...args, "--format=json"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+const describe = (p, project) => {
+  try {
+    return JSON.parse(
+      gcloud(
+        "run",
+        "services",
+        "describe",
+        p.service,
+        `--region=${p.region}`,
+        `--project=${project}`
+      )
+    );
+  } catch (error) {
+    if (
+      /NOT_FOUND|could not be found|Cannot find service/i.test(
+        error.stderr ?? ""
+      )
+    )
+      return null;
+    throw error;
+  }
+};
+
+// What is wrong with the service after its deploy; empty when it looks right.
+const inspect = async (p, { project, urlId, before }) => {
+  const service = describe(p, project);
+  if (!service) return ["the service does not exist"];
+  const problems = [];
+  const { status, spec } = service;
+  const revision = status.latestCreatedRevisionName;
+  if (revision == before?.status.latestCreatedRevisionName)
+    problems.push(`no new revision: still ${revision}`);
+  if (status.latestReadyRevisionName != revision)
+    problems.push(`revision ${revision} is not ready`);
+  const ready = status.conditions?.find((c) => c.type == "Ready");
+  if (ready?.status != "True")
+    problems.push(`service is not ready: ${ready?.message ?? "no condition"}`);
+  if (spec.template.spec.serviceAccountName != p.identity)
+    problems.push(
+      `runs as ${spec.template.spec.serviceAccountName}, not ${p.identity}`
+    );
+  // Gateways answer without an invoker. The others only answer their callers,
+  // so for those the revision's own log is the evidence.
+  if (p.config.procedure in GATEWAY_ROUTES) {
+    const url = `https://${p.service}-${urlId}.${p.region}.run.app/_check-in`;
+    const { status: code } = await fetch(url);
+    if (code != 200) problems.push(`GET ${url} answered ${code}`);
+  }
+  const errors = JSON.parse(
+    gcloud(
+      "logging",
+      "read",
+      `resource.type="cloud_run_revision" AND resource.labels.revision_name="${revision}" AND severity>=ERROR`,
+      "--limit=3",
+      `--project=${project}`
+    )
+  );
+  for (const e of errors)
+    problems.push(
+      `logged an error: ${(
+        e.textPayload ?? JSON.stringify(e.jsonPayload ?? e.protoPayload?.status)
+      ).slice(0, 300)}`
+    );
+  return problems;
+};
+
+const main = async (argv) => {
+  const flag = (name) => argv.includes(name);
+  const value = (name) =>
+    argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined;
+  const { app, env, procedures } = plan(REPO, value("-e"));
+  const from = value("--from")?.replace(/\/$/, "");
+  const start = from ? procedures.findIndex((p) => p.dir == from) : 0;
+  if (start < 0) throw new Error(`--from ${from} is not a procedure`);
+
+  if (flag("--plan")) {
+    procedures.forEach((p, i) => {
+      console.log(
+        `${String(i + 1).padStart(2)}. ${
+          p.blockers.length ? "BLOCKED" : "ready  "
+        } ${p.dir}  (${p.service})`
+      );
+      for (const b of p.blockers) console.log(`      ${b}`);
+    });
+    const ready = procedures.filter((p) => !p.blockers.length).length;
+    console.log(
+      `\n${env}: ${ready} ready, ${
+        procedures.length - ready
+      } blocked. Left out: ${OUT_OF_SCOPE.join(", ")}`
+    );
+    return 0;
+  }
+
+  const project = app.vendors.cloud.gcp.projects[env];
+  const urlId = app.vendors.cloud.gcp.computeUrlIds[env];
+  const dry = flag("--dry-run");
+  const skipped = [];
+  for (const p of procedures.slice(start)) {
+    if (p.blockers.length) {
+      skipped.push(p.dir);
+      continue;
+    }
+    console.log(`\n== ${p.dir}  (${p.service})`);
+    const before = dry ? null : describe(p, project);
+    const { status } = spawnSync(
+      path.join(REPO, "node_modules/.bin/blossm"),
+      ["deploy", "-e", env, ...(dry ? ["--dry-run"] : [])],
+      { cwd: path.join(REPO, p.dir), stdio: "inherit" }
+    );
+    const problems =
+      status != 0
+        ? [`blossm deploy exited with ${status}`]
+        : dry
+        ? []
+        : await inspect(p, { project, urlId, before });
+    if (problems.length) {
+      for (const problem of problems) console.error(`FAIL ${problem}`);
+      console.error(
+        `\nStopped at ${p.dir}. Fix it, then: node tools/deploy_all.mjs --from ${p.dir}`
+      );
+      return 1;
+    }
+    console.log(`ok ${p.dir}`);
+  }
+  if (skipped.length)
+    console.log(
+      `\nNot deployed, blocked (see --plan):\n  ${skipped.join("\n  ")}`
+    );
+  return 0;
+};
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href)
+  process.exitCode = await main(process.argv.slice(2));
