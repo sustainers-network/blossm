@@ -73,6 +73,7 @@ const account = {
 
 const principalAggregate = {
   root: principalRoot,
+  lastEventNumber: 4,
   service: principalService,
   network: principalNetwork,
   state: {
@@ -93,6 +94,7 @@ const roleId = "some-group-role-id";
 
 const sessionPrincipalAggregate = {
   root: contextPrincipalRoot,
+  lastEventNumber: 4,
   service: contextPrincipalService,
   network: contextPrincipalNetwork,
   state: {
@@ -302,7 +304,13 @@ describe("Command handler unit tests", () => {
             domain: "principal",
             service,
             root: contextPrincipalRoot,
-            payload: { roles: [{
+            // Numbered from the principal as it was when saved.
+            correctNumber: 5,
+            payload: { roles: [
+                ...sessionPrincipalAggregate.state.roles.filter(
+                  (role) => role.subject.domain != "group"
+                ),
+                {
                   id: roleId,
                   subject: {
                     root: sessionPrincipalGroupRoot,
@@ -535,7 +543,15 @@ describe("Command handler unit tests", () => {
             domain: "principal",
             service,
             root: principalRoot,
-            payload: { roles: [{ id: "some-role-id", subject: { root: principalGroupRoot, domain: "group", service, network } }] },
+            correctNumber: 5,
+            payload: {
+              roles: [
+                ...principalAggregate.state.roles.filter(
+                  (role) => role.subject.domain != "group"
+                ),
+                { id: "some-role-id", subject: { root: principalGroupRoot, domain: "group", service, network } },
+              ],
+            },
           },
           {
             action: "remove-principals",
@@ -599,6 +615,17 @@ describe("Command handler unit tests", () => {
       domain: "principal",
       service,
       root: principalRoot,
+      payload: { roles: [sameIdRole] },
+    });
+    // The session principal gives the role up, numbered, also when it is in
+    // no group: that is what refuses the merge if the principal has changed
+    // by the time the challenge is answered.
+    expect(commandFnFake.lastCall.args[0].options.events[1]).to.deep.equal({
+      action: "remove-roles",
+      domain: "principal",
+      service,
+      root: contextPrincipalRoot,
+      correctNumber: 5,
       payload: { roles: [sameIdRole] },
     });
   });
