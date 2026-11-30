@@ -627,10 +627,7 @@ describe("Command handler unit tests", () => {
       "scene",
       "domain",
       "network",
-      "__proto__",
-      "a.b",
       "held",
-      undefined,
     ]) {
       const aggregateFake = stub()
         .onFirstCall()

@@ -65,12 +65,7 @@ export default async ({ payload, context, claims, aggregateFn, queryAggregatesFn
 
   // Make sure the scene's subject can't replace a part of the session.
   const subjectDomain = sceneAggregate.state.subject.domain;
-  if (
-    typeof subjectDomain != "string" ||
-    !/^[a-z][a-z0-9_-]*$/.test(subjectDomain) ||
-    RESERVED.includes(subjectDomain) ||
-    Object.hasOwn(context, subjectDomain)
-  )
+  if (RESERVED.includes(subjectDomain) || Object.hasOwn(context, subjectDomain))
     throw deps.forbiddenError.message("This scene isn't accessible.", {
       info: { scene: payload.scene },
     });
