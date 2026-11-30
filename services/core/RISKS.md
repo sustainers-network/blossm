@@ -44,6 +44,20 @@ it is closed.
   answers "This email isn't recognized." for an unknown email. Hiding that
   means answering unknown emails exactly as known ones, which changes sign-in
   and sign-up.
+- **Sign-in codes are limited per caller, and a caller is an address.**
+  One address gets five requests per email in fifteen minutes; an email gets
+  twenty from everyone together. Someone with four or more addresses can
+  still use up an email's twenty and lock its owner out for the window, have
+  it sent twenty codes, or try twenty passwords against it. A rate limit at
+  the edge is what bounds that.
+- **The per-caller limit only works behind a gateway that passes on one
+  address.** A gateway that passes on a whole forwarding header gives this
+  command a list, which it treats as no address: the limit is then five per
+  email from anyone, and one caller can lock an owner out.
+- **Callers that arrive through another network's gateway share that node's
+  address**, and so one caller count.
+- **Request counts are never removed.** There is one small aggregate per
+  email and per email and address pair.
 
 ## Account
 
