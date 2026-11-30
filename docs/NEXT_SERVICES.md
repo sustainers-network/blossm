@@ -146,8 +146,8 @@ cd services/core/domains/scene && blossm roles upload -e development
 Roles files exist for `core.account`, `core.group`, `core.scene` and
 `system.node`. The routes that require a privilege today, and so need the
 bucket, are `core.principal` `add-roles` and `remove-roles`, `core.scene`
-`delete`, `system.node` `verify`, `system.key` `create`, `revoke` and the
-`state` fact, `system.connection` `open` and
+`delete`, `system.node` `verify`, `system.key` `create` and `revoke`,
+`system.connection` `open` and
 `system.updates` `push`. Each gateway identity needs read on the bucket, which the
 deployment does not grant:
 
