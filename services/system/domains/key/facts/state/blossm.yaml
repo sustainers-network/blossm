@@ -2,6 +2,9 @@ name: state
 domain: key
 service: system
 
+dependencies:
+  "@blossm/errors": "*"
+
 testing:
   dependencies:
     - procedure: event-store
@@ -40,6 +43,23 @@ testing:
         network: some-network
     - root: some-other-root
       code: 404
+    # A revoked key authenticates nothing.
+    - pre:
+        - domain: key
+          service: system
+          root: some-revoked-key-root
+          action: create
+          payload:
+            secret: some-secret
+            network: some-network
+        - domain: key
+          service: system
+          root: some-revoked-key-root
+          action: revoke
+          payload:
+            revoked: 2020-01-01T00:00:00.000Z
+      root: some-revoked-key-root
+      code: 401
 
 #don't change
 procedure: fact
