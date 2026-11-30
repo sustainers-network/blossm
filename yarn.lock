@@ -43,13 +43,13 @@
     find-up "^7.0.0"
     yaml "^2.9.1"
 
-"@blossm/cli@0.0.1968":
-  version "0.0.1968"
-  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.1968.tgz#f09ef33d05aa4b013fed94777995ca05630881cc"
-  integrity sha512-DXXyUdmtKi7KXBSkCieI6w/WHfTZ3ixoesZRdRMr1IGD1MaVRDvzB1Dn6vnTkIviHE46jqwYb0yXX91EeCn+Hw==
+"@blossm/cli@0.0.1969":
+  version "0.0.1969"
+  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.1969.tgz#cd21c331b87f316c206252f98c8954f48f2be49e"
+  integrity sha512-d5klOItbf4kmsUxxPUxYpYEjS70DMpmKpF9juwsUIM67ddxJON89GMTW1RHOLfN3/lg5QDmoNjsgkTqD3ICddw==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
-    "@blossm/deploy-cli-template" "^0.0.690"
+    "@blossm/deploy-cli-template" "^0.0.691"
     "@blossm/execute-cli-template" "^0.0.81"
     "@blossm/gcp-queue" "^0.0.39"
     "@blossm/gcp-secret" "^0.0.66"
@@ -127,10 +127,10 @@
     moment "^2.31.0"
     moment-timezone "^0.6.5"
 
-"@blossm/deploy-cli-template@^0.0.690":
-  version "0.0.690"
-  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.690.tgz#084ae28a98e315c65a32564b2483aa3985b0cb56"
-  integrity sha512-NyYrZudh5P2idaMmoZIeSS0T1mHXnAgAisA3Hyj+HXDc7HjYiFGRgkjbAtmCkVGpSEU3s3UqgYvyJXNAMYQaIA==
+"@blossm/deploy-cli-template@^0.0.691":
+  version "0.0.691"
+  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.691.tgz#7612839aa380e772c090db2d4b902920f1ad2181"
+  integrity sha512-lnROJkQ7Ej+Y+xvo8lZfYfu1kB3jPmFgER1tHy9ABwVcVR6Q/bB53kTcGN5ROkXrsW37x3NUJslfV3Zf6gqiKA==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
     "@blossm/merge-cli-template" "^0.0.654"
