@@ -120,3 +120,10 @@ test("says what blocks a procedure", () => {
     []
   );
 });
+
+test("the fixtures stay out of a deployment's scan for procedures", async () => {
+  // `blossm deploy` reads every blossm.yaml in the repository and stops at one
+  // it cannot parse. It does not enter a directory that has a config.yaml.
+  const { existsSync } = await import("node:fs");
+  assert(existsSync(fileURLToPath(new URL("fixtures/config.yaml", import.meta.url))));
+});

@@ -1,0 +1,3 @@
+# Marks this directory as its own workspace, so `blossm deploy` does not read
+# the procedure files below as procedures of this repository. One of them is
+# broken on purpose, and the deployment's scan stops at any it cannot parse.
