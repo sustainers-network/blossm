@@ -44,3 +44,9 @@ it is closed.
   answer** from the `group.principals` fact.
 - **The `group.principals` fact treats a request with no context as
   internal.** That holds while its gateway route stays protected.
+
+## Principal
+
+- **Two scene admins who remove each other at the same moment can leave a
+  scene with no admin.** Each removal is checked against the state before the
+  other lands. An admin can't remove their own role, which is the only guard.

@@ -187,6 +187,27 @@ testing:
           network: some.network
       root: some-root
       code: 403
+    # 4. A caller in the scene who doesn't administer it, whatever the gateway last knew.
+    - payload:
+        roles:
+          - id: SceneViewer
+            subject:
+              root: some-scene-root
+              domain: scene
+              service: core
+              network: some.network
+      context:
+        network: some.network
+        scene:
+          root: some-scene-root
+          service: core
+          network: some.network
+        principal:
+          root: some-former-admin-root
+          service: core
+          network: some.network
+      root: some-root
+      code: 403
 
 #don't change
 
