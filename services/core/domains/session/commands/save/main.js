@@ -48,6 +48,16 @@ const getEventsForPermissionsMerge = async ({
     })
   );
 
+  // Every role the account's principal takes over from the session principal.
+  const handedOver = sessionPrincipalAggregate
+    ? [
+        ...sessionPrincipalAggregate.state.roles.filter(
+          (role) => role.subject.domain != "group"
+        ),
+        ...sessionGroups.flatMap(({ roles }) => roles),
+      ]
+    : [];
+
   return {
     accountRoot,
     events: [
@@ -113,17 +123,19 @@ const getEventsForPermissionsMerge = async ({
             },
           },
         ]),
-      // The session principal gives up its roles for those groups.
-      ...(sessionGroups.some(({ roles }) => roles.length)
+      // The session principal gives up every role it hands over. Numbered from
+      // what the principal was when this was worked out: these events wait
+      // for the challenge to be answered, and if the principal has changed by
+      // then, this one is refused and none of the others are written.
+      ...(handedOver.length
         ? [
             {
               domain: "principal",
               service: process.env.SERVICE,
               action: "remove-roles",
               root: sessionPrincipalAggregate.root,
-              payload: {
-                roles: sessionGroups.flatMap(({ roles }) => roles),
-              },
+              correctNumber: sessionPrincipalAggregate.lastEventNumber + 1,
+              payload: { roles: handedOver },
             },
           ]
         : []),
@@ -263,9 +275,8 @@ export default async ({
     }],
   });
 
-  // If the account has a password, make sure the matches the password passed in the payload.
-  if (account && account.state.password && !(await deps.compare(payload.password, account.state.password)))
-    throw deps.invalidArgumentError.message("This password isn't right.");
+  // The account's password is checked by the challenge issue command below,
+  // which counts each check against the email.
 
   // Don't log an event or issue a challange if
   // the context already has the account's principal.
@@ -342,10 +353,11 @@ export default async ({
           service: process.env.SERVICE,
           network: process.env.NETWORK,
         },
-        // If the context has a principal, it necessarily is the account's principal and doesn't need adding.
-        ...(!context.principal && {
-          principal,
-        }),
+        // The session continues as the account's principal. A session that
+        // starts with a principal of its own and is saved to an existing
+        // account hands that principal's roles to the account's, so keeping
+        // the old one would leave the session holding nothing.
+        ...(context.principal?.root != principal.root && { principal }),
       },
     },
   });

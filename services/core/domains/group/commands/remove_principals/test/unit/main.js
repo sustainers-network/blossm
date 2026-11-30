@@ -37,7 +37,10 @@ const stores = ({ networks = [network], roles = {} } = {}) => {
   return fake(async (aggregateRoot, { domain } = {}) =>
     domain == "principal"
       ? held[aggregateRoot] && { state: { roles: held[aggregateRoot] } }
-      : { state: { principals: [admin, otherAdmin, member], networks } }
+      : {
+          state: { principals: [admin, otherAdmin, member], networks },
+          lastEventNumber: 7,
+        }
   );
 };
 const run = (caller, principals, options) =>
@@ -54,7 +57,7 @@ const statusCode = async (...args) => {
     return e.statusCode;
   }
 };
-const removed = (principal, ids) => [
+const removed = (principal, ids = ["GroupAdmin", "GroupMember"]) => [
   {
     domain: "principal",
     service,
@@ -63,26 +66,32 @@ const removed = (principal, ids) => [
     root: principal.root,
     payload: { roles: ids.map((id) => role(id)) },
   },
-  { action: "remove-principals", root, payload: { principals: [principal] } },
+  // On the group's next event number, so concurrent removals can't both land.
+  {
+    action: "remove-principals",
+    root,
+    correctNumber: 8,
+    payload: { principals: [principal] },
+  },
 ];
 
 describe("Command handler unit tests", () => {
   afterEach(() => {
     restore();
   });
-  it("should let an admin remove a member, with only the member's roles for this group", async () => {
+  it("should let an admin remove a member, with every role for this group and no other", async () => {
     expect((await run(admin, [member])).events).to.deep.equal(
-      removed(member, ["GroupMember"])
+      removed(member)
     );
   });
   it("should let an admin remove another admin", async () => {
     expect((await run(admin, [otherAdmin])).events).to.deep.equal(
-      removed(otherAdmin, ["GroupAdmin", "GroupMember"])
+      removed(otherAdmin)
     );
   });
   it("should let a member leave", async () => {
     expect((await run(member, [member])).events).to.deep.equal(
-      removed(member, ["GroupMember"])
+      removed(member)
     );
   });
   it("should return nothing if the principal isn't in the group", async () => {

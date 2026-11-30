@@ -68,6 +68,12 @@ testing:
           action: register
           payload:
             network: some.node-network
+        - domain: node
+          service: system
+          root: some-node-root
+          action: verify
+          payload:
+            verified: 2020-01-01T00:00:00.000Z
       payload:
         name: some name
         roles:
@@ -93,6 +99,25 @@ testing:
           - NodeNetwork
       context:
         domain: bogus
+      code: 403
+    # A node that hasn't proven its network gets no key.
+    - pre:
+        - domain: node
+          service: system
+          root: some-unverified-node-root
+          action: register
+          payload:
+            network: some.unverified-network
+      payload:
+        name: some name
+        roles:
+          - NodeNetwork
+      context:
+        domain: node
+        node:
+          root: some-unverified-node-root
+          service: system
+          network: sustainers.network
       code: 403
 
 #don't change

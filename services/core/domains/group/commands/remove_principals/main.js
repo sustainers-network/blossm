@@ -55,18 +55,6 @@ export default async ({ context, payload, root, aggregateFn }) => {
   // If there are no principals to remove, return.
   if (!existingPrincipals.length) return;
 
-  // Get the roles that apply to this group for each principal.
-  const rolesByPrincipal = {};
-  await Promise.all(
-    existingPrincipals.map(async (principal) => {
-      rolesByPrincipal[principal.root] = await groupRoles({
-        principal,
-        root,
-        aggregateFn,
-      });
-    })
-  );
-
   return {
     events: [
       // Remove the roles that apply to this group from each principal being removed.
@@ -76,15 +64,29 @@ export default async ({ context, payload, root, aggregateFn }) => {
         network: process.env.NETWORK,
         action: "remove-roles",
         root: principal.root,
+        // Every role for this group, held or not: a role granted while this
+        // command runs would otherwise outlive the membership.
         payload: {
-          roles: rolesByPrincipal[principal.root],
+          roles: ["GroupAdmin", "GroupMember"].map((id) => ({
+            id,
+            subject: {
+              root,
+              domain: "group",
+              service: process.env.SERVICE,
+              network: process.env.NETWORK,
+            },
+          })),
         },
       })),
 
-      // Remove the principals from this group.
+      // Remove the principals from this group. The event has to land on the
+      // group's next number, so of two removals read from the same state only
+      // one is written, and the other writes nothing, roles included. Two
+      // admins can't remove each other at once.
       {
         action: "remove-principals",
         root,
+        correctNumber: groupAggregate.lastEventNumber + 1,
         payload: {
           principals: existingPrincipals.map((principal) => ({
             root: principal.root,

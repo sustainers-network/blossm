@@ -197,6 +197,49 @@ testing:
         email: yet@anotheremail.com
         password: some-bogus
       code: 400
+    # 6 to 8. The same email can request a challenge five times in fifteen minutes.
+    # Steps 3 and 4 were its first two.
+    - context: {}
+      payload:
+        password: "some-password"
+        email: some@otheremail.com
+      code: 202
+    - context: {}
+      payload:
+        password: "some-password"
+        email: some@otheremail.com
+      code: 202
+    - context: {}
+      payload:
+        password: "some-password"
+        email: some@otheremail.com
+      code: 202
+    # 9. Its sixth request is refused.
+    - context: {}
+      payload:
+        password: "some-password"
+        email: some@otheremail.com
+      code: 409
+    # 10. Should return 400, not 500, if the account has a password and none is sent.
+    - pre:
+        - domain: account
+          service: core
+          root: a-passworded-account-root
+          action: register
+          payload:
+            emailHmac:
+              type: hmac
+              secretKey: email-hmac-key
+              message: passworded@email.com
+            password: "#some-password"
+            principal:
+              root: a-passworded-principal
+              service: some-service
+              network: some.network
+      context: {}
+      payload:
+        email: passworded@email.com
+      code: 400
 
 #don't change
 procedure: command

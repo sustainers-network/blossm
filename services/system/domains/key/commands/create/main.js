@@ -17,6 +17,13 @@ export default async ({ payload, context, aggregateFn }) => {
     }),
   ]);
 
+  // A key carries the node's network into every token it earns, so the node
+  // has to have proven that network first. See the node verify command.
+  if (!nodeAggregate.state.verified)
+    throw deps.forbiddenError.message(
+      "This node's network hasn't been verified."
+    );
+
   const keyRoot = deps.uuid();
   const principalRoot = deps.uuid();
 
@@ -48,9 +55,11 @@ export default async ({ payload, context, aggregateFn }) => {
             domain: "key",
             root: keyRoot,
             service: process.env.SERVICE,
-            network: process.env.NETWORK
-          }
-        }
+            network: process.env.NETWORK,
+          },
+        },
+        // The key's own principal. Without a root the event would start a new one.
+        root: principalRoot,
       },
       {
         action: "create",

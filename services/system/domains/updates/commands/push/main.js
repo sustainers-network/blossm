@@ -1,7 +1,32 @@
 import deps from "./deps.js";
 
-// Internal requests will have no context.
-export default async ({ payload }) => {
+// The channel is built here, never taken from the caller. A request through
+// the gateway carries the context of a node's key, and can only reach channels
+// of the network that key was made for. Internal requests have no context and
+// belong to this network.
+//
+// The name's format has one owner, which refuses parts it can't write
+// unambiguously: a comma, a dot, a missing network. Those are the caller's
+// mistake.
+const channelFor = ({ payload, context }) => {
+  try {
+    return deps.channelName({
+      name: payload.name,
+      network: context ? context.network : process.env.NETWORK,
+      context: payload.context,
+      key: payload.key,
+      principal: payload.principal,
+    });
+  } catch (error) {
+    if (error instanceof TypeError)
+      throw deps.badRequestError.message("This channel isn't valid.");
+    throw error;
+  }
+};
+
+export default async ({ payload, context }) => {
+  const channel = channelFor({ payload, context });
+
   // Lazily set the environment variable.
   if (!process.env.GRIP_URL) {
     process.env.GRIP_URL = `${
@@ -12,7 +37,7 @@ export default async ({ payload }) => {
   }
 
   await deps.faasGrip.publish(
-    payload.channel,
+    channel,
     new deps.grip.HttpStreamFormat(
       // `event: update\ndata: ${JSON.stringify({
       //   ...(payload.view && { view: payload.view }),
