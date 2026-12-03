@@ -26,9 +26,10 @@ testing:
   validate:
     ok:
       - password: some-password
+    # Only the type is checked here. The length is checked by the handler,
+    # see the steps below.
     bad:
       - password: 123
-      - password: ""
 
   normalize:
     - payload:
