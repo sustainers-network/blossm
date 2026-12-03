@@ -46,7 +46,11 @@ describe("Command handler unit tests", () => {
   it("should return successfully", async () => {
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const createJwtFake = fake.returns(token);
     replace(deps, "createJwt", createJwtFake);
@@ -82,21 +86,17 @@ describe("Command handler unit tests", () => {
           },
         },
       },
-      signFn: match((fn) => {
-        const message = "some-message";
-        const response = fn(message);
-        return (
-          response == signature &&
-          signFake.calledWith({
-            message,
+      keyId: "some-key-version",
+      signFn: match(
+        (fn) =>
+          fn == signFake &&
+          signerFake.calledWith({
             ring: "jwt",
             key: "access",
             location: "global",
-            version: "1",
             project,
-          })
-        );
-      }),
+          }),
+      ),
     });
   });
   it("should throw correctly", async () => {

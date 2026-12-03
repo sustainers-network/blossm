@@ -9,7 +9,7 @@ import { badRequest } from "@blossm/errors";
 
 export default {
   createJwt,
-  sign: gcpKms.sign,
+  signer: gcpKms.signer,
   stringDate,
   fineTimestamp,
   stringFromDate,

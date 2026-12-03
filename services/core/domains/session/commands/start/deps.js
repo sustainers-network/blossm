@@ -4,6 +4,6 @@ import uuid from "@blossm/uuid";
 
 export default {
   createJwt,
-  sign: gcpKms.sign,
+  signer: gcpKms.signer,
   uuid,
 };

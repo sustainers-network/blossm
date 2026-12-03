@@ -87,3 +87,22 @@ it is closed.
 - **Two scene admins who remove each other at the same moment can leave a
   scene with no admin.** Each removal is checked against the state before the
   other lands. An admin can't remove their own role, which is the only guard.
+
+## Token signing keys
+
+- **Every enabled ML-DSA version of a token key is trusted.** A token names
+  the key version that signed it, and a gateway accepts any version that is
+  enabled. Whoever can add a version to `jwt/access`, `jwt/challenge` or
+  `jwt/updates` and sign with it can mint tokens, which is already true of
+  anyone who can sign with the current one. Keep signing and key
+  administration on those keys to the identities that need them.
+- **Disabling a key version takes up to five minutes to revoke its tokens.**
+  Signers and verifiers remember a key for five minutes. A token signed by a
+  version disabled a moment ago is still accepted until then.
+- **The `public-key` fact asks Cloud KMS for each version number it has not
+  seen in five minutes.** It is public, so anyone can make it ask for numbers
+  that name nothing. Each instance remembers 100 answers and version numbers
+  stop at six digits, so the cost is one cheap KMS read per request at worst.
+  It would matter if those reads met the project's KMS quota, which would
+  delay real verifications; a rate limit in front of the fact gateway closes
+  it.
