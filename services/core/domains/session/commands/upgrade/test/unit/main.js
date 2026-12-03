@@ -66,7 +66,11 @@ describe("Command handler unit tests", () => {
   it("should return successfully with sub in claims and principal in payload", async () => {
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const createJwtFake = fake.returns(token);
     replace(deps, "createJwt", createJwtFake);
@@ -128,27 +132,27 @@ describe("Command handler unit tests", () => {
           },
         },
       },
-      signFn: match((fn) => {
-        const message = "some-message";
-        const response = fn(message);
-        return (
-          response == signature &&
-          signFake.calledWith({
-            message,
+      keyId: "some-key-version",
+      signFn: match(
+        (fn) =>
+          fn == signFake &&
+          signerFake.calledWith({
             ring: "jwt",
             key: "access",
             location: "global",
-            version: "1",
             project,
-          })
-        );
-      }),
+          }),
+      ),
     });
   });
   it("should return successfully with sub in claims, no principal in payload", async () => {
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const createJwtFake = fake.returns(token);
     replace(deps, "createJwt", createJwtFake);
@@ -198,27 +202,27 @@ describe("Command handler unit tests", () => {
           a: 1,
         },
       },
-      signFn: match((fn) => {
-        const message = "some-message";
-        const response = fn(message);
-        return (
-          response == signature &&
-          signFake.calledWith({
-            message,
+      keyId: "some-key-version",
+      signFn: match(
+        (fn) =>
+          fn == signFake &&
+          signerFake.calledWith({
             ring: "jwt",
             key: "access",
             location: "global",
-            version: "1",
             project,
-          })
-        );
-      }),
+          }),
+      ),
     });
   });
   it("should return successfully with no sub in claims, network in context", async () => {
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const createJwtFake = fake.returns(token);
     replace(deps, "createJwt", createJwtFake);
@@ -287,27 +291,27 @@ describe("Command handler unit tests", () => {
           },
         },
       },
-      signFn: match((fn) => {
-        const message = "some-message";
-        const response = fn(message);
-        return (
-          response == signature &&
-          signFake.calledWith({
-            message,
+      keyId: "some-key-version",
+      signFn: match(
+        (fn) =>
+          fn == signFake &&
+          signerFake.calledWith({
             ring: "jwt",
             key: "access",
             location: "global",
-            version: "1",
             project,
-          })
-        );
-      }),
+          }),
+      ),
     });
   });
   it("should return empty if payload is empty", async () => {
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const createJwtFake = fake.returns(token);
     replace(deps, "createJwt", createJwtFake);
@@ -327,7 +331,11 @@ describe("Command handler unit tests", () => {
   it("should throw correctly if session terminated", async () => {
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const createJwtFake = fake.returns(token);
     replace(deps, "createJwt", createJwtFake);
@@ -362,7 +370,11 @@ describe("Command handler unit tests", () => {
   it("should throw correctly", async () => {
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const errorMessage = "some-error";
     const createJwtFake = fake.rejects(errorMessage);

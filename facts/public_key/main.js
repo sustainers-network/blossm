@@ -1,49 +1,18 @@
-import kms from "@google-cloud/kms";
+import deps from "./deps.js";
 
-let cache;
-
-const standardizedAlgorithm = (algorithm) => {
-  switch (algorithm) {
-    case "RSA_SIGN_PSS_2048_SHA256":
-    case "RSA_SIGN_PSS_3072_SHA256":
-    case "RSA_SIGN_PSS_4096_SHA256":
-    case "RSA_SIGN_PKCS1_2048_SHA256":
-    case "RSA_SIGN_PKCS1_3072_SHA256":
-    case "RSA_SIGN_PKCS1_4096_SHA256":
-      return "RS256";
-    case "RSA_SIGN_PSS_4096_SHA512":
-    case "RSA_SIGN_PKCS1_4096_SHA512":
-      return "RS512";
-    case "EC_SIGN_P256_SHA256":
-      return "ES256";
-    case "EC_SIGN_P384_SHA384":
-      return "ES384";
-    default:
-      return false;
-  }
-};
-
-export default async () => {
-  if (cache) return { response: cache };
-
-  const client = new kms.KeyManagementServiceClient();
-
-  const versionPath = client.cryptoKeyVersionPath(
-    process.env.GCP_PROJECT,
-    "global",
-    "jwt",
-    "access",
-    "1"
-  );
-
-  const [{ pem: newKey, algorithm: newAlgorithm }] = await client.getPublicKey({
-    name: versionPath,
+// The public key of one version of jwt/access, as PEM. A token names the
+// version that signed it, and a gateway on another network asks for it here.
+// A version that does not exist, is not enabled or is not ML-DSA is not found.
+export default async ({ query: { version } = {} }) => {
+  const key = await deps.publicKey({
+    ring: "jwt",
+    key: "access",
+    location: "global",
+    version,
+    project: process.env.GCP_PROJECT,
   });
 
-  cache = {
-    key: newKey,
-    algorithm: standardizedAlgorithm(newAlgorithm),
-  };
+  if (!key) throw deps.notFoundError.message("This key version isn't found.");
 
-  return { response: cache };
+  return { response: { key } };
 };

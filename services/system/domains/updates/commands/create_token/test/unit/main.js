@@ -30,7 +30,11 @@ describe("Command unit tests", () => {
 
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const token = "some-token";
     const createJwtFake = fake.returns(token);
@@ -49,20 +53,17 @@ describe("Command unit tests", () => {
       payload: {
         context,
       },
-      signFn: match((fn) => {
-        const message = "some-message";
-        const result = fn(message);
-        return (
-          signFake.calledWith({
-            message,
+      keyId: "some-key-version",
+      signFn: match(
+        (fn) =>
+          fn == signFake &&
+          signerFake.calledWith({
             ring: "jwt",
             key: "updates",
             location: "global",
-            version: "1",
             project,
-          }) && result == signature
-        );
-      }),
+          }),
+      ),
     });
   });
   it("should return successfully if current exp is less than one hour", async () => {
@@ -79,7 +80,11 @@ describe("Command unit tests", () => {
 
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const token = "some-token";
     const createJwtFake = fake.returns(token);
@@ -98,20 +103,17 @@ describe("Command unit tests", () => {
       payload: {
         context,
       },
-      signFn: match((fn) => {
-        const message = "some-message";
-        const result = fn(message);
-        return (
-          signFake.calledWith({
-            message,
+      keyId: "some-key-version",
+      signFn: match(
+        (fn) =>
+          fn == signFake &&
+          signerFake.calledWith({
             ring: "jwt",
             key: "updates",
             location: "global",
-            version: "1",
             project,
-          }) && result == signature
-        );
-      }),
+          }),
+      ),
     });
   });
 });

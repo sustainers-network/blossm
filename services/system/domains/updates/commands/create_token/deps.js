@@ -4,6 +4,6 @@ import { fineTimestamp } from "@blossm/datetime";
 
 export default {
   createJwt,
-  sign: gcpKms.sign,
+  signer: gcpKms.signer,
   fineTimestamp,
 };

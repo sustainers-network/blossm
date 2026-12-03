@@ -18,15 +18,13 @@ export default async ({ context, claims }) => ({
       payload: {
         context,
       },
-      signFn: (message) =>
-        deps.sign({
-          message,
-          ring: "jwt",
-          key: "updates",
-          location: "global",
-          version: "1",
-          project: process.env.GCP_PROJECT,
-        }),
+      // The newest enabled version of the key, named in the token.
+      ...(await deps.signer({
+        ring: "jwt",
+        key: "updates",
+        location: "global",
+        project: process.env.GCP_PROJECT,
+      })),
     }),
   },
 });

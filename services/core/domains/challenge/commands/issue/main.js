@@ -209,16 +209,13 @@ export default async ({
         },
       },
     },
-    signFn: (message) =>
-      // Sign the token with the challenge key.
-      deps.sign({
-        message,
-        ring: "jwt",
-        key: "challenge",
-        location: "global",
-        version: "1",
-        project: process.env.GCP_PROJECT,
-      }),
+    // The newest enabled version of the key, named in the token.
+    ...(await deps.signer({
+      ring: "jwt",
+      key: "challenge",
+      location: "global",
+      project: process.env.GCP_PROJECT,
+    })),
   });
 
   // Create a challenge code.

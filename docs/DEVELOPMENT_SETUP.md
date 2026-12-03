@@ -343,11 +343,13 @@ gcloud kms keys create private --keyring="$RING" --location=global \
   --project=blossm-network-development --account="$OPERATOR"
 
 gcloud kms keys create producer --keyring="$RING" --location=global \
-  --purpose=asymmetric-signing --default-algorithm=ec-sign-p256-sha256 \
+  --purpose=asymmetric-signing --default-algorithm=pq-sign-ml-dsa-65 \
   --project=blossm-network-development --account="$OPERATOR"
 ```
 
-The service signs with version 1 of `producer`.
+The service signs with the newest enabled ML-DSA version of `producer`, and
+each block carries the public key of the version that signed it. See
+[Signing keys](#signing-keys).
 
 ### 7. Build identity, for deployment
 
@@ -489,6 +491,70 @@ is present, the IAM policy has `executer` as its only invoker with no `allUsers`
 and the check-in attempt succeeds. Schema `core_session` with five tables should
 exist in database `blossm`. The first scheduled block at 05:00 exercises the KMS
 bindings. Only this evidence makes the service ready.
+
+## Signing keys
+
+Every signing key is ML-DSA-65 (`pq-sign-ml-dsa-65`), the NIST post-quantum
+signature: the `producer` key of each store, and `jwt/access`,
+`jwt/challenge` and `jwt/updates`. Nothing in the code names a key version.
+
+- A signer uses the newest enabled ML-DSA version of its key, looked up again
+  every five minutes. A token carries that version as `kid`.
+- A verifier fetches the public key of the version a token names. Any enabled
+  version of the key is trusted.
+- To rotate a key, add a version. Signers move to it within five minutes.
+  Nothing is redeployed. A running event store keeps the version it started
+  with until its next instance.
+- To revoke what a version signed, disable it. Verifiers stop accepting it
+  within five minutes.
+
+```bash
+# Rotate: add a version. It takes the key's default algorithm.
+gcloud kms keys versions create --key=access --keyring=jwt --location=global \
+  --project=blossm-network-development --account="$OPERATOR"
+
+# Revoke: disable a version.
+gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global \
+  --project=blossm-network-development --account="$OPERATOR"
+
+# Check: the newest ENABLED PQ_SIGN_ML_DSA_65 row is the one that signs.
+gcloud kms keys versions list --key=access --keyring=jwt --location=global \
+  --format="table(name.basename(),state,algorithm)" \
+  --project=blossm-network-development --account="$OPERATOR"
+```
+
+### Token keys
+
+The three token keys are created by the operator, once, in ring `jwt`. The
+deployment of each procedure that declares one grants its own access.
+
+```bash
+gcloud kms keyrings create jwt --location=global \
+  --project=blossm-network-development --account="$OPERATOR"
+
+for KEY in access challenge updates; do
+  gcloud kms keys create "$KEY" --keyring=jwt --location=global \
+    --purpose=asymmetric-signing --default-algorithm=pq-sign-ml-dsa-65 \
+    --project=blossm-network-development --account="$OPERATOR"
+done
+```
+
+### Moving a key made before ML-DSA
+
+A key created with an elliptic-curve algorithm keeps its name. Its default
+algorithm is changed, a version is added, and the old version is disabled.
+This was done in `blossm-network-development` for `jwt/access`, `jwt/updates`
+and the `producer` key of each store deployed before 2026-12-03.
+
+```bash
+gcloud kms keys update access --keyring=jwt --location=global \
+  --default-algorithm=pq-sign-ml-dsa-65 \
+  --project=blossm-network-development --account="$OPERATOR"
+gcloud kms keys versions create --key=access --keyring=jwt --location=global \
+  --project=blossm-network-development --account="$OPERATOR"
+gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global \
+  --project=blossm-network-development --account="$OPERATOR"
+```
 
 ## Not covered
 

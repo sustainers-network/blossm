@@ -10,7 +10,7 @@ import { moment, string as stringDate } from "@blossm/datetime";
 
 export default {
   createJwt,
-  sign: gcpKms.sign,
+  signer: gcpKms.signer,
   moment,
   hmacCreate: hmac.create,
   stringDate,

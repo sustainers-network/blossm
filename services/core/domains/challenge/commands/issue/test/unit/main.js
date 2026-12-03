@@ -89,7 +89,11 @@ describe("Command handler unit tests", () => {
 
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const createJwtFake = fake.returns(token);
     replace(deps, "createJwt", createJwtFake);
@@ -161,21 +165,17 @@ describe("Command handler unit tests", () => {
           challenge: { method: "email", root, service, network },
         },
       },
-      signFn: match((fn) => {
-        const message = "some-message";
-        const response = fn(message);
-        return (
-          response == signature &&
-          signFake.calledWith({
-            message,
+      keyId: "some-key-version",
+      signFn: match(
+        (fn) =>
+          fn == signFake &&
+          signerFake.calledWith({
             ring: "jwt",
             key: "challenge",
             location: "global",
-            version: "1",
             project,
-          })
-        );
-      }),
+          }),
+      ),
     });
     expect(randomIntFake).to.have.been.calledWith(6);
     expect(Math.abs(deps.moment().add(3, "m").toDate() - new Date())).to.equal(
@@ -213,7 +213,11 @@ describe("Command handler unit tests", () => {
 
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const createJwtFake = fake.returns(token);
     replace(deps, "createJwt", createJwtFake);
@@ -297,21 +301,17 @@ describe("Command handler unit tests", () => {
           challenge: { method: "email", root, service, network },
         },
       },
-      signFn: match((fn) => {
-        const message = "some-message";
-        const response = fn(message);
-        return (
-          response == signature &&
-          signFake.calledWith({
-            message,
+      keyId: "some-key-version",
+      signFn: match(
+        (fn) =>
+          fn == signFake &&
+          signerFake.calledWith({
             ring: "jwt",
             key: "challenge",
             location: "global",
-            version: "1",
             project,
-          })
-        );
-      }),
+          }),
+      ),
     });
     expect(randomIntFake).to.have.been.calledWith(6);
     expect(Math.abs(deps.moment().add(3, "m").toDate() - new Date())).to.equal(
@@ -349,7 +349,11 @@ describe("Command handler unit tests", () => {
 
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const createJwtFake = fake.returns(token);
     replace(deps, "createJwt", createJwtFake);
@@ -438,21 +442,17 @@ describe("Command handler unit tests", () => {
           challenge: { method: "email", root, service, network },
         },
       },
-      signFn: match((fn) => {
-        const message = "some-message";
-        const response = fn(message);
-        return (
-          response == signature &&
-          signFake.calledWith({
-            message,
+      keyId: "some-key-version",
+      signFn: match(
+        (fn) =>
+          fn == signFake &&
+          signerFake.calledWith({
             ring: "jwt",
             key: "challenge",
             location: "global",
-            version: "1",
             project,
-          })
-        );
-      }),
+          }),
+      ),
     });
     expect(randomIntFake).to.have.been.calledWith(6);
     expect(Math.abs(deps.moment().add(3, "m").toDate() - new Date())).to.equal(
@@ -485,7 +485,11 @@ describe("Command handler unit tests", () => {
 
     const signature = "some-signature";
     const signFake = fake.returns(signature);
-    replace(deps, "sign", signFake);
+    const signerFake = fake.resolves({
+      keyId: "some-key-version",
+      signFn: signFake,
+    });
+    replace(deps, "signer", signerFake);
 
     const createJwtFake = fake.returns(token);
     replace(deps, "createJwt", createJwtFake);
@@ -557,21 +561,17 @@ describe("Command handler unit tests", () => {
           challenge: { method: "email", root, service, network },
         },
       },
-      signFn: match((fn) => {
-        const message = "some-message";
-        const response = fn(message);
-        return (
-          response == signature &&
-          signFake.calledWith({
-            message,
+      keyId: "some-key-version",
+      signFn: match(
+        (fn) =>
+          fn == signFake &&
+          signerFake.calledWith({
             ring: "jwt",
             key: "challenge",
             location: "global",
-            version: "1",
             project,
-          })
-        );
-      }),
+          }),
+      ),
     });
     expect(randomIntFake).to.have.been.calledWith(6);
     expect(hashFake).to.have.been.calledWith(code.toString());
@@ -717,6 +717,7 @@ describe("Command handler unit tests", () => {
       replace(deps, "secret", fake.returns(hmacSecret));
       replace(deps, "hmacCreate", fake.returns(hmacEmail));
       replace(deps, "createJwt", fake.returns(token));
+      replace(deps, "signer", fake.resolves({}));
       replace(deps, "randomIntOfLength", fake.returns(code));
       replace(deps, "hash", fake.returns(hashedCode));
       // `aggregates` answers by root, for requests that count on two.
