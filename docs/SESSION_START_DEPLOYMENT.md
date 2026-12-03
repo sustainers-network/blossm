@@ -114,7 +114,7 @@ From the render evidence. The event store name matches the live service.
 Minimum version: `@blossm/cli` `0.0.1964`, with
 `@blossm/deploy-cli-template` `0.0.687` and `@blossm/merge-cli-template`
 `0.0.651` (Toolbox PR 174, release source `1941b149e`). The four services
-below were deployed with it. The repository now pins `0.0.1970`, which has
+below were deployed with it. The repository now pins `0.0.1971`, which has
 not built or deployed anything here yet. What each release added:
 
 | CLI | Adds |
@@ -128,12 +128,13 @@ not built or deployed anything here yet. What each release added:
 | `0.0.1968` | An event store with `indexes` can be built: its build test sends index pairs as JSON, as the store reads them. |
 | `0.0.1969` | A deployment that creates its runtime identity waits for the new account to be known before granting on it, where it could stop with "does not exist". |
 | `0.0.1970` | Tokens and blocks are signed with ML-DSA-65, the NIST post-quantum signature, by the newest enabled version of their key. A token names that version, so keys rotate without a deployment. The access token cookie is kept in parts, and a 401 clears it with its domain. |
+| `0.0.1971` | `vendors.cloud.gcp.cpu.<env>` sets the CPU of an environment's Cloud Run services. Under one CPU a service handles one request at a time. |
 
 The commands below use the operator's global `blossm`, and only that one.
 `npx --no-install blossm` would run this repository's older pinned copy.
 
 ```bash
-npm install -g @blossm/cli@0.0.1970
+npm install -g @blossm/cli@0.0.1971
 npm ls -g @blossm/cli
 command -v blossm
 ```

@@ -44,6 +44,12 @@ vendors:
         development: 1
       minInstances:
         development: 0
+      # Cloud Run counts each service's CPU times its most instances against a
+      # regional quota of 20 vCPU, and the default of one CPU each filled it at
+      # about twenty services. A quarter CPU fits all of them. The cost: each
+      # instance serves one request at a time. Raise it when the quota is.
+      cpu:
+        development: 0.25
       # No secrets or roles bucket exists yet. The deployed session start path
       # reads neither. Commands that read a secret and gateway routes that
       # require a privilege fail until these are named, see docs/NEXT_SERVICES.md.
