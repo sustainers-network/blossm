@@ -128,12 +128,14 @@ testing:
           service: some-service
           network: some.network
       code: 202
+      # The receipt names the account in this service, on the network the
+      # build runs under. A key with no value only has to be present.
       response:
         receipt:
           account:
             root: some-passwordless-account-root
-            service: some-service
-            network: some.network
+            service: core
+            network:
 
 #don't change
 procedure: command 
