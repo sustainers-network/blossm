@@ -107,30 +107,31 @@ testing:
           network: some.network
       code: 400
 
-    # Should return successfully if account doesn't have a password
+    # Should return successfully if account doesn't have a password. The steps
+    # share one store, so this uses the account that still has none.
     - pre:
         - domain: account
           service: core
-          root: some-account-root
+          root: some-passwordless-account-root
           action: register
           payload:
-            email: some@email.com
+            email: some-other@email.com
             principal:
-              root: some-principal
+              root: some-other-principal
               service: some-service
               network: some.network
       payload:
         password: new-password
       context:
         account:
-          root: some-account-root
+          root: some-passwordless-account-root
           service: some-service
           network: some.network
       code: 202
       response:
         receipt:
           account:
-            root: some-account-root
+            root: some-passwordless-account-root
             service: some-service
             network: some.network
 
