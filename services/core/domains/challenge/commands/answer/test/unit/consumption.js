@@ -4,7 +4,14 @@ import { fake, replace, restore, useFakeTimers } from "sinon";
 
 import main from "../../main.js";
 import deps from "../../deps.js";
-import handlers from "../../../../event_store/handlers.js";
+
+// What the challenge store does with the two events this command logs. The
+// build of a procedure holds only that procedure's files, so the store's own
+// handlers can't be imported here.
+const handlers = {
+  answer: (state, payload) => ({ ...state, ...payload }),
+  fail: (state) => ({ ...state, attempts: (state.attempts || 0) + 1 }),
+};
 
 const now = Date.parse("2026-10-23T12:00:00.000Z");
 const future = new Date(now + 60000).toISOString();

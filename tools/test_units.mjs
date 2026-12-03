@@ -30,6 +30,24 @@ for (const { dir } of loadProcedures(REPO)) {
     notRun++;
     continue;
   }
+  // A procedure's build holds only that procedure's files, so an import that
+  // reaches outside it passes here and stops the build.
+  // ponytail: reads static `from "./..."` imports only, the form every suite uses.
+  const outside = files.flatMap((file) =>
+    [...fs.readFileSync(path.join(REPO, file), "utf8").matchAll(/from\s+"(\.[^"]+)"/g)]
+      .map(([, target]) => path.join(path.dirname(file), target))
+      .filter((target) => !target.startsWith(dir + path.sep))
+      .map((target) => ({ file, target }))
+  );
+  if (outside.length) {
+    for (const { file, target } of outside)
+      findings.push({
+        key: `outside-import ${file} ${target}`,
+        path: file,
+        message: `${file}: imports ${target}, which is outside its procedure and absent from its build`,
+      });
+    continue;
+  }
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
     [MOCHA, ...files],
