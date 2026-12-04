@@ -11,6 +11,16 @@ commands:
     privileges:
       - delete
 
+# The build's test signs in with this node: a route scoped to a node refuses
+# a token that names none.
+testing:
+  context:
+    node:
+      root: some-node-root
+      service: system
+      # The network the build's test runs as: a role counts only within it.
+      network: local.network
+
 #don't change
 procedure: command-gateway
 

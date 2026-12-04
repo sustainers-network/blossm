@@ -8,6 +8,12 @@ commands:
     privileges: none
     key: challenge
 
+# The answer route verifies the challenge token itself.
+keys:
+  - ring: jwt
+    name: challenge
+    use: verify
+
 #don't change
 procedure: command-gateway
 

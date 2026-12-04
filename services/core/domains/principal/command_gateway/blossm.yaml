@@ -11,6 +11,16 @@ commands:
     privileges:
       - update
 
+# The build's test signs in with this scene: a route scoped to a scene refuses
+# a token that names none.
+testing:
+  context:
+    scene:
+      root: some-scene-root
+      service: core
+      # The network the build's test runs as: a role counts only within it.
+      network: local.network
+
 #don't change
 procedure: command-gateway
 
