@@ -44,12 +44,13 @@ vendors:
         development: 1
       minInstances:
         development: 0
-      # Cloud Run counts each service's CPU times its most instances against a
-      # regional quota of 20 vCPU, and the default of one CPU each filled it at
-      # about twenty services. A quarter CPU fits all of them. The cost: each
-      # instance serves one request at a time. Raise it when the quota is.
+      # CPU per instance. Cloud Run counts every service's CPU times its most
+      # instances against a regional quota, raised on 2026-12-04 from 20 vCPU to
+      # 3,000. One CPU is Cloud Run's default: an instance serves many requests
+      # at a time. It is stated here because Cloud Run keeps a service's last
+      # value, and these services were first deployed at a quarter CPU.
       cpu:
-        development: 0.25
+        development: 1
       # Created 2026-12-04, empty. What to store in each and who may read it:
       # docs/NEXT_SERVICES.md.
       secretsBuckets:
