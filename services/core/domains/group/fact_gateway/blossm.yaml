@@ -4,6 +4,9 @@ service: core
 facts:
   - name: principals
     privileges: none
+    # The group to list, as /principals/<root>. Without it the gateway
+    # refuses the request instead of asking the fact about no group.
+    root: true
 
 #don't change
 procedure: fact-gateway
