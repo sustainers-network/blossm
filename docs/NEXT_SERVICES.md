@@ -89,12 +89,12 @@ Procedures that read a secret, and so cannot work until it exists:
 | Secret | Read by |
 | --- | --- |
 | `email-hmac-key` | `core.challenge.issue`, `core.session.save` |
-| `smtp-password` | `comms.email.send-auth-code` |
+| `railgun-authenticator-password` | `comms.email.send-auth-code` |
 | `twilio-account-sid`, `twilio-auth-token` | `comms.sms.send` |
 | `fanout-realm-key` | `system.updates.push` |
 
-`smtp-password` is the password of the account the email command signs in to
-its SMTP relay as, see that command's README.
+The email command's own README names its secret `mailgun-api-key`, and the
+code reads `railgun-authenticator-password`. Settle the name before storing it.
 
 One-time setup, per environment:
 
@@ -221,5 +221,4 @@ codes are limited per caller only behind it, see `services/core/RISKS.md`.
 ## 9. Known risks
 
 Each service lists what it knowingly leaves open in its own `RISKS.md`:
-[core](../services/core/RISKS.md), [system](../services/system/RISKS.md),
-[comms](../services/comms/RISKS.md).
+[core](../services/core/RISKS.md), [system](../services/system/RISKS.md).

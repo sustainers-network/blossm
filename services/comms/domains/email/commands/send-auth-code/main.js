@@ -4,19 +4,18 @@ export default async ({ payload, context, generateRootFn }) => {
   const root = generateRootFn();
 
   let options;
-  // The domain mail is sent from. A relay only takes mail for its own domains.
-  let domain = context.network;
 
   if (process.env.NODE_ENV != "local") {
-    // Deployed, mail goes through the SMTP relay named in blossm.yaml.
-    domain = process.env.SMTP_FROM_DOMAIN;
+    // For production, use Mailgun
+    const mailgunApiKey = await deps.secret("railgun-authenticator-password");
+    
     options = {
-      host: process.env.SMTP_HOST,
+      host: "smtp.mailgun.org",
       port: 465,
       secure: true,
       auth: {
-        user: process.env.SMTP_USER,
-        pass: await deps.secret("smtp-password"),
+        user: "authenticator@dianet.work", // Your Mailgun domain
+        pass: mailgunApiKey,
       },
     };
   } else {
@@ -45,7 +44,7 @@ export default async ({ payload, context, generateRootFn }) => {
 
   const [info, encryptedTo] = await Promise.all([
     transporter.sendMail({
-      from: `"${context.network}" <${payload.from}@${domain}>`,
+      from: `"${context.network}" <${payload.from}@${context.network}>`,
       to: payload.to,
       subject: payload.subject,
       text: payload.message,
