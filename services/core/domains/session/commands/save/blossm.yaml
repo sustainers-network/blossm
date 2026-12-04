@@ -86,6 +86,19 @@ testing:
               root: some-sub
               service: some-service
               network: some.network
+        # A registered account's principal always exists: registering gives
+        # it its first role.
+        - domain: principal
+          service: core
+          root: some-sub
+          action: add-roles
+          payload:
+            roles:
+              - id: some-random-role
+                subject:
+                  root: some-random-root
+                  domain: some-random-domain
+                  service: some-random-service
       # Send the wrong password for the account's email.
       payload:
         email: some@accountemail.com
