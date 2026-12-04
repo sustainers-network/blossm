@@ -53,7 +53,8 @@ testing:
           service: system
           network: local.network
       code: 202
-    # 1. Nothing left to revoke.
+    # 1. Already revoked. The key isn't revoked again, but the role removal
+    # is sent again, so the command still accepts.
     - root: some-key-root
       context:
         domain: node
@@ -61,7 +62,7 @@ testing:
           root: some-node-root
           service: system
           network: local.network
-      code: 204
+      code: 202
     # 2. Another node's key.
     - root: some-key-root
       context:
