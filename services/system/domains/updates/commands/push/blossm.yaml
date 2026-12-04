@@ -138,6 +138,18 @@ testing:
         id: some-id
         trace: some-trace
 
+    # Optional parts that weren't sent arrive as empty objects.
+    - payload:
+        name: some-name
+        context: {}
+        principal: {}
+        type: update
+        id: some-id
+      normalized:
+        name: some-name
+        type: update
+        id: some-id
+
   steps:
     - payload:
         view:
