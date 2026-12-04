@@ -50,11 +50,12 @@ vendors:
       # instance serves one request at a time. Raise it when the quota is.
       cpu:
         development: 0.25
-      # No secrets or roles bucket exists yet. The deployed session start path
-      # reads neither. Commands that read a secret and gateway routes that
-      # require a privilege fail until these are named, see docs/NEXT_SERVICES.md.
-      secretsBuckets: {}
-      rolesBuckets: {}
+      # Created 2026-12-04, empty. What to store in each and who may read it:
+      # docs/NEXT_SERVICES.md.
+      secretsBuckets:
+        development: blossm-network-development-secrets
+      rolesBuckets:
+        development: blossm-network-development-roles
       defaults:
         region: us-east1
         timeout: 120s

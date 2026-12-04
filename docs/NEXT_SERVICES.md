@@ -7,8 +7,10 @@ and where this project deliberately differs from it. Read it before the first
 deploy of any procedure not named in
 [SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md).
 
-**The operator runs every gcloud and `blossm` command here.** Nothing on this
-page has been run yet.
+**The operator runs every gcloud and `blossm` command here.** Done on
+2026-12-04: the `secrets-bucket` and `email` key rings, the `email/address`
+key and both buckets exist, and `config.yaml` names the buckets. No secret is
+stored, no roles file is uploaded and no bucket read grant is made yet.
 
 `yarn deploy-all --plan` lists every procedure in the order it has to be
 deployed, with what on this page still blocks each one. It reads only this
@@ -20,8 +22,8 @@ and for a gateway an answer on `/_check-in`. `--from <directory>` resumes.
 | Topic | Inherited README | This project | Still to do |
 | --- | --- | --- | --- |
 | Runtime identity | Every service runs as the project's default compute account, which holds invoker, storage and KMS roles for the whole project | One service account per service, named in the procedure's `blossm.yaml` | The build identity's one-time leave to grant a store its database, see below |
-| Secrets | A `secrets-bucket` key ring and a storage bucket, named in `config.yaml` | Not created | Create both, name the bucket, store the secrets |
-| Roles | A storage bucket for `roles.yaml` files, named in `config.yaml` | Not created | Create it, name it, upload the roles |
+| Secrets | A `secrets-bucket` key ring and a storage bucket, named in `config.yaml` | Ring and bucket created and named, empty | Store the secrets, grant each reader |
+| Roles | A storage bucket for `roles.yaml` files, named in `config.yaml` | Bucket created and named, empty | Upload the roles, grant each gateway |
 | Dependencies | Each procedure lists its packages in `blossm.yaml` | Same | Some procedures import packages they do not list |
 
 ## 1. Runtime identity
@@ -61,8 +63,8 @@ the database: `roles/cloudsql.client` on the project and the password secret.
 The build identity needs leave to make those two grants, set up once per
 environment, see "What the build identity needs for a PostgreSQL store" in the
 [generator README](https://github.com/blossm-network/toolbox/blob/master/packages/cli/utils/merge_cli_template/README.md).
-A declared key must exist before the deploy that grants it: `jwt/challenge`,
-`jwt/updates` and `email/address` do not yet.
+A declared key must exist before the deploy that grants it. `jwt/access`,
+`jwt/challenge`, `jwt/updates` and `email/address` do.
 
 Two kinds of access are **not** granted by a deployment and stay as one
 command per identity until the generator covers them: read access to the
