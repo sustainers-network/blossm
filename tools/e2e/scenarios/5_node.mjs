@@ -1,0 +1,161 @@
+// Another network joining this one: an account holder registers a node for
+// it, proves the network is theirs, and the node's key then acts on its own.
+// This is the door every application built on this network comes through.
+import { signIn } from "../sign_in.mjs";
+
+export default async (world) => {
+  const { actor, step, expect, check, wait, nodeNetwork } = world;
+  const alice = actor("alice");
+  const notes = alice.state.notes;
+  // Held only for this run: a key's secret is shown once and never stored.
+  let key;
+  let connection;
+
+  await step("an account holder registers a node for their network", async () => {
+    await signIn(world, alice);
+    if (!notes.node) {
+      if (!nodeNetwork)
+        wait("a domain to register: pass --node-network <domain you control>");
+      const { receipt } = expect(
+        await alice.command("node.system", "register", {
+          network: nodeNetwork,
+        }),
+        202
+      );
+      notes.node = { ...receipt.node, registered: nodeNetwork };
+      notes.scene = receipt.scene;
+      alice.save();
+    }
+    // A later sign-in starts outside the node's scene.
+    if (alice.context().node?.root != notes.node.root)
+      expect(
+        await alice.command("session.core", "change-scene", {
+          scene: notes.scene.root,
+        }),
+        200,
+        202
+      );
+    check(
+      alice.context().node?.root == notes.node.root,
+      `the session is in ${JSON.stringify(alice.context().node)}`
+    );
+  });
+
+  await step("a key is refused until the network is proven", async () => {
+    if (notes.node.verified) return;
+    expect(
+      await alice.command("key.system", "create", {
+        name: "e2e-too-early",
+        roles: ["NodeNetwork"],
+      }),
+      403
+    );
+  });
+
+  await step("the network is proven through its DNS", async () => {
+    if (notes.node.verified) return;
+    const verified = await alice.command("node.system", "verify");
+    if (verified.status == 400 && verified.body.info?.record)
+      wait(
+        `a DNS record: ${verified.body.info.record} TXT "${verified.body.info.value}"`
+      );
+    expect(verified, 200, 202, 204);
+    notes.node.verified = true;
+    alice.save();
+  });
+
+  await step("the node makes a key", async () => {
+    const made = expect(
+      await alice.command("key.system", "create", {
+        name: `e2e-${Date.now()}`,
+        roles: ["NodeNetwork"],
+      }),
+      200,
+      202
+    );
+    check(made.root && made.secret, "no key root and secret came back");
+    key = made;
+  });
+
+  await step("the key opens a connection", async () => {
+    const opened = expect(
+      await alice.command(
+        "connection.system",
+        "open",
+        {},
+        { auth: { basic: `${key.root}:${key.secret}` } }
+      ),
+      200,
+      202
+    );
+    check(opened.token?.value, "no token came back");
+    connection = opened.token.value;
+  });
+
+  await step("a wrong secret opens nothing", async () => {
+    expect(
+      await alice.command(
+        "connection.system",
+        "open",
+        {},
+        { auth: { basic: `${key.root}:${key.secret.slice(0, -1)}x` } }
+      ),
+      401
+    );
+  });
+
+  await step("a connection cannot renew itself", async () => {
+    expect(
+      await alice.command(
+        "connection.system",
+        "open",
+        {},
+        { auth: { bearer: connection } }
+      ),
+      403
+    );
+  });
+
+  await step("the connection publishes an update", async () => {
+    expect(
+      await alice.command(
+        "updates.system",
+        "push",
+        { name: "e2e", type: "update", id: `e2e-${Date.now()}` },
+        { auth: { bearer: connection } }
+      ),
+      200,
+      202,
+      204
+    );
+  });
+
+  await step("the node revokes the key, and it stops working", async () => {
+    expect(
+      await alice.command("key.system", "revoke", {}, { root: key.root }),
+      200,
+      202,
+      204
+    );
+    expect(
+      await alice.command(
+        "connection.system",
+        "open",
+        {},
+        { auth: { basic: `${key.root}:${key.secret}` } }
+      ),
+      401,
+      403
+    );
+    expect(
+      await alice.command(
+        "updates.system",
+        "push",
+        { name: "e2e", type: "update", id: `e2e-${Date.now()}` },
+        { auth: { bearer: connection } }
+      ),
+      401,
+      403
+    );
+  });
+};

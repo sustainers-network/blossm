@@ -1,0 +1,43 @@
+// Signing in, as every scenario with an account does it. An actor who still
+// holds a working signed-in session is left as they are.
+const device = { type: "desktop", platform: "browser", agent: "blossm-e2e" };
+
+export const start = async ({ expect }, person) => {
+  person.state.cookies = {};
+  return expect(
+    await person.command("session.core", "start", { device }),
+    202
+  );
+};
+
+export const signedIn = async (person) =>
+  Boolean(person.context()?.account) &&
+  (await person.fact("principal.core", "roles")).status == 200;
+
+// Saves the session to the actor's address and returns once a challenge is
+// waiting for its code.
+export const save = async ({ expect, emailFor }, person) => {
+  const email = emailFor(person.name);
+  return expect(
+    await person.command("session.core", "save", {
+      email,
+      ...(person.state.notes.password && {
+        password: person.state.notes.password,
+      }),
+    }),
+    202
+  );
+};
+
+export const signIn = async (world, person) => {
+  if (await signedIn(person)) return;
+  await start(world, person);
+  await save(world, person);
+  const code = await world.ask(
+    `Code mailed to ${world.emailFor(person.name)}:`
+  );
+  world.expect(
+    await person.command("challenge.core", "answer", { code }),
+    202
+  );
+};
