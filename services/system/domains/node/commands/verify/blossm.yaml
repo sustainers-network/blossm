@@ -20,11 +20,30 @@ devDependencies:
 
 testing:
   steps:
-    # A session that isn't in a node. The other outcomes depend on DNS and are
-    # covered by the unit suite.
+    # The build runs as a local network, which has no DNS to ask, so the node
+    # is verified. The DNS outcomes are covered by the unit suite, and the
+    # build's own first check covers a session that isn't in a node.
+    # 0. A node is verified.
+    - pre:
+        - domain: node
+          service: system
+          root: some-node-root
+          action: register
+          payload:
+            network: some.node-network
+      context:
+        node:
+          root: some-node-root
+          service: system
+          network: local.network
+      code: 202
+    # 1. Nothing left to verify.
     - context:
-        domain: bogus
-      code: 403
+        node:
+          root: some-node-root
+          service: system
+          network: local.network
+      code: 204
 
 #don't change
 procedure: command
