@@ -43,13 +43,13 @@
     find-up "^7.0.0"
     yaml "^2.9.1"
 
-"@blossm/cli@0.0.1973":
-  version "0.0.1973"
-  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.1973.tgz#491235ac495c9e9c6b8f3ca1c85e3279c9b4e5c2"
-  integrity sha512-95TADmYlboOJvZCyoyZ+YBe7cQkLjZprwG/eFA3EQiwaBIE8CYW3fBAxZfAJSAM3AFZ8gIGNa/0AdNXf/4mQWA==
+"@blossm/cli@0.0.1975":
+  version "0.0.1975"
+  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.1975.tgz#9c12bb08773be4c52e7f5d5895d99f33c87ea757"
+  integrity sha512-XMFMmJJc6gkEK40tCZdYgFHDxO6NS7S1vycwAiw2vW3Kand/HYTOvY8QmkWz9Fl/EcmdyAt2Hepqo2IzKUIh2A==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
-    "@blossm/deploy-cli-template" "^0.0.694"
+    "@blossm/deploy-cli-template" "^0.0.695"
     "@blossm/execute-cli-template" "^0.0.81"
     "@blossm/gcp-queue" "^0.0.39"
     "@blossm/gcp-secret" "^0.0.67"
@@ -127,13 +127,13 @@
     moment "^2.31.0"
     moment-timezone "^0.6.5"
 
-"@blossm/deploy-cli-template@^0.0.694":
-  version "0.0.694"
-  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.694.tgz#7968a821259883bd38872740e12ac2cfbdd97a29"
-  integrity sha512-5KOgBKPHF3eCD4A9WQQLh5P1leUYQxKutqBhrIUnO4NBcZ4J6wGJ1VzZ5aZxiXj6QNem0u1y+cP5UvAXkn0Ubg==
+"@blossm/deploy-cli-template@^0.0.695":
+  version "0.0.695"
+  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.695.tgz#4304b83c27ce1e29f94db61df8f52c41d6261ecb"
+  integrity sha512-YqvEhGYc8wzeMb6Nh3K+VgbDvP3KbRsIaN0e92Jr43873v27vCmIdfPwFO092fMa5QqLEpVlB+xjioL8PPC/Gw==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
-    "@blossm/merge-cli-template" "^0.0.657"
+    "@blossm/merge-cli-template" "^0.0.658"
     "@blossm/normalize-cli" "^0.0.23"
     "@blossm/robo-say" "^0.0.12"
     "@blossm/test-cli-template" "^0.0.24"
@@ -283,10 +283,10 @@
   dependencies:
     "@blossm/gcp-log-transports" "^0.0.8"
 
-"@blossm/merge-cli-template@^0.0.657":
-  version "0.0.657"
-  resolved "https://registry.yarnpkg.com/@blossm/merge-cli-template/-/merge-cli-template-0.0.657.tgz#b4b35c392fffd6c1c1364d72c7669d565e859dbb"
-  integrity sha512-faiCWog0GPmGxyPbyjuYVYstUu9hnrYiBe1iz6uLDgWa4vhF05mlAs79pHGvS2Z8C1uMM9zDACCZvy8DcmwGgw==
+"@blossm/merge-cli-template@^0.0.658":
+  version "0.0.658"
+  resolved "https://registry.yarnpkg.com/@blossm/merge-cli-template/-/merge-cli-template-0.0.658.tgz#874f1d205527f0051cd4fc00e30d22008fc46a0b"
+  integrity sha512-swZBRBBQ+nuGusTaFBxbpnGWuZpCednMe8xg89JeYoeKs4ATXJoG5Ed4b/5Zq7V4cQn+fkm4tJNHEAR0H+m3lw==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
     "@blossm/node-external-token" "^0.0.207"
