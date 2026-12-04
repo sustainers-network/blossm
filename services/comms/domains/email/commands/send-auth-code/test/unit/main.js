@@ -30,13 +30,6 @@ process.env.SERVICE = service;
 process.env.NETWORK = network;
 process.env.GCP_PROJECT = project;
 
-const smtpHost = "some-smtp-host";
-const smtpUser = "some-smtp-user";
-const smtpFromDomain = "some-from-domain";
-process.env.SMTP_HOST = smtpHost;
-process.env.SMTP_USER = smtpUser;
-process.env.SMTP_FROM_DOMAIN = smtpFromDomain;
-
 const contextNetwork = "some-context-network";
 const context = {
   network: contextNetwork,
@@ -98,19 +91,21 @@ describe("Command handler unit tests", () => {
         },
       },
     });
-    expect(secretFake).to.have.been.calledWith("smtp-password");
+    expect(secretFake).to.have.been.calledWith(
+      "railgun-authenticator-password"
+    );
     expect(createTransportFake).to.have.been.calledWith({
-      host: smtpHost,
+      host: "smtp.mailgun.org",
       port: 465,
       secure: true,
       auth: {
-        user: smtpUser,
+        user: "authenticator@dianet.work",
         pass: secret,
       },
     });
     expect(verifyFake).to.have.been.calledOnce;
     expect(sendMailFake).to.have.been.calledWith({
-      from: `"${contextNetwork}" <${from}@${smtpFromDomain}>`,
+      from: `"${contextNetwork}" <${from}@${contextNetwork}>`,
       to,
       subject,
       text: message,
