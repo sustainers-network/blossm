@@ -28,7 +28,7 @@ view again. See [the system service's risks](../services/system/RISKS.md).
 | Piece | Where |
 | --- | --- |
 | VM startup script, with both images pinned by digest | [`infra/pushpin/startup.sh`](../infra/pushpin/startup.sh) |
-| Proof that the pinned image does what the service relies on | `node infra/pushpin/prove.mjs` (needs Docker) |
+| Proof that the pinned image holds, publishes and reaches a TLS origin | `node infra/pushpin/prove.mjs` (needs Docker) |
 | Publish address and the command's network | `env` and `vpcEgress` in [`push/blossm.yaml`](../services/system/domains/updates/commands/push/blossm.yaml) |
 | Headers that make Pushpin hold a stream | [`channel/main.js`](../services/system/domains/updates/facts/channel/main.js) |
 
