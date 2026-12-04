@@ -1,42 +1,30 @@
 import * as chai from "chai";
-import chaiDateTime from "chai-datetime";
 import sinonChai from "sinon-chai";
 import { restore, fake, replace } from "sinon";
 
 import deps from "../../deps.js";
 import main from "../../main.js";
 
-chai.use(chaiDateTime);
 chai.use(sinonChai);
 const { expect } = chai;
 
-const fanoutRealmId = "some-fanout-realm-id";
-
-process.env.FANOUT_REALM_ID = fanoutRealmId;
+const publishUrl = "http://some-pushpin/publish/";
+process.env.PUSHPIN_PUBLISH_URL = publishUrl;
 
 const view = { a: 1 };
 const channel = "some-channel";
-const node = "some-node";
 const type = "some-type";
 const id = "some-id";
 const trace = "some-trace";
-const connection = "some-connection";
-const key = "some-key";
 const network = "some.node-network";
 const context = {
   network,
-  node,
-  connection,
-  key,
+  node: "some-node",
+  connection: "some-connection",
+  key: "some-key",
 };
 const name = "some-name";
-const payload = {
-  view,
-  name,
-  type,
-  id,
-  trace,
-};
+const payload = { view, name, type, id, trace };
 const ownNetwork = "some.own-network";
 process.env.NETWORK = ownNetwork;
 // Stands in for the published package, which builds the same string.
@@ -45,156 +33,68 @@ const channelNameFake = () => {
   replace(deps, "channelName", channelName);
   return channelName;
 };
-
-const secret = "some-secret";
+const postFake = (statusCode = 200) => {
+  const post = fake.resolves({ statusCode });
+  replace(deps, "post", post);
+  return post;
+};
+// What Pushpin is asked to write to every stream held on the channel.
+const published = (data) => ({
+  body: {
+    items: [
+      {
+        channel,
+        formats: {
+          "http-stream": { content: `data: ${JSON.stringify(data)}\n\n` },
+        },
+      },
+    ],
+  },
+  timeout: 5000,
+});
 
 describe("Command handler unit tests", () => {
-  beforeEach(() => {
-    delete process.env.GRIP_URL;
-    delete process.env.NODE_ENV;
-  });
   afterEach(() => {
     restore();
   });
-  it("should return successfully", async () => {
-    const secretFake = fake.returns(secret);
-    replace(deps, "secret", secretFake);
-
-    const stream = function () {};
-    const streamResult = "some-stream";
-    stream.prototype.constructor = streamResult;
-    const httpStreamFormatFake = fake.returns(streamResult);
-    replace(deps, "grip", {
-      HttpStreamFormat: httpStreamFormatFake,
-    });
-
-    const publishFake = fake();
-    replace(deps, "faasGrip", {
-      publish: publishFake,
-    });
-
+  it("should publish to the caller's network", async () => {
+    const post = postFake();
     const channelName = channelNameFake();
-    expect(process.env.GRIP_URL).to.not.exist;
     const result = await main({ payload, context });
     // The channel is in the caller's network, whatever the payload says.
     expect(channelName).to.have.been.calledWithMatch({ name, network });
-    expect(secretFake).to.have.been.calledWith("fanout-realm-key");
-    expect(process.env.GRIP_URL).to.equal(
-      `https://api.fanout.io/realm/${fanoutRealmId}?iss=${fanoutRealmId}&key=base64:${secret}`
+    expect(post).to.have.been.calledOnceWith(
+      publishUrl,
+      published({ view, id, trace, type })
     );
-    expect(httpStreamFormatFake).to.have.been.calledWith(
-      // `event: update\ndata: ${JSON.stringify({
-      //   view,
-      //   id,
-      //   trace,
-      //   type,
-      // })}\n\n`
-      `data: ${JSON.stringify({
-        view,
-        id,
-        trace,
-        type,
-      })}\n\n`
-    );
-    expect(publishFake).to.have.been.calledWith(channel, stream.prototype);
     expect(result).to.deep.equal();
-    await main({ payload, context });
-    expect(secretFake).to.have.been.calledOnce;
   });
-  it("should return successfully with no context and no view", async () => {
-    const secretFake = fake.returns(secret);
-    replace(deps, "secret", secretFake);
-
-    const stream = function () {};
-    const streamResult = "some-stream";
-    stream.prototype.constructor = streamResult;
-    const httpStreamFormatFake = fake.returns(streamResult);
-    replace(deps, "grip", {
-      HttpStreamFormat: httpStreamFormatFake,
-    });
-
-    const publishFake = fake();
-    replace(deps, "faasGrip", {
-      publish: publishFake,
-    });
-
+  it("should publish with no context and no view", async () => {
+    const post = postFake();
     const channelName = channelNameFake();
-    expect(process.env.GRIP_URL).to.not.exist;
-    const result = await main({
-      payload: {
-        name,
-        type,
-        id,
-        trace,
-      },
-    });
-    expect(secretFake).to.have.been.calledWith("fanout-realm-key");
-    expect(process.env.GRIP_URL).to.equal(
-      `https://api.fanout.io/realm/${fanoutRealmId}?iss=${fanoutRealmId}&key=base64:${secret}`
-    );
-    expect(httpStreamFormatFake).to.have.been.calledWith(
-      // `event: update\ndata: ${JSON.stringify({
-      //   id,
-      //   trace,
-      //   type,
-      // })}\n\n`
-      `data: ${JSON.stringify({
-        id,
-        trace,
-        type,
-      })}\n\n`
-    );
-    expect(publishFake).to.have.been.calledWith(channel, stream.prototype);
+    await main({ payload: { name, type, id, trace } });
     // An internal request belongs to this network.
-    expect(channelName).to.have.been.calledWithMatch({ name, network: ownNetwork });
-    expect(result).to.deep.equal();
-    await main({ payload, context });
-    expect(secretFake).to.have.been.calledOnce;
+    expect(channelName).to.have.been.calledWithMatch({
+      name,
+      network: ownNetwork,
+    });
+    expect(post).to.have.been.calledOnceWith(
+      publishUrl,
+      published({ id, trace, type })
+    );
   });
-  it("should return successfully in local env", async () => {
-    const secretFake = fake.returns(secret);
-    replace(deps, "secret", secretFake);
-
-    const stream = function () {};
-    const streamResult = "some-stream";
-    stream.prototype.constructor = streamResult;
-    const httpStreamFormatFake = fake.returns(streamResult);
-    replace(deps, "grip", {
-      HttpStreamFormat: httpStreamFormatFake,
-    });
-
-    const publishFake = fake();
-    replace(deps, "faasGrip", {
-      publish: publishFake,
-    });
-
+  it("should fail when Pushpin refuses the publish", async () => {
+    postFake(500);
     channelNameFake();
-    process.env.NODE_ENV = "local";
-    const result = await main({ payload, context });
-    expect(process.env.GRIP_URL).to.equal(
-      `http://api.fanout.io/realm/${fanoutRealmId}?iss=${fanoutRealmId}&key=base64:${secret}`
-    );
-    expect(httpStreamFormatFake).to.have.been.calledWith(
-      // `event: update\ndata: ${JSON.stringify({
-      //   view,
-      //   id,
-      //   trace,
-      //   type,
-      // })}\n\n`
-      `data: ${JSON.stringify({
-        view,
-        id,
-        trace,
-        type,
-      })}\n\n`
-    );
-    expect(publishFake).to.have.been.calledWith(channel, stream.prototype);
-    expect(result).to.deep.equal();
+    try {
+      await main({ payload, context });
+      expect.fail("should have thrown");
+    } catch (e) {
+      expect(e.message).to.include("500");
+    }
   });
   it("should build the channel from every part and the caller's network", async () => {
-    replace(deps, "secret", fake.returns(secret));
-    replace(deps, "grip", { HttpStreamFormat: fake() });
-    replace(deps, "faasGrip", { publish: fake() });
+    postFake();
     const channelName = channelNameFake();
     const viewContext = {
       root: "some-context-root",
@@ -225,14 +125,13 @@ describe("Command handler unit tests", () => {
       "channelName",
       fake.throws(new TypeError("A channel can't be named with this network."))
     );
-    const publishFake = fake();
-    replace(deps, "faasGrip", { publish: publishFake });
+    const post = postFake();
     try {
       await main({ payload, context: { ...context, network: "some..network" } });
       expect.fail("should have thrown");
     } catch (e) {
       expect(e.statusCode).to.equal(400);
     }
-    expect(publishFake).to.not.have.been.called;
+    expect(post).to.not.have.been.called;
   });
 });

@@ -31,9 +31,7 @@ payload:
       - delete
 
 dependencies:
-  "grip": "*"
-  "faas-grip": "*"
-  "@blossm/gcp-secret": "*"
+  "@blossm/request": "*"
   # The first version that puts the network in the name and refuses parts
   # it can't write unambiguously.
   "@blossm/channel-name": ">=0.0.11"
@@ -46,26 +44,32 @@ devDependencies:
   "sinon-chai": "^4.0.0"
   "chai-datetime": "^1.8.1"
 
+# Pushpin's publish port, on its private address. See docs/UPDATES.md.
 env:
-  production:
-    FANOUT_REALM_ID: 874134c8
-  sandbox:
-    FANOUT_REALM_ID: 5b26a15b
-  staging:
-    FANOUT_REALM_ID: db0c81e3
   development:
-    FANOUT_REALM_ID: 53b46805
+    PUSHPIN_PUBLISH_URL: http://10.90.0.2:5561/publish/
+
+# A build publishes to the stand-in below.
+devEnv:
+  development:
+    PUSHPIN_PUBLISH_URL: http://pushpin/publish/
+
+# The only service with a path to that port.
+vpcEgress:
+  development:
+    network: updates
+    subnet: updates-push
 
 testing:
   store: false
   dependencies:
     - procedure: http
-      host: api.fanout.io
+      host: pushpin
       mocks:
         - method: post
           path: "*"
           code: 200
-          response: some-channel
+          response: Published
 
   validate:
     ok:
@@ -188,9 +192,3 @@ procedure: command
 # Runtime identity of this service only.
 runtimeServiceAccounts:
   development: blossm-updates-push@blossm-network-development.iam.gserviceaccount.com
-
-# Granted to the runtime identity by the deployment.
-keys:
-  - ring: secrets-bucket
-    name: fanout-realm-key
-    use: decrypt

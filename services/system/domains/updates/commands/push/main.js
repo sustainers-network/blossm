@@ -24,33 +24,36 @@ const channelFor = ({ payload, context }) => {
   }
 };
 
+// Pushpin answers a publish at once: it only queues the item.
+const PUBLISH_TIMEOUT = 5000;
+
 export default async ({ payload, context }) => {
   const channel = channelFor({ payload, context });
 
-  // Lazily set the environment variable.
-  if (!process.env.GRIP_URL) {
-    process.env.GRIP_URL = `${
-      process.env.NODE_ENV == "local" ? "http" : "https"
-    }://api.fanout.io/realm/${process.env.FANOUT_REALM_ID}?iss=${
-      process.env.FANOUT_REALM_ID
-    }&key=base64:${await deps.secret("fanout-realm-key")}`;
-  }
+  // Pushpin writes the content, as it is, to every stream held on the
+  // channel. It keeps nothing: a client that isn't connected misses it.
+  const { statusCode } = await deps.post(process.env.PUSHPIN_PUBLISH_URL, {
+    body: {
+      items: [
+        {
+          channel,
+          formats: {
+            "http-stream": {
+              content: `data: ${JSON.stringify({
+                ...(payload.view && { view: payload.view }),
+                id: payload.id,
+                trace: payload.trace,
+                type: payload.type,
+              })}\n\n`,
+            },
+          },
+        },
+      ],
+    },
+    timeout: PUBLISH_TIMEOUT,
+  });
 
-  await deps.faasGrip.publish(
-    channel,
-    new deps.grip.HttpStreamFormat(
-      // `event: update\ndata: ${JSON.stringify({
-      //   ...(payload.view && { view: payload.view }),
-      //   id: payload.id,
-      //   trace: payload.trace,
-      //   type: payload.type,
-      // })}\n\n`
-      `data: ${JSON.stringify({
-        ...(payload.view && { view: payload.view }),
-        id: payload.id,
-        trace: payload.trace,
-        type: payload.type,
-      })}\n\n`
-    )
-  );
+  // The request library hands back a refusal instead of throwing it.
+  if (statusCode < 200 || statusCode >= 300)
+    throw new Error(`Pushpin refused the publish with ${statusCode}.`);
 };

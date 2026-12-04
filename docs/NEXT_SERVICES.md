@@ -91,7 +91,6 @@ Procedures that read a secret, and so cannot work until it exists:
 | `email-hmac-key` | `core.challenge.issue`, `core.session.save` |
 | `railgun-authenticator-password` | `comms.email.send-auth-code` |
 | `twilio-account-sid`, `twilio-auth-token` | `comms.sms.send` |
-| `fanout-realm-key` | `system.updates.push` |
 
 The email command's own README names its secret `mailgun-api-key`, and the
 code reads `railgun-authenticator-password`. Settle the name before storing it.

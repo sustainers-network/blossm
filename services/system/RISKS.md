@@ -14,6 +14,30 @@ it is closed.
 - **A subscriber and a publisher meet only if both spell the view's network
   the same way.** A view served from one network and subscribed to from
   another has not been tried.
+- **A push is a hint, not a delivery.** Pushpin holds subscriptions in memory
+  and keeps no messages. A push sent while a client is disconnected, or while
+  the Pushpin VM restarts, is gone, and a projection logs a failed push and
+  carries on. A client must read the view again after it connects or
+  reconnects. A view that must never be stale needs a client that also
+  rereads on a timer.
+- **A deleted view sends no push.** The command accepts `type: delete`, but
+  projections do not call it when they delete.
+- **A stream can outlive its token.** The gateway checks the `updates` token
+  when the stream opens. Pushpin then holds the stream with no further check,
+  so a client keeps hearing that a view changed, not what changed, after the
+  token expires, until it disconnects. Nothing ends a held stream today.
+- **No client has subscribed in the cloud.** The publish path and the public
+  route are checked; a real subscription waits for a deployed view store. How
+  a browser presents the token (it cannot set a header on an `EventSource`)
+  is undecided.
+- **The publish port has no authentication.** The firewall of the `updates`
+  network is the whole control: see `docs/UPDATES.md`. Anything else placed
+  in subnet `updates-push`, or a wider firewall rule, could push false
+  "changed" hints to any channel. It could not read or change a view.
+- **The updates host has no rate limit.** It is one small VM behind no load
+  balancer. Anyone can open connections to it until it runs out; requests
+  without a token are refused by the gateway but still cost a connection.
+  The gateway sees the VM's address as the caller for every request.
 
 
 ## Key and connection
