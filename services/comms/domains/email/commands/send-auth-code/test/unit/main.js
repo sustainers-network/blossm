@@ -210,7 +210,9 @@ describe("Command handler unit tests", () => {
     const sendMailFake = fake.resolves("some-info");
     replace(deps, "nodemailer", {
       createTransport: fake.returns({
-        verify: fake.rejects(new Error("some-error")),
+        verify: fake.rejects(
+          Object.assign(new Error("some-error"), { code: "EAUTH" })
+        ),
         sendMail: sendMailFake,
       }),
     });
@@ -223,6 +225,7 @@ describe("Command handler unit tests", () => {
       error = e;
     }
     expect(error.message).to.equal("Email configuration error: some-error");
+    expect(error.cause.code).to.equal("EAUTH");
     expect(sendMailFake).to.not.have.been.called;
   });
 });
