@@ -66,9 +66,11 @@ environment, see "What the build identity needs for a PostgreSQL store" in the
 A declared key must exist before the deploy that grants it. `jwt/access`,
 `jwt/challenge`, `jwt/updates` and `email/address` do.
 
-Two kinds of access are **not** granted by a deployment and stay as one
-command per identity until the generator covers them: read access to the
-secrets bucket (section 2) and to the roles bucket (section 3).
+From `@blossm/cli` `0.0.1979` the deployment also grants read of the secrets
+bucket (section 2) and the roles bucket (section 3) to the procedures that use
+them. The build identity holds `roles/storage.admin` on those two buckets to do
+so, given once on 2026-12-04. It can therefore replace or delete their
+objects, see `services/core/RISKS.md`.
 
 Open question for the owner: moving `blossm-session` out of the `config.yaml`
 default and into the session event store's own `blossm.yaml` would make a
@@ -129,13 +131,8 @@ Each service that reads a secret needs two things:
       use: decrypt
   ```
 
-- Read on the bucket. Not granted by the deployment:
-
-  ```bash
-  gcloud storage buckets add-iam-policy-binding "gs://$PROJECT-secrets" \
-    --member="serviceAccount:<runtime identity>" --role=roles/storage.objectViewer \
-    --project="$PROJECT" --account="$OPERATOR"
-  ```
+- Read on the bucket. The deployment grants it to a procedure that declares
+  the key above.
 
 Not verified: whether a build's own test suites read real secrets. If one
 does, the build identity needs the same two grants.
@@ -166,14 +163,8 @@ Roles files exist for `core.account`, `core.group`, `core.scene` and
 bucket, are `core.principal` `add-roles` and `remove-roles`, `core.scene`
 `delete`, `system.node` `verify`, `system.key` `create` and `revoke`,
 `system.connection` `open` and
-`system.updates` `push`. Each gateway identity needs read on the bucket, which the
-deployment does not grant:
-
-```bash
-gcloud storage buckets add-iam-policy-binding "gs://$PROJECT-roles" \
-  --member="serviceAccount:<gateway runtime identity>" --role=roles/storage.objectViewer \
-  --project="$PROJECT" --account="$OPERATOR"
-```
+`system.updates` `push`. The deployment grants each such gateway read on the
+bucket.
 
 ## 4. Dependencies
 

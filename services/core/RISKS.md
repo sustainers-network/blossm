@@ -106,3 +106,10 @@ it is closed.
   It would matter if those reads met the project's KMS quota, which would
   delay real verifications; a rate limit in front of the fact gateway closes
   it.
+- **The build identity can replace or delete secrets and roles files.** A
+  deploy grants each procedure read of the buckets it uses, so the build
+  identity holds `roles/storage.admin` on the secrets and roles buckets.
+  Whoever controls a build can swap a secret or a roles file, or remove one.
+  It could already read the secrets, since it administers their keys. Object
+  versioning on both buckets lets a changed file be restored, though the same
+  identity can delete old versions.
