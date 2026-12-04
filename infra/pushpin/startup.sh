@@ -3,7 +3,9 @@
 # Pushpin and, in front of it, Caddy for TLS. See docs/UPDATES.md.
 set -euo pipefail
 
-PUSHPIN=fanout/pushpin@sha256:89c7f31bc60f21c99dccbc236956719c7e6b57fd699885349dc948f99ce2a389 # 1.42.0
+# The 1.42.0 build of 2026-11-13. The earlier build under the same version
+# has no certificate authorities, so it can't reach any origin over TLS.
+PUSHPIN=fanout/pushpin@sha256:64050cddf0e3e982e02fc64d1faecc1a19f9bcd76a4339500cb71aa5cb4dac5b
 CADDY=caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d # 2.10.2-alpine
 
 meta() {

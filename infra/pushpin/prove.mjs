@@ -1,7 +1,8 @@
 // Proves the pinned Pushpin image does what the updates service relies on:
 // it holds a stream when the origin answers as the `channel` fact does, and
 // writes what is posted to its publish port, as `updates/push` posts it, to
-// that stream. Needs Docker. Run: node infra/pushpin/prove.mjs
+// that stream. It also reaches an origin over TLS, as it must to reach the
+// gateway. Needs Docker and the internet. Run: node infra/pushpin/prove.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -26,8 +27,13 @@ const origin = createServer((_, res) =>
     })
     .end(":\n\n"),
 ).listen(0);
+// The first route is the stand-in. The second is any origin behind TLS.
 const routes = join(mkdtempSync(join(tmpdir(), "pushpin-")), "routes");
-writeFileSync(routes, `* host.docker.internal:${origin.address().port}\n`);
+writeFileSync(
+  routes,
+  `*,path_beg=/tls www.google.com:443,ssl,host=www.google.com\n` +
+    `* host.docker.internal:${origin.address().port}\n`,
+);
 
 try {
   docker(
@@ -68,6 +74,11 @@ try {
   while (!received.includes('data: {"id":"some-id"}'))
     received += new TextDecoder().decode((await reader.read()).value);
   console.log("ok: a held stream received the published item");
+
+  // Pushpin answers 502 itself when it can't verify the origin's certificate.
+  const tls = await fetch(`http://127.0.0.1:${port("7999")}/tls`);
+  assert.notEqual(tls.status, 502, "Pushpin could not reach an origin over TLS");
+  console.log("ok: an origin behind TLS was reached");
 } finally {
   try {
     docker("rm", "-f", name);
