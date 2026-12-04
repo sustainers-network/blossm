@@ -1,17 +1,19 @@
-// Deploys every procedure in dependency order, checking each one before the
-// next. Stops at the first that fails.
+// Deploys every procedure in dependency order, several at a time, checking
+// each one. After a failure it starts nothing new and lets the rest finish.
 //
 //   node tools/deploy_all.mjs --plan            the order and what blocks each; no cloud access
 //   node tools/deploy_all.mjs                   deploy every ready procedure
 //   node tools/deploy_all.mjs --dry-run         build and test each without deploying
 //   node tools/deploy_all.mjs --from <dir>      start at this procedure
+//   node tools/deploy_all.mjs --jobs <n>        deploy at most n at a time, default 7
 //   node tools/deploy_all.mjs -e <environment>  default: config.yaml's defaultEnv
 //
 // Anything but --plan runs `blossm deploy` and gcloud as the active gcloud
 // account.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "yaml";
 // The CLI's own rules, at the versions the pinned @blossm/cli deploys with.
@@ -59,8 +61,9 @@ const same = (a, b) =>
 
 // Procedures in deploy order, each with `calls`: the procedures it needs
 // deployed first, and `missing`: callees that are not in this repository.
+const rank = (p) => KINDS.indexOf(p.config.procedure);
+
 export const order = (procedures, { coreIsOwn = true } = {}) => {
-  const rank = (p) => KINDS.indexOf(p.config.procedure);
   const sorted = [...procedures].sort(
     (a, b) => rank(a) - rank(b) || a.dir.localeCompare(b.dir)
   );
@@ -91,6 +94,41 @@ export const order = (procedures, { coreIsOwn = true } = {}) => {
   };
   sorted.forEach(visit);
   return out;
+};
+
+// Runs `deploy` on each procedure, at most `jobs` at a time. A procedure
+// starts once everything it waits for has finished: what it calls, and every
+// procedure of an earlier kind, for the reasons given at KINDS. Procedures
+// that are not in the list are taken as deployed.
+//
+// After a failure nothing new starts; what is running finishes. Returns the
+// procedures that did not succeed, in the order given: the first is where to
+// resume from, because everything before it succeeded.
+export const run = async (procedures, deploy, jobs) => {
+  const done = new Set();
+  const running = new Map();
+  let failed = false;
+  const waits = (p) =>
+    procedures.some(
+      (q) => !done.has(q) && (p.calls.includes(q) || rank(q) < rank(p))
+    );
+  for (;;) {
+    for (const p of procedures) {
+      if (failed || running.size >= jobs) break;
+      if (done.has(p) || running.has(p) || waits(p)) continue;
+      running.set(
+        p,
+        deploy(p).then((ok) => {
+          running.delete(p);
+          if (ok) done.add(p);
+          else failed = true;
+        })
+      );
+    }
+    if (!running.size) break;
+    await Promise.race(running.values());
+  }
+  return procedures.filter((p) => !done.has(p));
 };
 
 // The Cloud Run service name, as the CLI's caller bindings compute it.
@@ -259,33 +297,53 @@ const main = async (argv) => {
   const project = app.vendors.cloud.gcp.projects[env];
   const urlId = app.vendors.cloud.gcp.computeUrlIds[env];
   const dry = flag("--dry-run");
-  const skipped = [];
-  for (const p of procedures.slice(start)) {
-    if (p.blockers.length) {
-      skipped.push(p.dir);
-      continue;
-    }
-    console.log(`\n== ${p.dir}  (${p.service})`);
+  const jobs = Number(value("--jobs") ?? 7);
+  if (!Number.isInteger(jobs) || jobs < 1)
+    throw new Error("--jobs takes a whole number, 1 or more");
+  // Builds run side by side, so each writes to a file of its own.
+  const logs = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-all-"));
+  console.log(`Up to ${jobs} at a time. Build output: ${logs}`);
+
+  const deploy = async (p) => {
+    console.log(`== ${p.dir}  (${p.service})`);
+    const log = path.join(logs, `${p.service}.log`);
     const before = dry ? null : describe(p, project);
-    const { status } = spawnSync(
-      path.join(REPO, "node_modules/.bin/blossm"),
-      ["deploy", "-e", env, ...(dry ? ["--dry-run"] : [])],
-      { cwd: path.join(REPO, p.dir), stdio: "inherit" }
+    const out = fs.openSync(log, "w");
+    const status = await new Promise((resolve) =>
+      spawn(
+        path.join(REPO, "node_modules/.bin/blossm"),
+        ["deploy", "-e", env, ...(dry ? ["--dry-run"] : [])],
+        { cwd: path.join(REPO, p.dir), stdio: ["ignore", out, out] }
+      )
+        .on("error", () => resolve(null))
+        .on("close", resolve)
     );
+    fs.closeSync(out);
     const problems =
       status != 0
         ? [`blossm deploy exited with ${status}`]
         : dry
         ? []
         : await inspect(p, { project, urlId, before });
-    if (problems.length) {
-      for (const problem of problems) console.error(`FAIL ${problem}`);
-      console.error(
-        `\nStopped at ${p.dir}. Fix it, then: node tools/deploy_all.mjs --from ${p.dir}`
-      );
-      return 1;
-    }
-    console.log(`ok ${p.dir}`);
+    for (const problem of problems)
+      console.error(`FAIL ${p.dir}: ${problem}`);
+    if (problems.length) console.error(`     output: ${log}`);
+    else console.log(`ok ${p.dir}`);
+    return !problems.length;
+  };
+
+  const chosen = procedures.slice(start);
+  const skipped = chosen.filter((p) => p.blockers.length).map((p) => p.dir);
+  const unfinished = await run(
+    chosen.filter((p) => !p.blockers.length),
+    deploy,
+    jobs
+  );
+  if (unfinished.length) {
+    console.error(
+      `\nStopped with ${unfinished.length} not deployed. Fix what failed, then: node tools/deploy_all.mjs --from ${unfinished[0].dir}`
+    );
+    return 1;
   }
   if (skipped.length)
     console.log(
