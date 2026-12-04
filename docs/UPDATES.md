@@ -124,6 +124,11 @@ curl -m 5 http://$ADDRESS:5561/publish/
 A publish from the command shows in the VM's logs
 (`resource.type="gce_instance"`, text `publish`).
 
+Checked on 2026-12-04: the deployed `push` command, called directly with a
+payload naming a test channel, answered `204`. It answers that only when
+Pushpin accepts the publish, so the command reaches the publish port through
+the VPC.
+
 Not checked yet: a client receiving a real update in the cloud. The `channel`
 fact asks a view gateway for the channel name, and no view store is deployed.
 `infra/pushpin/prove.mjs` shows the same exchange locally with a stand-in

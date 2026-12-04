@@ -186,6 +186,22 @@ them through the organization-level path already in use. Do not restore Owner.
 
 No step needs a Cloud SQL role. The database and its role already exist.
 
+### What the operator keeps
+
+After setup the operator holds only what `blossm deploy` and
+`blossm secret create` use, as left on 2026-12-04:
+
+| Role | On | Used for |
+| --- | --- | --- |
+| `roles/iam.serviceAccountAdmin`, `roles/iam.serviceAccountUser` | Project | The first deploy of a service creates its identity, and every build runs as the build identity |
+| `roles/cloudbuild.builds.editor`, `roles/serviceusage.serviceUsageConsumer` | Project | Submitting a build |
+| `roles/storage.objectAdmin` | The `_cloudbuild` and `-secrets` buckets | Uploading a build's source, and a stored secret |
+| `roles/cloudkms.admin`, `roles/cloudkms.cryptoKeyEncrypter` | Key ring `secrets-bucket` | `blossm secret create` makes a key per secret and encrypts with it |
+| Viewer roles for KMS, DNS, logging, Cloud Run and buckets | Project | Reading state and logs |
+
+`roles/iam.serviceAccountAdmin` lets the operator act as any service. It
+stays so that a new service deploys with one command.
+
 ## Setup commands
 
 Set these once in the shell that runs the commands. Every command names its
@@ -544,7 +560,9 @@ done
 A key created with an elliptic-curve algorithm keeps its name. Its default
 algorithm is changed, a version is added, and the old version is disabled.
 This was done in `blossm-network-development` for `jwt/access`, `jwt/updates`
-and the `producer` key of each store deployed before 2026-12-03.
+and the `producer` key of each store deployed before 2026-12-03. The
+elliptic-curve version of each was disabled on 2026-12-04, after a sign-in
+with the new versions.
 
 ```bash
 gcloud kms keys update access --keyring=jwt --location=global \
