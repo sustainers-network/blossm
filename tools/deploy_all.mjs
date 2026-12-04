@@ -6,6 +6,7 @@
 //   node tools/deploy_all.mjs --dry-run         build and test each without deploying
 //   node tools/deploy_all.mjs --from <dir>      start at this procedure
 //   node tools/deploy_all.mjs --jobs <n>        deploy at most n at a time, default 7
+//   node tools/deploy_all.mjs --except <dir>    leave this procedure out, and what calls it; repeatable
 //   node tools/deploy_all.mjs -e <environment>  default: config.yaml's defaultEnv
 //
 // Anything but --plan runs `blossm deploy` and gcloud as the active gcloud
@@ -129,6 +130,21 @@ export const run = async (procedures, deploy, jobs) => {
     await Promise.race(running.values());
   }
   return procedures.filter((p) => !done.has(p));
+};
+
+// Two builds that grant access on the same thing at the same moment: Google
+// refuses the second and asks for it to be tried again.
+export const conflicted = (output) =>
+  /concurrent policy changes/i.test(output);
+
+// The procedures named, and every procedure that calls one of them. Takes
+// the procedures in deploy order.
+export const leftOut = (procedures, dirs) => {
+  const out = new Set();
+  for (const p of procedures)
+    if (dirs.includes(p.dir) || p.calls.some((callee) => out.has(callee)))
+      out.add(p);
+  return out;
 };
 
 // The Cloud Run service name, as the CLI's caller bindings compute it.
@@ -273,6 +289,13 @@ const main = async (argv) => {
     argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined;
   const { app, env, procedures } = plan(REPO, value("-e"));
   const from = value("--from")?.replace(/\/$/, "");
+  const except = argv
+    .filter((_, i) => argv[i - 1] == "--except")
+    .map((dir) => dir.replace(/\/$/, ""));
+  for (const dir of except)
+    if (!procedures.some((p) => p.dir == dir))
+      throw new Error(`--except ${dir} is not a procedure`);
+  const excepted = leftOut(procedures, except);
   const start = from ? procedures.findIndex((p) => p.dir == from) : 0;
   if (start < 0) throw new Error(`--from ${from} is not a procedure`);
 
@@ -308,17 +331,24 @@ const main = async (argv) => {
     console.log(`== ${p.dir}  (${p.service})`);
     const log = path.join(logs, `${p.service}.log`);
     const before = dry ? null : describe(p, project);
-    const out = fs.openSync(log, "w");
-    const status = await new Promise((resolve) =>
-      spawn(
-        path.join(REPO, "node_modules/.bin/blossm"),
-        ["deploy", "-e", env, ...(dry ? ["--dry-run"] : [])],
-        { cwd: path.join(REPO, p.dir), stdio: ["ignore", out, out] }
-      )
-        .on("error", () => resolve(null))
-        .on("close", resolve)
-    );
-    fs.closeSync(out);
+    let status;
+    // ponytail: a conflict reruns the whole build. Retry the one grant in the
+    // CLI's build step if conflicts become common.
+    for (let tries = 0; tries < 3; tries++) {
+      const out = fs.openSync(log, "w");
+      status = await new Promise((resolve) =>
+        spawn(
+          path.join(REPO, "node_modules/.bin/blossm"),
+          ["deploy", "-e", env, ...(dry ? ["--dry-run"] : [])],
+          { cwd: path.join(REPO, p.dir), stdio: ["ignore", out, out] }
+        )
+          .on("error", () => resolve(null))
+          .on("close", resolve)
+      );
+      fs.closeSync(out);
+      if (status == 0 || !conflicted(fs.readFileSync(log, "utf8"))) break;
+      console.log(`again ${p.dir}: another build changed the same access`);
+    }
     const problems =
       status != 0
         ? [`blossm deploy exited with ${status}`]
@@ -333,9 +363,10 @@ const main = async (argv) => {
   };
 
   const chosen = procedures.slice(start);
-  const skipped = chosen.filter((p) => p.blockers.length).map((p) => p.dir);
+  const omitted = (p) => p.blockers.length || excepted.has(p);
+  const skipped = chosen.filter(omitted).map((p) => p.dir);
   const unfinished = await run(
-    chosen.filter((p) => !p.blockers.length),
+    chosen.filter((p) => !omitted(p)),
     deploy,
     jobs
   );
@@ -347,7 +378,9 @@ const main = async (argv) => {
   }
   if (skipped.length)
     console.log(
-      `\nNot deployed, blocked (see --plan):\n  ${skipped.join("\n  ")}`
+      `\nNot deployed, blocked (see --plan) or left out:\n  ${skipped.join(
+        "\n  "
+      )}`
     );
   return 0;
 };
