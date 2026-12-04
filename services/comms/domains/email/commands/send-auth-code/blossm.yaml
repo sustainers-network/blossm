@@ -71,6 +71,14 @@ testing:
             network:
       code: 202
 
+# The SMTP relay mail goes through when deployed, see README.md. The password
+# of SMTP_USER is the secret smtp-password.
+env:
+  development:
+    SMTP_HOST: smtp-relay.gmail.com
+    SMTP_USER: jango@blossm.network
+    SMTP_FROM_DOMAIN: blossm.network
+
 #don't change
 procedure: command
 
@@ -84,5 +92,5 @@ keys:
     name: address
     use: encrypt
   - ring: secrets-bucket
-    name: railgun-authenticator-password
+    name: smtp-password
     use: decrypt
