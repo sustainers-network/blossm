@@ -16,7 +16,8 @@ testing:
     node:
       root: some-node-root
       service: system
-      network: some.network
+      # The network the build's test runs as: a role counts only within it.
+      network: local.network
 
 #don't change
 procedure: command-gateway
