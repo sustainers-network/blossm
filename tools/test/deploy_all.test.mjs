@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { blockers, order, plan, run, serviceName } from "../deploy_all.mjs";
+import {
+  blockers,
+  conflicted,
+  leftOut,
+  order,
+  plan,
+  run,
+  serviceName,
+} from "../deploy_all.mjs";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -175,4 +183,26 @@ test("starts nothing after a failure, and says where to resume", async () => {
   // The failed one is first: everything before it succeeded.
   assert.equal(unfinished[0], ready[0]);
   assert.equal(unfinished.length, ready.length - 2);
+});
+
+test("tells a clash between two builds from a failure of its own", () => {
+  assert.ok(
+    conflicted(
+      "ERROR: (gcloud.run.services.add-iam-policy-binding) ABORTED: There were concurrent policy changes. Please retry"
+    )
+  );
+  assert.ok(!conflicted("AssertionError: expected 500 to equal 202"));
+});
+
+test("leaves out a named procedure and whatever calls it", () => {
+  const { procedures } = plan(REPO, "development");
+  const dirs = (set) => [...set].map((p) => p.dir);
+  // Nothing calls the SMS command.
+  const sms = "services/comms/domains/sms/commands/send";
+  assert.deepEqual(dirs(leftOut(procedures, [sms])), [sms]);
+  // The challenge command sends its code through the email command.
+  const email = "services/comms/domains/email/commands/send-auth-code";
+  const out = dirs(leftOut(procedures, [email]));
+  assert.ok(out.includes("services/core/domains/challenge/commands/issue"));
+  assert.deepEqual(dirs(leftOut(procedures, [])), []);
 });
