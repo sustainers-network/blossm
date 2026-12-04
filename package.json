@@ -65,7 +65,7 @@
     ]
   },
   "dependencies": {
-    "@blossm/cli": "0.0.1973",
+    "@blossm/cli": "0.0.1975",
     "global": "^4.4.0"
   }
 }
