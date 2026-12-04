@@ -4,8 +4,12 @@ export default async ({ payload, context, generateRootFn }) => {
   const root = generateRootFn();
 
   let options;
+  // Mail is sent from the domain verified with Mailgun, whatever the caller's
+  // network: mail from any other domain fails the receiver's sender checks.
+  let domain = context.network;
 
   if (process.env.NODE_ENV != "local") {
+    domain = "blossm.network";
     // For production, use Mailgun
     const mailgunApiKey = await deps.secret("railgun-authenticator-password");
     
@@ -14,7 +18,7 @@ export default async ({ payload, context, generateRootFn }) => {
       port: 465,
       secure: true,
       auth: {
-        user: "authenticator@dianet.work", // Your Mailgun domain
+        user: `authenticator@${domain}`,
         pass: mailgunApiKey,
       },
     };
@@ -44,7 +48,7 @@ export default async ({ payload, context, generateRootFn }) => {
 
   const [info, encryptedTo] = await Promise.all([
     transporter.sendMail({
-      from: `"${context.network}" <${payload.from}@${context.network}>`,
+      from: `"${context.network}" <${payload.from}@${domain}>`,
       to: payload.to,
       subject: payload.subject,
       text: payload.message,

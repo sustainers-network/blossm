@@ -13,7 +13,7 @@ Mailgun is a powerful email service with excellent deliverability and simple set
 1. **Create a Mailgun Account**:
    - Go to https://mailgun.com
    - Sign up for a free account
-   - Add your domain (dianet.work)
+   - Add your domain (blossm.network)
 
 2. **Get Your API Key**:
    - In Mailgun dashboard, go to "Settings" → "API Keys"
@@ -23,7 +23,7 @@ Mailgun is a powerful email service with excellent deliverability and simple set
    - `mailgun-api-key`: Your Mailgun Private API Key
 
 4. **Verify Your Domain**:
-   - Add the required DNS records for dianet.work
+   - Add the required DNS records for blossm.network
    - Wait for verification (usually takes a few minutes)
 
 ### For Local Development
