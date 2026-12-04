@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { blockers, order, plan, serviceName } from "../deploy_all.mjs";
+import { blockers, order, plan, run, serviceName } from "../deploy_all.mjs";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -126,4 +126,53 @@ test("the fixtures stay out of a deployment's scan for procedures", async () => 
   // it cannot parse. It does not enter a directory that has a config.yaml.
   const { existsSync } = await import("node:fs");
   assert(existsSync(fileURLToPath(new URL("fixtures/config.yaml", import.meta.url))));
+});
+
+test("deploys side by side, never ahead of what a procedure waits for", async () => {
+  const { procedures } = plan(REPO, "development");
+  const ready = procedures.filter((p) => !p.blockers.length);
+  const kinds = ready.map((p) => p.config.procedure);
+  const done = new Set();
+  let running = 0;
+  let most = 0;
+  const unfinished = await run(
+    ready,
+    async (p) => {
+      most = Math.max(most, ++running);
+      for (const callee of p.calls)
+        assert.ok(done.has(callee), `${callee.dir} before ${p.dir}`);
+      // Every earlier kind is finished, not only started.
+      for (const q of ready)
+        if (kinds.indexOf(q.config.procedure) < kinds.indexOf(p.config.procedure))
+          assert.ok(done.has(q), `${q.dir} before ${p.dir}`);
+      await new Promise((resolve) => setImmediate(resolve));
+      running--;
+      done.add(p);
+      return true;
+    },
+    7
+  );
+  assert.deepEqual(unfinished, []);
+  assert.equal(done.size, ready.length);
+  assert.equal(most, 7);
+});
+
+test("starts nothing after a failure, and says where to resume", async () => {
+  const { procedures } = plan(REPO, "development");
+  const ready = procedures.filter((p) => !p.blockers.length);
+  const started = [];
+  const unfinished = await run(
+    ready,
+    async (p) => {
+      started.push(p);
+      await new Promise((resolve) => setImmediate(resolve));
+      return p != ready[0];
+    },
+    3
+  );
+  // The three running when the first failed, and no more.
+  assert.deepEqual(started, ready.slice(0, 3));
+  // The failed one is first: everything before it succeeded.
+  assert.equal(unfinished[0], ready[0]);
+  assert.equal(unfinished.length, ready.length - 2);
 });
