@@ -1,13 +1,9 @@
-import grip from "grip";
-import faasGrip from "faas-grip";
-import gcpSecret from "@blossm/gcp-secret";
+import request from "@blossm/request";
 import channelName from "@blossm/channel-name";
 import { badRequest } from "@blossm/errors";
 
 export default {
-  grip,
-  faasGrip,
-  secret: gcpSecret.get,
+  post: request.post,
   channelName,
   badRequestError: badRequest,
 };
