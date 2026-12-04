@@ -15,3 +15,10 @@ procedure: fact-gateway
 # Runtime identity of this service only.
 runtimeServiceAccounts:
   development: blossm-updates-fact-gateway@blossm-network-development.iam.gserviceaccount.com
+
+# Granted to the runtime identity by the deployment. The channel fact is kept
+# by this key, so the gateway reads its public half to check each token.
+keys:
+  - ring: jwt
+    name: updates
+    use: verify
