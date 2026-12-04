@@ -114,7 +114,7 @@ From the render evidence. The event store name matches the live service.
 Minimum version: `@blossm/cli` `0.0.1964`, with
 `@blossm/deploy-cli-template` `0.0.687` and `@blossm/merge-cli-template`
 `0.0.651` (Toolbox PR 174, release source `1941b149e`). The four services
-below were deployed with it. The repository now pins `0.0.1977`, which has
+below were deployed with it. The repository now pins `0.0.1978`, which has
 not built or deployed anything here yet. What each release added:
 
 | CLI | Adds |
@@ -134,12 +134,13 @@ not built or deployed anything here yet. What each release added:
 | `0.0.1975` | A build gives a fact gateway its domain and service, so it reaches its facts. The generated fact gateway test expects a fact kept by another key to refuse the access token. |
 | `0.0.1976` | A procedure can send its private traffic into a VPC network it names (`vpcEgress`). Every deploy clears whichever of the connector and the network is not in use. |
 | `0.0.1977` | The build test of a gateway works for routes that require a privilege, are scoped to a context, or are kept by their own key: the gateway under test gets the roles bucket and the roles and scene deletion facts. Gateway tests no longer create topics, so gateway builds can run side by side. |
+| `0.0.1978` | A procedure started as another test's dependency runs as it does in its own test: with its `devEnv` overrides and the `http` hosts it mocks. |
 
 The commands below use the operator's global `blossm`, and only that one.
 `npx --no-install blossm` would run this repository's older pinned copy.
 
 ```bash
-npm install -g @blossm/cli@0.0.1977
+npm install -g @blossm/cli@0.0.1978
 npm ls -g @blossm/cli
 command -v blossm
 ```
