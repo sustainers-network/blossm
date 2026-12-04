@@ -114,7 +114,7 @@ From the render evidence. The event store name matches the live service.
 Minimum version: `@blossm/cli` `0.0.1964`, with
 `@blossm/deploy-cli-template` `0.0.687` and `@blossm/merge-cli-template`
 `0.0.651` (Toolbox PR 174, release source `1941b149e`). The four services
-below were deployed with it. The repository now pins `0.0.1975`, which has
+below were deployed with it. The repository now pins `0.0.1976`, which has
 not built or deployed anything here yet. What each release added:
 
 | CLI | Adds |
@@ -132,12 +132,13 @@ not built or deployed anything here yet. What each release added:
 | `0.0.1972` | A deploy no longer reads the procedure files of a nested workspace, such as test fixtures that are broken on purpose. |
 | `0.0.1973` | The build of a command that requires a root no longer fails its bad-payload test, and tests that a missing root is refused. |
 | `0.0.1975` | A build gives a fact gateway its domain and service, so it reaches its facts. The generated fact gateway test expects a fact kept by another key to refuse the access token. |
+| `0.0.1976` | A procedure can send its private traffic into a VPC network it names (`vpcEgress`). Every deploy clears whichever of the connector and the network is not in use. |
 
 The commands below use the operator's global `blossm`, and only that one.
 `npx --no-install blossm` would run this repository's older pinned copy.
 
 ```bash
-npm install -g @blossm/cli@0.0.1975
+npm install -g @blossm/cli@0.0.1976
 npm ls -g @blossm/cli
 command -v blossm
 ```
