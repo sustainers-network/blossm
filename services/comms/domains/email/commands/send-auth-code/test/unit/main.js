@@ -99,13 +99,13 @@ describe("Command handler unit tests", () => {
       port: 465,
       secure: true,
       auth: {
-        user: "authenticator@dianet.work",
+        user: "authenticator@blossm.network",
         pass: secret,
       },
     });
     expect(verifyFake).to.have.been.calledOnce;
     expect(sendMailFake).to.have.been.calledWith({
-      from: `"${contextNetwork}" <${from}@${contextNetwork}>`,
+      from: `"${contextNetwork}" <${from}@blossm.network>`,
       to,
       subject,
       text: message,
