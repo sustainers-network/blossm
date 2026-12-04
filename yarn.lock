@@ -43,10 +43,10 @@
     find-up "^7.0.0"
     yaml "^2.9.1"
 
-"@blossm/cli@0.0.1972":
-  version "0.0.1972"
-  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.1972.tgz#0c159611fd8f7f08ac2181ec0fc9cc4b69fdafcb"
-  integrity sha512-FoVV4bUnNb4kuFXl0AK7ILUNhmUax86O82ha0WixVjHb9gVEF0CnEaEm1tCGcE8wx5NZSCn8F6dzRCUi4ePQXA==
+"@blossm/cli@0.0.1973":
+  version "0.0.1973"
+  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.1973.tgz#491235ac495c9e9c6b8f3ca1c85e3279c9b4e5c2"
+  integrity sha512-95TADmYlboOJvZCyoyZ+YBe7cQkLjZprwG/eFA3EQiwaBIE8CYW3fBAxZfAJSAM3AFZ8gIGNa/0AdNXf/4mQWA==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
     "@blossm/deploy-cli-template" "^0.0.694"
