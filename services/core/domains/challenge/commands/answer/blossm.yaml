@@ -46,6 +46,17 @@ testing:
       name: upgrade
       procedure: command
       service: core
+    # Answering writes the events the challenge was issued with. Signing in
+    # queues these for the account, its principal and the principal's groups.
+    - domain: account
+      procedure: event-store
+      service: core
+    - domain: principal
+      procedure: event-store
+      service: core
+    - domain: group
+      procedure: event-store
+      service: core
 
   steps:
     - pre:
@@ -56,6 +67,20 @@ testing:
           payload:
             code: "#123456"
             expires: 9999-12-31T00:00:00.000Z
+            # Written to another domain's store once the code is right.
+            events:
+              - domain: principal
+                service: core
+                action: add-roles
+                root: some-principal-root
+                payload:
+                  roles:
+                    - id: some-role
+                      subject:
+                        root: some-account-root
+                        domain: account
+                        service: core
+                        network: some.network
             upgrade:
               principal:
                 root: some-principal-root
