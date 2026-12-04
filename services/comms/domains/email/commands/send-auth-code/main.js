@@ -43,7 +43,10 @@ export default async ({ payload, context, generateRootFn }) => {
   try {
     await transporter.verify();
   } catch (error) {
-    throw new Error(`Email configuration error: ${error.message}`);
+    // The cause carries the mail server's own code into the log.
+    throw new Error(`Email configuration error: ${error.message}`, {
+      cause: error,
+    });
   }
 
   const [info, encryptedTo] = await Promise.all([
