@@ -5,11 +5,15 @@ commands:
   - name: create
     # Weighed against the caller's role in the scene's group.
     context: group
+    # The group has to be that of a node's scene.
+    subject: node
     privileges:
       - create
   - name: revoke
     # Weighed against the caller's role in the scene's group.
     context: group
+    # The group has to be that of a node's scene.
+    subject: node
     privileges:
       - delete
 
@@ -21,6 +25,12 @@ testing:
       root: some-group-root
       service: core
       # The network the build's test runs as: a role counts only within it.
+      network: local.network
+    # What the group's scene is of, which each route above names.
+    domain: node
+    node:
+      root: some-node-root
+      service: system
       network: local.network
 
 #don't change
