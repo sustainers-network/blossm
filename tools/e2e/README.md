@@ -25,9 +25,9 @@ yarn e2e --email you@example.com --node-network example.com
 | `1_visitor` | Someone with no account | A session alone: what it is told, what it is refused, that an altered or ended token stops working, and that a refusal about one token leaves the others. Needs no email. |
 | `2_member` | Alice | Signing in with a mailed code, a wrong code, a used code, her role over her own account, and a password that then guards the account. |
 | `3_strangers` | Alice and Bob | Neither holds, or can give themselves, anything over the other's account. |
-| `4_team` | An owner and a guest, neither with an account | Sharing a scene across the session, principal, group, scene and node domains: the owner lets the guest in, gives and takes a role, puts them out and deletes the scene, and at each point the other is refused what is not theirs. Needs no email. |
+| `4_team` | An owner and a guest, neither with an account | Sharing a scene across the session, principal, group, scene and node domains: the owner lets the guest in, makes them an admin and a member again, puts them out and deletes the scene, and at each point the other is refused what is not theirs. Needs no email. |
 | `5_node` | Alice, then her node's key | A node is registered and proven through DNS, its key opens a connection, the connection publishes an update, and a revoked key stops working. This is how another network joins this one. |
-| `6_admins` | A founder, a deputy and a newcomer | Who may change a group: a member cannot, an admin can, a member may leave, an admin leaves only when another admin puts them out, and a group admin is not thereby a scene admin. Needs no email. |
+| `6_admins` | A founder, a deputy and a newcomer | Who may change a group: a member cannot, an admin can, a member may leave, an admin's role counts in the group's scene, and an admin leaves or steps down only when another admin says so. Needs no email. |
 | `7_scenes` | One person with two scenes | Entering one scene then the other, the token following, and a node with an unproven network being refused a key and told the DNS record it needs. Needs no email. |
 
 ## What a run prints

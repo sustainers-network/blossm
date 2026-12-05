@@ -76,10 +76,12 @@ describe("Command handler unit tests", () => {
       network: sceneNetwork,
     };
 
+    const group = { root: "some-group-root", service: "core", network };
     const context = {
       domain: "node",
       node,
       scene,
+      group,
     };
 
     const nodeStateNetwork = "some-node-network";
@@ -129,6 +131,8 @@ describe("Command handler unit tests", () => {
                   network: nodeNetwork,
                 },
               },
+              // The key joins the scene's group.
+              { id: "GroupMember", subject: { ...group, domain: "group" } },
             ],
           },
           root: principalRoot,

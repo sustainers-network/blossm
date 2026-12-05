@@ -28,7 +28,7 @@ export default async (world) => {
     );
   });
 
-  await step("one cannot give themselves a role over the other's account", async () => {
+  await step("no route lets one give themselves a role over the other's account", async () => {
     const hers = alice.context().account;
     expect(
       await bob.command(
@@ -49,8 +49,10 @@ export default async (world) => {
         },
         { root: bob.context().principal.root }
       ),
-      401,
-      403
+      // Roles are only ever given by the commands that own them: there is
+      // no such route. A gateway that isn't there answers either way.
+      404,
+      503
     );
     const roles = expect(await bob.fact("principal.core", "roles"), 200);
     check(

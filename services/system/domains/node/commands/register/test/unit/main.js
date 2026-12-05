@@ -87,27 +87,6 @@ describe("Command handler unit tests", () => {
     expect(result).to.deep.equal({
       events: [
         {
-          domain: "principal",
-          service: newContextPrincipalService,
-          network: newContextPrincipalNetwork,
-          action: "add-roles",
-          context: newContext,
-          root: newContextPrincipalRoot,
-          payload: {
-            roles: [
-              {
-                id: "NodeAdmin",
-                subject: {
-                  root: nodeRoot,
-                  domain: "node",
-                  service,
-                  network,
-                },
-              },
-            ],
-          },
-        },
-        {
           action: "register",
           root: nodeRoot,
           context: newContext,
@@ -149,7 +128,6 @@ describe("Command handler unit tests", () => {
       domain: "scene",
       service: "core",
       payload: {
-        role: "SceneAdmin",
         subject: {
           root: nodeRoot,
           domain,
@@ -214,34 +192,6 @@ describe("Command handler unit tests", () => {
     expect(result).to.deep.equal({
       events: [
         {
-          domain: "principal",
-          service: contextPrincipalService,
-          network: contextPrincipalNetwork,
-          action: "add-roles",
-          context: {
-            ...context,
-            principal: {
-              root: contextPrincipalRoot,
-              service: contextPrincipalService,
-              network: contextPrincipalNetwork,
-            },
-          },
-          root: contextPrincipalRoot,
-          payload: {
-            roles: [
-              {
-                id: "NodeAdmin",
-                subject: {
-                  root: nodeRoot,
-                  domain: "node",
-                  service,
-                  network,
-                },
-              },
-            ],
-          },
-        },
-        {
           action: "register",
           root: nodeRoot,
           context: {
@@ -284,7 +234,6 @@ describe("Command handler unit tests", () => {
       domain: "scene",
       service: "core",
       payload: {
-        role: "SceneAdmin",
         subject: {
           root: nodeRoot,
           domain,

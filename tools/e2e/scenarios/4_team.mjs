@@ -15,10 +15,6 @@ export default async (world) => {
   // a refusal must not decide whether the steps after it can run.
   const asGuest = () => ({ auth: { cookies: { ...guest.state.cookies } } });
 
-  const sceneRole = (id) => ({
-    id,
-    subject: { root: home.scene.root, domain: "scene", service: "core", network },
-  });
   const holds = async (person, id, root) =>
     expect(await person.fact("principal.core", "roles"), 200).some(
       (role) => role.id == id && role.subject.root == root
@@ -29,12 +25,13 @@ export default async (world) => {
     visiting = (await registerNode(world, guest)).principal;
   });
 
-  await step("the owner holds the scene, its group and its node", async () => {
+  await step("the owner holds both roles in the scene's group, and no other", async () => {
     await eventually(async () => {
-      check(await holds(owner, "SceneAdmin", home.scene.root), "no SceneAdmin");
+      check(await holds(owner, "GroupMember", home.group.root), "no GroupMember");
       check(await holds(owner, "GroupAdmin", home.group.root), "no GroupAdmin");
-      check(await holds(owner, "NodeAdmin", home.node.root), "no NodeAdmin");
     });
+    const roles = expect(await owner.fact("principal.core", "roles"), 200);
+    check(roles.length == 2, `roles are ${JSON.stringify(roles)}`);
   });
 
   await step("the owner enters their scene", async () => {
@@ -49,6 +46,7 @@ export default async (world) => {
       "the token names no scene"
     );
     check(owner.context().node?.root == home.node.root, "the token names no node");
+    check(owner.context().group?.root == home.group.root, "the token names no group");
     const deleted = expect(await owner.fact("scene.core", "deleted"), 200);
     check(deleted === false, `deleted is ${deleted}`);
   });
@@ -123,48 +121,23 @@ export default async (world) => {
     check(kept, "lacking a permission ended the member's session");
   });
 
-  await step("a member cannot give roles in a scene they do not run", async () => {
-    expect(
-      await guest.command(
-        "principal.core",
-        "add-roles",
-        { roles: [sceneRole("SceneAdmin")] },
-        { root: visiting.root, ...asGuest() }
-      ),
-      401,
-      403
-    );
-    check(
-      !(await holds(guest, "SceneAdmin", home.scene.root)),
-      "the role was given all the same"
-    );
-  });
-
-  await step("the owner gives the guest a role and takes it back", async () => {
-    expect(
-      await owner.command(
-        "principal.core",
-        "add-roles",
-        { roles: [sceneRole("SceneViewer")] },
-        { root: visiting.root }
-      ),
-      202
-    );
+  await step("the owner makes the guest an admin and a member again", async () => {
+    const change = (command, roles) =>
+      owner.command(
+        "group.core",
+        command,
+        { principals: [{ ...visiting, roles }] },
+        { root: home.group.root }
+      );
+    expect(await change("add-principals", ["GroupAdmin"]), 202);
     await eventually(async () =>
-      check(await holds(guest, "SceneViewer", home.scene.root), "not given yet")
+      check(await holds(guest, "GroupAdmin", home.group.root), "not given yet")
     );
-    expect(
-      await owner.command(
-        "principal.core",
-        "remove-roles",
-        { roles: [sceneRole("SceneViewer")] },
-        { root: visiting.root }
-      ),
-      202
-    );
+    expect(await change("remove-principals", ["GroupAdmin"]), 202);
     await eventually(async () =>
-      check(!(await holds(guest, "SceneViewer", home.scene.root)), "still held")
+      check(!(await holds(guest, "GroupAdmin", home.group.root)), "still held")
     );
+    check(await holds(guest, "GroupMember", home.group.root), "put out of the group");
   });
 
   await step("the owner puts the guest out, and the guest's token for the scene stops working", async () => {

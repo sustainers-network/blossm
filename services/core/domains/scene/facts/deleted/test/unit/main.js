@@ -36,31 +36,38 @@ describe("Fact unit tests", () => {
     expect(result).to.deep.equal({ response: true });
   });
   const principal = { root: "some-principal", service: "core", network: "n" };
-  const group = { root: "some-group-root" };
-  const aggregatesWith = (principals) =>
+  const group = { root: "some-group-root", service: "core", network: "n" };
+  const role = (root, domain = "group") => ({
+    id: "GroupMember",
+    subject: { ...group, root, domain },
+  });
+  const aggregatesWith = (roles) =>
     fake((root) =>
-      root == sceneRoot ? { state: { group } } : { state: { principals } }
+      root == sceneRoot ? { state: { group } } : roles && { state: { roles } }
     );
-  it("should return false for a member of the scene's group", async () => {
-    const aggregateFake = aggregatesWith([principal]);
+  it("should return false for a principal with a role in the scene's group", async () => {
+    const aggregateFake = aggregatesWith([role(group.root)]);
 
     const result = await main({
       context: { scene, principal },
       aggregateFn: aggregateFake,
     });
 
-    expect(aggregateFake).to.have.been.calledWith(group.root, {
-      domain: "group",
+    expect(aggregateFake).to.have.been.calledWith(principal.root, {
+      domain: "principal",
+      notFoundThrows: false,
     });
     expect(result).to.deep.equal({ response: false });
   });
-  it("should refuse a principal that is not in the scene's group", async () => {
-    for (const context of [
-      { scene, principal: { ...principal, root: "some-other-principal" } },
-      { scene },
+  it("should refuse a principal with no role in the scene's group", async () => {
+    for (const [context, roles] of [
+      [{ scene, principal }, [role("some-other-group-root")]],
+      [{ scene, principal }, [role(group.root, "account")]],
+      [{ scene, principal }, undefined],
+      [{ scene }, [role(group.root)]],
     ]) {
       try {
-        await main({ context, aggregateFn: aggregatesWith([principal]) });
+        await main({ context, aggregateFn: aggregatesWith(roles) });
         expect.fail("a non-member must be refused");
       } catch (error) {
         expect(error.statusCode).to.equal(401);

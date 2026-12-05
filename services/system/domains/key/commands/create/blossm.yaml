@@ -4,6 +4,9 @@ service: system
 
 contexts:
   - node
+  # The scene's group: a key is a member of it, so its tokens for the scene
+  # work while it is one.
+  - group
 
 payload:
   name: string
@@ -80,6 +83,10 @@ testing:
           - NodeNetwork
       context:
         domain: node
+        group:
+          root: some-group-root
+          service: core
+          network: local.network
         node:
           root: some-node-root
           service: system
@@ -114,6 +121,10 @@ testing:
           - NodeNetwork
       context:
         domain: node
+        group:
+          root: some-group-root
+          service: core
+          network: local.network
         node:
           root: some-unverified-node-root
           service: system

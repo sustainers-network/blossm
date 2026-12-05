@@ -9,8 +9,9 @@ export default async ({ root, context, aggregateFn }) => {
   if (keyAggregate.state.domain.root != node.root)
     throw deps.forbiddenError.message("A key can only be revoked by its node.");
 
-  // Take away the only role a key can hold, so a connection token it already
-  // opened stops passing the gateways' permission checks.
+  // Take away what a key holds: its role over the node, so a connection
+  // token it already opened stops passing the gateways' permission checks,
+  // and its place in the scene's group.
   const removeRole = {
     domain: "principal",
     service: "core",
@@ -27,6 +28,16 @@ export default async ({ root, context, aggregateFn }) => {
             network: node.network,
           },
         },
+        // Both rungs: an admin may have promoted the key.
+        ...["GroupMember", "GroupAdmin"].map((id) => ({
+          id,
+          subject: {
+            root: context.group.root,
+            domain: "group",
+            service: context.group.service,
+            network: context.group.network,
+          },
+        })),
       ],
     },
   };

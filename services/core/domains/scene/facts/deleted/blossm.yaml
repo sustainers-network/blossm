@@ -17,7 +17,7 @@ testing:
     - domain: scene
       procedure: event-store
       service: core
-    - domain: group
+    - domain: principal
       procedure: event-store
       service: core
 
@@ -43,15 +43,18 @@ testing:
               root: some-group-root
               service: core
               network: some.network
-        - domain: group
+        - domain: principal
           service: core
-          root: some-group-root
-          action: add-principals
+          root: some-principal-root
+          action: add-roles
           payload:
-            principals:
-              - root: some-principal-root
-                service: core
-                network: some.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
       context:
         scene:
           root: some-other-scene-root

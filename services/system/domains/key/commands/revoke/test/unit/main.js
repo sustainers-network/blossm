@@ -9,7 +9,8 @@ const { expect } = chai;
 
 const root = "some-key-root";
 const node = { root: "some-node-root", service: "system", network: "some.network" };
-const context = { domain: "node", node };
+const group = { root: "some-group-root", service: "core", network: "some.network" };
+const context = { domain: "node", node, group };
 const principal = { root: "some-key-principal-root", service: "core", network: "some.network" };
 const key = (state = {}) => ({
   lastEventNumber: 0,
@@ -53,6 +54,8 @@ describe("Command handler unit tests", () => {
           payload: {
             roles: [
               { id: "NodeNetwork", subject: { ...node, domain: "node" } },
+              { id: "GroupMember", subject: { ...group, domain: "group" } },
+              { id: "GroupAdmin", subject: { ...group, domain: "group" } },
             ],
           },
         },

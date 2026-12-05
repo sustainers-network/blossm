@@ -1,11 +1,5 @@
-NodeAdmin:
-  title: Node Admin
-  permissions:
-    - system:node:update
-    - system:node:delete
-    - system:key:create
-    - system:key:delete
-
+# What a node's key may do. What a person may do with a node is their role
+# in its scene's group: see core/domains/group/roles.yaml.
 NodeNetwork:
   title: Node Network
   permissions:

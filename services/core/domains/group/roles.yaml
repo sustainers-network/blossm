@@ -1,8 +1,18 @@
+# The one set of roles a group has. A scene's authority is its group's: what
+# someone may do in a scene is what their role in its group allows.
+# Role files are merged by id with the last one winning, so everything a rung
+# allows, in any service, is listed here.
 GroupAdmin:
   title: Group Admin
   permissions:
-    - core:group:update
+    - core:scene:delete
+    - system:node:update
+    - system:node:delete
+    - system:key:create
+    - system:key:delete
 
+# Every member holds this. An admin holds GroupAdmin as well. No route asks
+# for its permission yet: being a member is what the commands and facts check.
 GroupMember:
   title: Group Member
   permissions:

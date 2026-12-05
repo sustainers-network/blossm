@@ -19,10 +19,10 @@ it is closed.
   the session's principal gained or lost anything in between, the merge is
   refused: the answer fails with 412 after the code is used up, and `save`
   has to be called again.
-- **The merge is not one write.** The roles move in one write to the
-  principal store. The group memberships follow from a queue, so for a
-  moment the account's principal holds a group's role without being listed
-  as its member.
+- **The merge is two writes to the principal store**: the account's
+  principal gains the roles, then the session's gives them up. The second is
+  the numbered one, and it is written first, so a refused merge writes
+  neither.
 - **A token's `sub` stays the first principal the session had**, also after
   the session takes an account's principal. Nothing decides anything from
   `sub`; code that starts to would read the wrong principal.
@@ -84,15 +84,48 @@ it is closed.
 
 ## Principal
 
-- **Two scene admins who remove each other at the same moment can leave a
-  scene with no admin.** Each removal is checked against the state before the
-  other lands. An admin can't remove their own role, which is the only guard.
+- **A group's members and roles live only on each principal.** A role in a
+  group is membership of it; the group keeps no list. Listing a group's
+  members searches the principal store by the group's root, and the fact
+  answers at most 100 at a time unless streamed. The whole search is held in
+  memory first, streamed or not.
+- **What someone may do in a scene is their role in its group**, and nothing
+  else: there are no scene or node roles. `GroupAdmin` lists every permission
+  that takes, in every service, in `core/domains/group/roles.yaml`. A service
+  that needs a new admin-only route adds its permission there.
+- **A gateway learns of a changed role up to five minutes late.** Permission
+  lookups are cached that long per principal and group. A demoted admin can
+  still verify the node and make or revoke its keys until then. The group
+  commands and `scene.delete` read the principal directly and are not late.
+  Someone put out of the group altogether is refused at once: see below.
+- **Two admins who remove or demote each other within a second or two can
+  leave a group with no admin.** Each change is numbered on the group, so two
+  read from the same state can't both land. But the roles themselves are
+  written through a queue: until the first has landed, the admin it removed
+  still reads as one and can remove the other. An admin can't remove or
+  demote themselves, which is the only other guard. Closing this needs the
+  group to own its admin list.
+- **A change that crosses another on its way can be undone by it**: an
+  addition queued just before a removal lands after it. Additions are not
+  numbered.
+- **A principal is named by its root alone** in the group commands. The
+  service and network sent with it are not checked against anything.
+- **A member search can miss someone for a moment.** `group.principals`
+  searches saved snapshots, then principals with none. A principal whose
+  first snapshot is saved between the two is in neither. That is in the
+  framework's store.
+- **A node's key is a member of its scene's group**, so it is listed among
+  the members, can be put out by an admin, and stops working for the scene
+  when it is.
 - **A scene token stops working when its principal leaves the scene's group,
   a moment after the removal.** Every request made with a scene token asks the
-  scene's `deleted` fact, which now also reads the group. The removal is
-  written through a queue, so the token keeps working for the second or two
+  scene's `deleted` fact, which also reads the principal's roles. The removal
+  is written through a queue, so the token keeps working for the second or two
   that takes. The request is refused with a 401, which ends the session: the
-  person starts a new one. Each such request costs one more read of the group.
+  person starts a new one. Each such request costs one more read of the
+  principal.
+- **`scene.register` still accepts a `role` and ignores it.** Services outside
+  this change send one.
 
 ## Token signing keys
 

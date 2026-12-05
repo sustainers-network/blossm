@@ -3,11 +3,10 @@ domain: scene
 service: core
 
 payload:
+  # Not used: whoever registers a scene becomes an admin of its group. Still
+  # accepted because services outside this change send it.
   role:
     type: string
-    in:
-      - SceneAdmin
-      - SceneViewer
     optional: true
   # The subject is the entity that is being represented by this scene.
   subject:
@@ -51,7 +50,6 @@ testing:
           network: some.network
     bad:
       - role: 3
-      - role: some-bogus-role
       - subject: 3
       - subject:
           root: 3

@@ -6,6 +6,9 @@ service: system
 root: true
 contexts:
   - node
+  # The scene's group: a key is a member of it, so its tokens for the scene
+  # work while it is one.
+  - group
 
 payload: {}
 
@@ -48,6 +51,10 @@ testing:
       root: some-key-root
       context:
         domain: node
+        group:
+          root: some-group-root
+          service: core
+          network: local.network
         node:
           root: some-node-root
           service: system
@@ -58,6 +65,10 @@ testing:
     - root: some-key-root
       context:
         domain: node
+        group:
+          root: some-group-root
+          service: core
+          network: local.network
         node:
           root: some-node-root
           service: system
@@ -67,6 +78,10 @@ testing:
     - root: some-key-root
       context:
         domain: node
+        group:
+          root: some-group-root
+          service: core
+          network: local.network
         node:
           root: some-other-node-root
           service: system

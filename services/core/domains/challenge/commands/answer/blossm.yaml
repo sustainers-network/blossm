@@ -9,9 +9,11 @@ payload:
   code: string
 
 dependencies:
-  # At least the runtime that consumes explicit thenFn return values.
-  # A caret on a 0.0.x version would allow only that exact release.
-  "@blossm/command": ">=0.0.335"
+  # At least the runtime that writes a numbered event before queuing the
+  # others: the events a challenge carries rely on a refused numbered one
+  # stopping the rest. A caret on a 0.0.x version would allow only that
+  # exact release.
+  "@blossm/command": ">=0.0.338"
   "@blossm/errors": "*"
   "@blossm/datetime": "*"
   "@blossm/crypt": "*"
@@ -52,9 +54,6 @@ testing:
       procedure: event-store
       service: core
     - domain: principal
-      procedure: event-store
-      service: core
-    - domain: group
       procedure: event-store
       service: core
 

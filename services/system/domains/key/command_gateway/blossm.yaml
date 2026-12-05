@@ -3,21 +3,23 @@ service: system
 
 commands:
   - name: create
-    context: node
+    # Weighed against the caller's role in the scene's group.
+    context: group
     privileges:
       - create
   - name: revoke
-    context: node
+    # Weighed against the caller's role in the scene's group.
+    context: group
     privileges:
       - delete
 
-# The build's test signs in with this node: a route scoped to a node refuses
-# a token that names none.
+# The build's test signs in with this group: a route scoped to a group
+# refuses a token that names none.
 testing:
   context:
-    node:
-      root: some-node-root
-      service: system
+    group:
+      root: some-group-root
+      service: core
       # The network the build's test runs as: a role counts only within it.
       network: local.network
 

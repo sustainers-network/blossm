@@ -18,8 +18,8 @@ export default async ({ payload, context, commandFn }) => {
   };
 
   const events = [
-    // Make the principal the admin of the scene's group, so the group is never
-    // without one, and give it the scene role if one is specified.
+    // Make the principal the admin of the scene's group, so the group starts
+    // with one.
     {
       domain: "principal",
       service: principal.service,
@@ -28,28 +28,17 @@ export default async ({ payload, context, commandFn }) => {
       root: principal.root,
       payload: {
         roles: [
-          ...(payload.role
-            ? [
-                {
-                  id: payload.role,
-                  subject: {
-                    root: sceneRoot,
-                    domain: "scene",
-                    service: process.env.SERVICE,
-                    network: process.env.NETWORK,
-                  },
-                },
-              ]
-            : []),
-          {
-            id: "GroupAdmin",
+          // The founder is the group's first admin. A scene has no roles
+          // of its own: what someone may do in it is their role in its group.
+          ...["GroupMember", "GroupAdmin"].map((id) => ({
+            id,
             subject: {
               root: group.root,
               domain: "group",
               service: group.service,
               network: group.network,
             },
-          },
+          })),
         ],
       },
     },
@@ -63,23 +52,6 @@ export default async ({ payload, context, commandFn }) => {
       },
       groupsAdded: [group],
       correctNumber: 0,
-    },
-    // Add the principal to the group. 
-    {
-      domain: "group",
-      service: group.service,
-      network: group.network,
-      action: "add-principals",
-      root: group.root,
-      payload: {
-        principals: [
-          {
-            root: principal.root,
-            service: principal.service,
-            network: principal.network,
-          },
-        ],
-      },
     },
     // Let the session's network reach the group.
     {
@@ -105,9 +77,8 @@ export default async ({ payload, context, commandFn }) => {
     },
   };
 
-  // If the session already has a principal, or no role was added, no need to upgrade it.
-  // TODO im not sure the reason for not upgrading based on "role".
-  if (context.principal || !payload.role) return { events, response };
+  // A session that already has a principal keeps it.
+  if (context.principal) return { events, response };
 
   // Upgrade the session for the principal.
   const {
