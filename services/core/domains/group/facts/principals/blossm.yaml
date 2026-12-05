@@ -55,6 +55,28 @@ testing:
           service: core
           network: local.network
       code: 403
+    # A node's key, of a network the group lists and of one it doesn't.
+    - root: some-group-root
+      context:
+        network: some.network
+        key:
+          root: some-key-root
+          service: core
+          network: local.network
+      response:
+        - root: some-principal-root
+          service: core
+          network: local.network
+          roles:
+            - GroupMember
+    - root: some-group-root
+      context:
+        network: some.other-network
+        key:
+          root: some-key-root
+          service: core
+          network: local.network
+      code: 403
     - root: some-bogus-root
       code: 404
 

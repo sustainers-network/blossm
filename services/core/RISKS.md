@@ -98,10 +98,11 @@ it is closed.
 
 ## Group
 
-- **A node's key can list any group's members** through the
-  `group.principals` fact, if it knows the group's root. Projections on other
-  networks need this to know whom to push updates to. Sessions are answered
-  only for groups they are in.
+- **A node's key can list the members of any group that lets its network
+  in** through the `group.principals` fact, if it knows the group's root.
+  Projections on other networks need this to know whom to push updates to.
+  A group lets in the network its founder's session came through. No command
+  adds another yet. Sessions are answered only for groups they are in.
 - **A member removed while their request is in flight can get one more
   answer** from the `group.principals` fact.
 - **The `group.principals` fact treats a request with no context as
