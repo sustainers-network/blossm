@@ -42,6 +42,16 @@ it is closed.
 - **Scenes can't be registered from outside.** `scene.register` is internal.
   A client that needs a scene gets one through the command that owns its
   subject, such as `node.register`.
+- **A subject has one scene, and whoever registers it first founds it.** The
+  scene's root is worked out from its subject, so a second registration is
+  refused. The founder asking again is answered with the scene that is
+  there. A session that had no principal when it registered can't ask again
+  unless it kept the token it was answered with: the principal made for it
+  is the founder, and a retry without that token is refused like anyone
+  else's. A command that registers a scene for something it creates should
+  do both in one go, or another caller can found the scene in between.
+- **A scene's subject can't be called `key` or `connection`.** The gateways
+  read those names from a token to tell a node from a person.
 
 ## Challenge
 

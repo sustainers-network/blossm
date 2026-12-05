@@ -18,6 +18,8 @@ schema:
     root: String
     service: String
     network: String
+  # The root of the principal that registered the scene.
+  founder: String
 
 testing:
   examples:
