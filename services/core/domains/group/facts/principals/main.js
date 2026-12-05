@@ -10,7 +10,7 @@ export default async ({
   streamFn,
 }) => {
   // A group that doesn't exist isn't found.
-  await aggregateFn(root);
+  const group = await aggregateFn(root);
 
   const inGroup = (role) =>
     role.subject.root == root &&
@@ -22,6 +22,15 @@ export default async ({
   // to find whom to push a view's updates to: one inside this network calls
   // with no context at all, and another network's calls with its node's key.
   // The gateway route must stay protected, so that no context means internal.
+  // A key is answered only for a group that lets its network in: the
+  // network is the one its node proved, written into the key's token.
+  if (
+    context &&
+    context.key &&
+    !(group.state.networks || []).includes(context.network)
+  )
+    throw forbidden.message("This group isn't accessible.");
+
   // Asked of the caller's own principal, before the group is searched.
   if (context && !context.key) {
     const caller =

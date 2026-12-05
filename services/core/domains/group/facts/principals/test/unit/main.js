@@ -41,7 +41,9 @@ const holders = (others = []) =>
 // The group, and the caller's own principal.
 const aggregates = (roles = [role("GroupMember"), role("GroupAdmin")]) =>
   fake(async (_root, { domain } = {}) =>
-    domain == "principal" ? roles && { state: { roles } } : { state: {} }
+    domain == "principal"
+      ? roles && { state: { roles } }
+      : { state: { networks: ["some.listed-network"] } }
   );
 
 describe("Fact unit tests", () => {
@@ -130,8 +132,31 @@ describe("Fact unit tests", () => {
     expect(streamFake).to.have.callCount(102);
     expect(streamFake).to.have.been.calledWith(member("some-principal100"));
   });
-  it("should answer a projection: no context, or a node's key", async () => {
-    for (const ctx of [undefined, { key: { root: "some-key" }, principal: caller }]) {
+  it("should refuse a node's key of a network the group doesn't list, before searching", async () => {
+    const queryAggregatesFn = fake();
+    for (const keyNetwork of ["some.other-network", undefined])
+      try {
+        await main({
+          root,
+          context: { key: { root: "some-key" }, network: keyNetwork },
+          aggregateFn: aggregates(null),
+          queryAggregatesFn,
+        });
+        expect(2).to.equal(3);
+      } catch (e) {
+        expect(e.statusCode).to.equal(403);
+      }
+    expect(queryAggregatesFn).to.not.have.been.called;
+  });
+  it("should answer a projection: no context, or a node's key of a network the group lists", async () => {
+    for (const ctx of [
+      undefined,
+      {
+        key: { root: "some-key" },
+        principal: caller,
+        network: "some.listed-network",
+      },
+    ]) {
       const result = await main({
         root,
         context: ctx,
