@@ -3,7 +3,7 @@
 // registering a node gives a session its principal, scene and group, so this
 // needs no email. Runs across the session, principal, group, scene, role and
 // node domains.
-import { start } from "../sign_in.mjs";
+import { registerNode, start } from "../sign_in.mjs";
 
 export default async (world) => {
   const { actor, step, expect, check, eventually, network } = world;
@@ -15,20 +15,6 @@ export default async (world) => {
   // a refusal must not decide whether the steps after it can run.
   const asGuest = () => ({ auth: { cookies: { ...guest.state.cookies } } });
 
-  const register = async (person) => {
-    await start(world, person);
-    const { receipt } = expect(
-      await person.command("node.system", "register", {
-        network: `${person.name}.e2e.example.com`,
-      }),
-      202
-    );
-    check(
-      person.context().principal?.root == receipt.principal.root,
-      "the session was not given the new principal"
-    );
-    return receipt;
-  };
   const sceneRole = (id) => ({
     id,
     subject: { root: home.scene.root, domain: "scene", service: "core", network },
@@ -39,8 +25,8 @@ export default async (world) => {
     );
 
   await step("each registers a node and becomes a principal", async () => {
-    home = await register(owner);
-    visiting = (await register(guest)).principal;
+    home = await registerNode(world, owner);
+    visiting = (await registerNode(world, guest)).principal;
   });
 
   await step("the owner holds the scene, its group and its node", async () => {
