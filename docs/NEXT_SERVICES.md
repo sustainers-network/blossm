@@ -150,13 +150,13 @@ gcloud storage buckets create "gs://$PROJECT-roles" \
   --project="$PROJECT" --account="$OPERATOR"
 ```
 
-Set `vendors.cloud.gcp.rolesBuckets.development` in `config.yaml`, then upload
-each roles file from its own directory. The object path is taken from the
-last three directories, for example `core/domains/group/roles.yaml`:
-
-```bash
-cd services/core/domains/group && blossm roles upload -e development
-```
+Set `vendors.cloud.gcp.rolesBuckets.development` in `config.yaml`. Nothing is
+uploaded by hand: deploying a domain's command or fact gateway uploads the
+`roles.yaml` beside the gateway's folder, as the build identity, to
+`<service>/domains/<domain>/roles.yaml` in the bucket (`@blossm/cli` 0.0.1984
+or later). A changed role file takes effect when one of its domain's gateways
+is deployed again. A role file deleted from the repository stays in the bucket
+until someone deletes it there, and every file in the bucket counts.
 
 Roles files exist for `core.account`, `core.group`, `core.scene`,
 `system.node` and `system.key`. What a person may do in a scene is their role

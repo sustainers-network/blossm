@@ -145,7 +145,9 @@ it is closed.
   else: there are no scene or node roles. Each domain built on a group says what
   the group's rungs may do in it, in its own `roles.yaml`, and the files add
   up. Any file in the roles bucket can therefore add to any role: the
-  bucket is written by the operator and by the build identity (see below). Gateways need `@blossm/permissions-lookup`
+  bucket is written by the build identity, which uploads a domain's role file
+  when one of its gateways is deployed (see below). A person needs a
+  temporary grant to write there. Gateways need `@blossm/permissions-lookup`
   0.0.183 or later; an older one keeps one file's list and drops the rest.
 - **A gateway learns of a changed role up to five minutes late.** Permission
   lookups are cached that long per principal and group. A demoted admin can
