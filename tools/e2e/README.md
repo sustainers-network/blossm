@@ -30,9 +30,12 @@ yarn e2e --email you@example.com --node-network example.com
 
 ## What a run prints
 
-Each step prints `ok`, `FAIL` with what came back, or `wait` with what it
-needs: a code, a DNS record, a limit to reset. The steps after a `wait` in the
-same scenario are not run. The run exits 1 if any step failed.
+Each step is marked `✓` passed, `✗` failed with what came back, or `…`
+waiting with what it needs: a code, a DNS record, a limit to reset. The steps
+after a wait in the same scenario are not run. The run exits 1 if any step
+failed.
+
+Run it with `node tools/e2e/run.mjs` to leave out yarn's own lines.
 
 ## What is kept between runs
 

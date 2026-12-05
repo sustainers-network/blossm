@@ -2,9 +2,9 @@
 // Usage: node tools/e2e/run.mjs [scenario ...] [--network <domain>]
 //          [--email <address>] [--node-network <domain>] [--fresh]
 //
-// Every step makes real requests and prints `ok` or `FAIL`. A step that
-// cannot run yet (no emailed code given, a DNS record not published) prints
-// `wait` with what it needs. Exits 1 if any step failed.
+// Every step makes real requests and is marked passed or failed. A step that
+// cannot run yet (no emailed code given, a DNS record not published) says
+// what it needs. Exits 1 if any step failed.
 import readline from "node:readline/promises";
 import fs from "node:fs";
 
@@ -24,6 +24,15 @@ const dir = stateDir(network);
 if (fresh) fs.rmSync(dir, { recursive: true, force: true });
 
 export class Waiting extends Error {}
+
+// Colour and the in-place progress line only when a person is watching.
+const tty = process.stdout.isTTY;
+const paint = (code, text) => (tty ? `\x1b[${code}m${text}\x1b[0m` : text);
+const marks = {
+  ok: paint(32, "✓"),
+  FAIL: paint(31, "✗"),
+  wait: paint(33, "…"),
+};
 
 const results = [];
 const world = {
@@ -45,7 +54,7 @@ const world = {
       input: process.stdin,
       output: process.stdout,
     });
-    const answer = await prompt.question(`      ${question} `);
+    const answer = await prompt.question(`\n    ${paint(1, question)} `);
     prompt.close();
     return answer.trim();
   },
@@ -91,19 +100,26 @@ for (const name of chosen) {
     console.error(`No scenario ${name}. There are: ${scenarios.join(", ")}`);
     process.exit(2);
   }
-  console.log(`\n${name}`);
+  console.log(`\n${paint(1, name.replace(/^\d+_/, ""))}`);
   const { default: scenario } = await import(`./scenarios/${name}.mjs`);
   let blocked;
   const step = async (label, fn) => {
     if (blocked) return results.push(["skip", name, label, blocked]);
+    // Shows the step while it runs: some take half a minute.
+    if (tty) process.stdout.write(paint(2, `  -  ${label}`));
+    const done = (line) => console.log(`${tty ? "\r\x1b[2K" : ""}${line}`);
     try {
       await fn();
       results.push(["ok", name, label]);
-      console.log(`  ok    ${label}`);
+      done(`  ${marks.ok}  ${label}`);
     } catch (error) {
       const waiting = error instanceof Waiting;
-      results.push([waiting ? "wait" : "FAIL", name, label, error.message]);
-      console.log(`  ${waiting ? "wait " : "FAIL "} ${label}: ${error.message}`);
+      const kind = waiting ? "wait" : "FAIL";
+      results.push([kind, name, label, error.message]);
+      done(`  ${marks[kind]}  ${label}`);
+      console.log(
+        paint(waiting ? 33 : 31, `       ${waiting ? "needs " : ""}${error.message}`)
+      );
       // What follows in a scenario builds on this step.
       if (waiting) blocked = error.message;
     }
@@ -113,8 +129,13 @@ for (const name of chosen) {
 
 const count = (kind) => results.filter(([k]) => k == kind).length;
 console.log(
-  `\n${count("ok")} ok, ${count("FAIL")} failed, ${count("wait")} waiting, ${count(
-    "skip"
-  )} not run behind a wait`
+  `\n${[
+    `${count("ok")} passed`,
+    count("FAIL") && paint(31, `${count("FAIL")} failed`),
+    count("wait") && paint(33, `${count("wait")} waiting`),
+    count("skip") && `${count("skip")} not run yet`,
+  ]
+    .filter(Boolean)
+    .join(", ")}`
 );
 process.exit(count("FAIL") ? 1 : 0);
