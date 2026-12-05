@@ -28,15 +28,16 @@ export default async ({ root, context, aggregateFn }) => {
             network: node.network,
           },
         },
-        {
-          id: "GroupMember",
+        // Both rungs: an admin may have promoted the key.
+        ...["GroupMember", "GroupAdmin"].map((id) => ({
+          id,
           subject: {
             root: context.group.root,
             domain: "group",
             service: context.group.service,
             network: context.group.network,
           },
-        },
+        })),
       ],
     },
   };

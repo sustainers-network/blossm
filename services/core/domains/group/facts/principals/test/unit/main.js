@@ -38,6 +38,12 @@ const holders = (others = []) =>
     ...others,
   ]);
 
+// The group, and the caller's own principal.
+const aggregates = (roles = [role("GroupMember"), role("GroupAdmin")]) =>
+  fake(async (_root, { domain } = {}) =>
+    domain == "principal" ? roles && { state: { roles } } : { state: {} }
+  );
+
 describe("Fact unit tests", () => {
   afterEach(() => {
     restore();
@@ -46,7 +52,7 @@ describe("Fact unit tests", () => {
     const others = [...Array(101)].map((_, i) =>
       stored(`some-principal${i}`, [role("GroupMember")])
     );
-    const aggregateFake = fake.returns({ state: {} });
+    const aggregateFake = aggregates();
     const queryAggregatesFake = holders(others);
 
     const result = await main({
@@ -71,7 +77,7 @@ describe("Fact unit tests", () => {
     const result = await main({
       root,
       context,
-      aggregateFn: fake.returns({ state: {} }),
+      aggregateFn: aggregates(),
       queryAggregatesFn: holders([
         stored("some-other", [role("AccountAdmin", "account")]),
       ]),
@@ -81,27 +87,29 @@ describe("Fact unit tests", () => {
       member(caller.root, ["GroupMember", "GroupAdmin"]),
     ]);
   });
-  it("should refuse a caller that isn't a member", async () => {
-    for (const [found, ctx] of [
+  it("should refuse a caller that isn't a member, before searching the group", async () => {
+    for (const [roles, ctx] of [
+      [null, context],
       [[], context],
-      [[stored("some-other", [role("GroupMember")])], context],
-      [[stored(caller.root, [role("AccountAdmin", "account")])], context],
-      [[stored(caller.root, [role("GroupMember")])], {}],
+      [[role("AccountAdmin", "account")], context],
+      [[role("GroupMember")], {}],
     ]) {
       const streamFake = fake();
+      const queryAggregatesFake = fake.returns([]);
       let error;
       try {
         await main({
           root,
           context: ctx,
-          aggregateFn: fake.returns({ state: {} }),
-          queryAggregatesFn: fake.returns(found),
+          aggregateFn: aggregates(roles),
+          queryAggregatesFn: queryAggregatesFake,
           streamFn: streamFake,
         });
       } catch (e) {
         error = e;
       }
       expect(error && error.statusCode).to.equal(403);
+      expect(queryAggregatesFake).to.not.have.been.called;
       expect(streamFake).to.not.have.been.called;
     }
   });
@@ -114,7 +122,7 @@ describe("Fact unit tests", () => {
     await main({
       root,
       context,
-      aggregateFn: fake.returns({ state: {} }),
+      aggregateFn: aggregates(),
       queryAggregatesFn: holders(others),
       streamFn: streamFake,
     });
@@ -127,7 +135,7 @@ describe("Fact unit tests", () => {
       const result = await main({
         root,
         context: ctx,
-        aggregateFn: fake.returns({ state: {} }),
+        aggregateFn: aggregates(null),
         queryAggregatesFn: fake.returns([
           stored("some-member", [role("GroupMember")]),
         ]),

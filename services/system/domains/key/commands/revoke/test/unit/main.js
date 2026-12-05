@@ -55,6 +55,7 @@ describe("Command handler unit tests", () => {
             roles: [
               { id: "NodeNetwork", subject: { ...node, domain: "node" } },
               { id: "GroupMember", subject: { ...group, domain: "group" } },
+              { id: "GroupAdmin", subject: { ...group, domain: "group" } },
             ],
           },
         },

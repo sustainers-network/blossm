@@ -87,7 +87,8 @@ it is closed.
 - **A group's members and roles live only on each principal.** A role in a
   group is membership of it; the group keeps no list. Listing a group's
   members searches the principal store by the group's root, and the fact
-  answers at most 100 at a time unless streamed.
+  answers at most 100 at a time unless streamed. The whole search is held in
+  memory first, streamed or not.
 - **What someone may do in a scene is their role in its group**, and nothing
   else: there are no scene or node roles. `GroupAdmin` lists every permission
   that takes, in every service, in `core/domains/group/roles.yaml`. A service
