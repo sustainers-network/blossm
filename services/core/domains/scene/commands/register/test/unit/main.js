@@ -70,25 +70,6 @@ describe("Command handler unit tests", () => {
     expect(result).to.deep.equal({
       events: [
         {
-          domain: "principal",
-          service,
-          network,
-          action: "add-roles",
-          root: uuid,
-          payload: {
-            roles: [
-              {
-                id: "GroupMember",
-                subject: { root: groupRoot, domain: "group", service, network },
-              },
-              {
-                id: "GroupAdmin",
-                subject: { root: groupRoot, domain: "group", service, network },
-              },
-            ],
-          },
-        },
-        {
           action: "register",
           payload: {
             subject: {
@@ -107,6 +88,25 @@ describe("Command handler unit tests", () => {
           groupsAdded: [{ root: groupRoot, service, network }],
           root,
           correctNumber: 0,
+        },
+        {
+          domain: "principal",
+          service,
+          network,
+          action: "add-roles",
+          root: uuid,
+          payload: {
+            roles: [
+              {
+                id: "GroupMember",
+                subject: { root: groupRoot, domain: "group", service, network },
+              },
+              {
+                id: "GroupAdmin",
+                subject: { root: groupRoot, domain: "group", service, network },
+              },
+            ],
+          },
         },
         {
           domain: "group",
@@ -188,25 +188,6 @@ describe("Command handler unit tests", () => {
     expect(result).to.deep.equal({
       events: [
         {
-          domain: "principal",
-          service: principalService,
-          network: principalNetwork,
-          action: "add-roles",
-          root: principalRoot,
-          payload: {
-            roles: [
-              {
-                id: "GroupMember",
-                subject: { root: groupRoot, domain: "group", service, network },
-              },
-              {
-                id: "GroupAdmin",
-                subject: { root: groupRoot, domain: "group", service, network },
-              },
-            ],
-          },
-        },
-        {
           action: "register",
           payload: {
             subject: {
@@ -225,6 +206,25 @@ describe("Command handler unit tests", () => {
           groupsAdded: [{ root: groupRoot, service, network }],
           root,
           correctNumber: 0,
+        },
+        {
+          domain: "principal",
+          service: principalService,
+          network: principalNetwork,
+          action: "add-roles",
+          root: principalRoot,
+          payload: {
+            roles: [
+              {
+                id: "GroupMember",
+                subject: { root: groupRoot, domain: "group", service, network },
+              },
+              {
+                id: "GroupAdmin",
+                subject: { root: groupRoot, domain: "group", service, network },
+              },
+            ],
+          },
         },
         {
           domain: "group",
@@ -280,24 +280,36 @@ describe("Command handler unit tests", () => {
   });
   it("should answer the founder's retry with the scene that is there, and refuse anyone else", async () => {
     const group = { root: groupRoot, service, network };
-    const existing = fake.resolves({
-      state: { group, founder: principalRoot },
-    });
+    let groupEvents = 5;
+    const existing = fake(async (_, { domain } = {}) =>
+      domain == "group"
+        ? groupEvents && { lastEventNumber: groupEvents - 1 }
+        : { state: { group, founder: principalRoot } },
+    );
     const ask = (context) => main({ payload, context, aggregateFn: existing });
-    expect(await ask({ principal: { root: principalRoot } })).to.deep.equal({
+    const founder = { principal: { root: principalRoot, service, network } };
+    expect(await ask(founder)).to.deep.equal({
       response: { receipt: { scene: { root, service, network }, group } },
     });
     expect(existing).to.have.been.calledWith(root, { notFoundThrows: false });
-    for (const context of [{ principal: { root: "some-other" } }, {}])
+    // While the group holds no more than its first entries, they and the
+    // founder's role are written again, in case one was lost.
+    for (groupEvents of [0, 1, 2])
+      expect(
+        (await ask(founder)).events.map((event) => event.action),
+      ).to.deep.equal(["add-roles", "add-admins", "add-networks"]);
+    groupEvents = 3;
+    expect((await ask(founder)).events).to.be.undefined;
+    for (const other of [{ principal: { root: "some-other" } }, {}])
       try {
-        await ask(context);
+        await ask(other);
         expect(2).to.equal(3);
       } catch (e) {
         expect(e.statusCode).to.equal(409);
       }
   });
   it("should refuse a subject whose name would pass a person's token off as a node's", async () => {
-    for (const domain of ["key", "connection"])
+    for (const domain of ["key", "connection", "account"])
       try {
         await main({
           payload: { subject: { ...payload.subject, domain } },
