@@ -1,0 +1,116 @@
+name: remove-networks
+domain: group
+service: core
+
+root: true
+
+contexts:
+  - principal
+
+payload:
+  networks:
+    - string
+
+dependencies:
+  # At least the runtime that refuses a numbered event written from a group
+  # that has since changed.
+  "@blossm/command": ">=0.0.338"
+  "@blossm/errors": "*"
+
+devDependencies:
+  "mocha": "^11.6.0"
+  "chai": "^5.2.0"
+  "sinon": "^21.0.0"
+  "sinon-chai": "^4.0.0"
+
+testing:
+  validate:
+    ok:
+      - networks:
+          - some.network
+    bad:
+      - networks: 3
+      - networks:
+          - 3
+
+  normalize:
+    - payload:
+        networks:
+          - some.network
+        bogus: some-bogus
+      normalized:
+        networks:
+          - some.network
+
+  steps:
+    # An admin shuts a network out.
+    - pre:
+        - domain: group
+          service: core
+          root: some-group-root
+          action: add-networks
+          payload:
+            networks:
+              - some.group-network
+              - some.third-network
+        - domain: group
+          service: core
+          root: some-group-root
+          action: add-admins
+          payload:
+            admins:
+              - some-admin-root
+      payload:
+        networks:
+          - some.third-network
+      context:
+        network: some.group-network
+        principal:
+          root: some-admin-root
+          service: core
+          network: some.group-network
+      root: some-group-root
+      code: 202
+    # It is already out.
+    - payload:
+        networks:
+          - some.never-network
+      context:
+        network: some.group-network
+        principal:
+          root: some-admin-root
+          service: core
+          network: some.group-network
+      root: some-group-root
+      code: 204
+    # Not an admin.
+    - payload:
+        networks:
+          - some.third-network
+      context:
+        network: some.group-network
+        principal:
+          root: some-member-root
+          service: core
+          network: some.group-network
+      root: some-group-root
+      code: 403
+    # The network the admin is acting through stays.
+    - payload:
+        networks:
+          - some.group-network
+      context:
+        network: some.group-network
+        principal:
+          root: some-admin-root
+          service: core
+          network: some.group-network
+      root: some-group-root
+      code: 400
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-group-remove-networks@blossm-network-development.iam.gserviceaccount.com
