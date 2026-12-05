@@ -260,8 +260,12 @@ describe("Fact unit tests", () => {
     const ask = (networks, subject = group) => {
       process.env.NETWORK = here;
       return main({
-        context: { network: there, principal: { root: "some-root" } },
-        query: { subject },
+        context: {
+          network: there,
+          principal: { root: "some-root" },
+          ...(subject && { group: subject }),
+        },
+        query: {},
         aggregateFn: fake(async (_root, { domain } = {}) =>
           domain == "group"
             ? networks && { state: { networks } }
@@ -279,6 +283,9 @@ describe("Fact unit tests", () => {
     it("should tell a network the group doesn't list nothing of it", async () => {
       for (const networks of [[here], [], undefined])
         expect((await ask(networks)).response).to.deep.equal([held[4]]);
+    });
+    it("should answer for no group when the token names none", async () => {
+      expect((await ask([here, there], null)).response).to.deep.equal([held[4]]);
     });
     it("should not answer for a subject on another network", async () => {
       expect(

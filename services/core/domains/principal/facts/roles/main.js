@@ -2,10 +2,11 @@ export default async ({ query, context, aggregateFn }) => {
   const aggregate = await aggregateFn(context.principal.root);
 
   // A network is told the roles whose subject is on it. It is also told the
-  // caller's roles in one group of this network, if it asks for that group
-  // by name and the group lists that network: this is how a network built
-  // on this one weighs what a member of a group here may do there.
-  const asked = query && query.subject;
+  // caller's roles in the group their token names, if that group is on this
+  // network and lists the network that asks: this is how a network built on
+  // this one weighs what a member of a group here may do there. The group
+  // comes from the signed token, never from the request.
+  const asked = context.group;
   const group =
     asked &&
     asked.network == process.env.NETWORK &&

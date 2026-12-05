@@ -61,8 +61,8 @@ testing:
         principal:
           root: some-other-principal-root
       response: []
-    # Another network asks about a group here that lists it, and one that
-    # doesn't.
+    # A token from another network names a group here that lists it, then
+    # one that doesn't.
     - pre:
         - domain: group
           service: core
@@ -100,8 +100,7 @@ testing:
         network: some.network
         principal:
           root: some-member-root
-      query:
-        subject:
+        group:
           root: some-open-group-root
           service: core
           network: local.network
@@ -116,8 +115,7 @@ testing:
         network: some.network
         principal:
           root: some-member-root
-      query:
-        subject:
+        group:
           root: some-closed-group-root
           service: core
           network: local.network

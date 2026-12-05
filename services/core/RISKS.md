@@ -102,9 +102,9 @@ it is closed.
   not late. Someone put out of the group altogether is refused at once: see
   below.
 - **Another network is told a caller's roles in one group here, if the group
-  lists that network.** A gateway there asks `principal.roles` for the group
-  named in the caller's signed token, and weighs those roles against its own
-  role file. It is told nothing of groups that don't list it, and nothing of
+  lists that network.** A gateway there asks `principal.roles` with the
+  caller's own token, the answer covers the group that signed token names,
+  and the gateway weighs those roles against its own role file. It is told nothing of groups that don't list it, and nothing of
   any other subject here. What a rung allows on that network is that
   network's decision: its role file is in its own bucket. Nothing yet checks
   that the group belongs to a scene of the domain the route is for; a command
