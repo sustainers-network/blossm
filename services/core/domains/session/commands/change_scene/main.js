@@ -41,6 +41,15 @@ export default async ({ payload, context, claims, aggregateFn }) => {
   // Remove the old context domain.
   delete context[context.domain];
 
+  // The scene's subject goes into the token under its domain name, and a
+  // gateway reads it from there to tell what the scene is of. A name the
+  // token already uses would leave something else in that place.
+  const taken = sceneAggregate.state.subject.domain;
+  if (taken in context || ["scene", "group", "domain"].includes(taken))
+    throw deps.badRequestError.message(
+      "This scene can't be entered: its subject's name is used by the token."
+    );
+
   // Create a new token inheriting from the current session.
   const token = await deps.createJwt({
     options: {
@@ -51,9 +60,8 @@ export default async ({ payload, context, claims, aggregateFn }) => {
     },
     payload: {
       context: {
-        // Add the routing information of the new scene. It goes first, so
-        // everything below wins over it: a scene's subject can never replace
-        // the session, the principal or anything else the token holds.
+        // Add the routing information of the new scene: what the scene is
+        // of. Nothing below has its name, see above.
         [sceneAggregate.state.subject.domain]: {
           root: sceneAggregate.state.subject.root,
           service: sceneAggregate.state.subject.service,
