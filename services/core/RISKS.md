@@ -101,14 +101,34 @@ it is closed.
 - **A node's key can list the members of any group that lets its network
   in** through the `group.principals` fact, if it knows the group's root.
   Projections on other networks need this to know whom to push updates to.
-  A group lets in the network its founder's session came through. No command
-  adds another yet. Sessions are answered only for groups they are in.
+  A group lets in the network its founder's session came through, and any
+  its admins add. Sessions are answered only for groups they are in.
 - **A route weighed in a group names what the scene has to be of.** The
   node and key routes name `node`, so a role in the group of any other kind
   of thing does not count there. A gateway does not start with such a route
   that names nothing. This needs `@blossm/command-gateway` 0.0.583 or later,
   which a build takes as the newest published; an older one would ignore
   `subject`.
+- **A group's admins choose which networks it lets in**, with
+  `add-networks` and `remove-networks`. On a network it lets in, the group's
+  roles count at that network's gateways, sessions that came through it can
+  manage the members, and its nodes can list them. The network is not asked:
+  what a role may do there is that network's role file, and its routes that
+  weigh a group role name what the scene has to be of. An admin can't remove
+  the network they are acting through, and changes are numbered, so a group
+  always keeps at least one network.
+- **This network always counts a group's roles at its own gateways**, listed
+  or not: the roles are kept here. Listing or removing this network only
+  decides whether sessions that came through it can manage the members and
+  whether its nodes can list them.
+- **`add-networks` must not be used before every network runs gateways that
+  bind a group route to its subject** (`@blossm/command-gateway` 0.0.583 or
+  later, with `subject` on each `context: group` route). An older gateway on a network a
+  group lets in would count the group's roles at routes meant for another
+  kind of thing.
+- **A network shut out keeps its hold for up to five minutes** at its own
+  gateways, where permissions are cached. The members list and member
+  changes close at once.
 - **A member removed while their request is in flight can get one more
   answer** from the `group.principals` fact.
 - **The `group.principals` fact treats a request with no context as

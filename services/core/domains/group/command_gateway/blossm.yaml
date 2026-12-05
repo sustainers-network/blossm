@@ -6,6 +6,12 @@ commands:
     privileges: none
   - name: remove-principals
     privileges: none
+  # Which networks the group lets in. Each command checks the caller against
+  # the group's own list of admins.
+  - name: add-networks
+    privileges: none
+  - name: remove-networks
+    privileges: none
 
 #don't change
 procedure: command-gateway
