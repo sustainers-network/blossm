@@ -16,54 +16,42 @@ testing:
     - domain: principal
       procedure: event-store
       service: core
-    - domain: group
-      procedure: event-store
-      service: core
 
   steps:
     - pre:
-        - domain: group
+        - domain: principal
           service: core
-          root: some-group-root
-          action: add-principals
+          root: some-principal-root
+          action: add-roles
           payload:
-            principals:
-              - root: some-principal-root
-                service: some-principal-service
-                network: some.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
+              - id: GroupAdmin
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
       context:
         principal:
           root: some-principal-root
-          service: some-principal-service
-          network: some.network
+          service: core
+          network: local.network
       response:
         - root: some-group-root
           service: core
           network: local.network
-      code: 202
-    - pre:
-        - domain: group
-          service: core
-          root: some-other-group-root
-          action: add-principals
-          payload:
-            principals:
-              - root: some-other-principal-root
-                service: some-other-principal-service
-                network: some.other-network
-      context:
-        principal:
-          root: some-principal-root
-          service: some-principal-service
-          network: some.network
-      response: []
     - context:
         principal:
           root: some-missing-root
-          service: some-missing-service
-          network: some.network
+          service: core
+          network: local.network
       response: []
-      code: 202
 
 #don't change
 procedure: fact

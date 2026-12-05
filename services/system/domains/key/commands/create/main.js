@@ -34,15 +34,29 @@ export default async ({ payload, context, aggregateFn }) => {
         service: "core",
         action: "add-roles",
         payload: {
-          roles: payload.roles.map((role) => ({
-            id: role,
-            subject: {
-              root: context.node.root,
-              domain: "node",
-              service: context.node.service,
-              network: context.node.network,
+          roles: [
+            ...payload.roles.map((role) => ({
+              id: role,
+              subject: {
+                root: context.node.root,
+                domain: "node",
+                service: context.node.service,
+                network: context.node.network,
+              },
+            })),
+            // A key is a member of the scene's group, like anyone who acts
+            // in the scene. Its tokens name the scene, and a scene's token
+            // only works for a principal with a role in the scene's group.
+            {
+              id: "GroupMember",
+              subject: {
+                root: context.group.root,
+                domain: "group",
+                service: context.group.service,
+                network: context.group.network,
+              },
             },
-          })),
+          ],
         },
         root: principalRoot,
       },

@@ -7,48 +7,95 @@ import main from "../../main.js";
 chai.use(sinonChai);
 const { expect } = chai;
 
-const caller = { root: "some-caller", service: "some-service", network: "some.network" };
+const service = "some-service";
+const network = "some.network";
+process.env.SERVICE = service;
+process.env.NETWORK = network;
+
+const root = "some-root";
+const role = (id, domain = "group") => ({
+  id,
+  subject: { root, domain, service, network },
+});
+// A principal as the principal store returns it.
+const stored = (name, roles) => ({
+  root: name,
+  service,
+  network,
+  state: { roles },
+});
+const member = (name, ids = ["GroupMember"]) => ({
+  root: name,
+  service,
+  network,
+  roles: ids,
+});
+const caller = { root: "some-caller", service, network };
 const context = { principal: caller };
+const holders = (others = []) =>
+  fake.returns([
+    stored(caller.root, [role("GroupMember"), role("GroupAdmin")]),
+    ...others,
+  ]);
 
 describe("Fact unit tests", () => {
   afterEach(() => {
     restore();
   });
-  it("should return successfully", async () => {
-    const root = "some-root";
-    const principals = [caller];
-    const returnedPrincipals = [caller];
+  it("should return the principals that hold a role in the group, a hundred at most", async () => {
+    const others = [...Array(101)].map((_, i) =>
+      stored(`some-principal${i}`, [role("GroupMember")])
+    );
+    const aggregateFake = fake.returns({ state: {} });
+    const queryAggregatesFake = holders(others);
 
-    for (let i = 1; i < 102; i++) {
-      principals.push(`some-principal${i}`);
-      if (i < 100) returnedPrincipals.push(`some-principal${i}`);
-    }
-
-    const aggregateFake = fake.returns({
-      state: {
-        principals,
-      },
+    const result = await main({
+      root,
+      context,
+      aggregateFn: aggregateFake,
+      queryAggregatesFn: queryAggregatesFake,
     });
 
-    const result = await main({ root, context, aggregateFn: aggregateFake });
-
     expect(aggregateFake).to.have.been.calledWith(root);
-    expect(result).to.deep.equal({ response: returnedPrincipals });
+    expect(queryAggregatesFake).to.have.been.calledWith({
+      domain: "principal",
+      queryPairs: [{ key: "roles.subject.root", value: root }],
+    });
+    expect(result.response).to.have.length(100);
+    expect(result.response[0]).to.deep.equal(
+      member(caller.root, ["GroupMember", "GroupAdmin"])
+    );
+    expect(result.response[1]).to.deep.equal(member("some-principal0"));
+  });
+  it("should leave out a principal whose role is over something else with that root", async () => {
+    const result = await main({
+      root,
+      context,
+      aggregateFn: fake.returns({ state: {} }),
+      queryAggregatesFn: holders([
+        stored("some-other", [role("AccountAdmin", "account")]),
+      ]),
+    });
+
+    expect(result.response).to.deep.equal([
+      member(caller.root, ["GroupMember", "GroupAdmin"]),
+    ]);
   });
   it("should refuse a caller that isn't a member", async () => {
-    for (const [state, ctx] of [
-      [{}, context],
-      [{ principals: [{ ...caller, root: "some-other" }] }, context],
-      [{ principals: [caller] }, {}],
-      [{ principals: [{}] }, {}],
+    for (const [found, ctx] of [
+      [[], context],
+      [[stored("some-other", [role("GroupMember")])], context],
+      [[stored(caller.root, [role("AccountAdmin", "account")])], context],
+      [[stored(caller.root, [role("GroupMember")])], {}],
     ]) {
       const streamFake = fake();
       let error;
       try {
         await main({
-          root: "some-root",
+          root,
           context: ctx,
-          aggregateFn: fake.returns({ state }),
+          aggregateFn: fake.returns({ state: {} }),
+          queryAggregatesFn: fake.returns(found),
           streamFn: streamFake,
         });
       } catch (e) {
@@ -58,43 +105,34 @@ describe("Fact unit tests", () => {
       expect(streamFake).to.not.have.been.called;
     }
   });
-  it("should stream successfully", async () => {
-    const root = "some-root";
-    const principals = [caller];
-
-    for (let i = 1; i < 102; i++) {
-      principals.push(`some-principal${i}`);
-    }
-
-    const aggregateFake = fake.returns({
-      state: {
-        principals,
-      },
-    });
+  it("should stream every member", async () => {
+    const others = [...Array(101)].map((_, i) =>
+      stored(`some-principal${i}`, [role("GroupMember")])
+    );
     const streamFake = fake();
 
     await main({
       root,
       context,
-      aggregateFn: aggregateFake,
+      aggregateFn: fake.returns({ state: {} }),
+      queryAggregatesFn: holders(others),
       streamFn: streamFake,
     });
 
-    expect(aggregateFake).to.have.been.calledWith(root);
     expect(streamFake).to.have.callCount(102);
-    for (const principal of principals) {
-      expect(streamFake).to.have.been.calledWith(principal);
-    }
+    expect(streamFake).to.have.been.calledWith(member("some-principal100"));
   });
   it("should answer a projection: no context, or a node's key", async () => {
-    const principals = [{ root: "some-member" }];
     for (const ctx of [undefined, { key: { root: "some-key" }, principal: caller }]) {
       const result = await main({
-        root: "some-root",
+        root,
         context: ctx,
-        aggregateFn: fake.returns({ state: { principals } }),
+        aggregateFn: fake.returns({ state: {} }),
+        queryAggregatesFn: fake.returns([
+          stored("some-member", [role("GroupMember")]),
+        ]),
       });
-      expect(result).to.deep.equal({ response: principals });
+      expect(result).to.deep.equal({ response: [member("some-member")] });
     }
   });
 });

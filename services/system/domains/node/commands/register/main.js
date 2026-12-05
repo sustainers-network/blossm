@@ -4,7 +4,8 @@ export default async ({ payload, context, commandFn }) => {
   // Create new roots for the node.
   const nodeRoot = deps.uuid();
 
-  // Register the scene.
+  // Register the scene. Whoever registers it becomes an admin of its group,
+  // which is what lets them verify the node and manage its keys.
   const {
     body: {
       _tokens,
@@ -16,7 +17,6 @@ export default async ({ payload, context, commandFn }) => {
     domain: "scene",
     service: "core",
     payload: {
-      role: "SceneAdmin",
       subject: {
         root: nodeRoot,
         domain: process.env.DOMAIN,
@@ -28,27 +28,6 @@ export default async ({ payload, context, commandFn }) => {
 
   return {
     events: [
-      {
-        domain: "principal",
-        service: (newContext || context).principal.service,
-        network: (newContext || context).principal.network,
-        action: "add-roles",
-        root: (newContext || context).principal.root,
-        context: newContext || context,
-        payload: {
-          roles: [
-            {
-              id: "NodeAdmin",
-              subject: {
-                root: nodeRoot,
-                domain: "node",
-                service: process.env.SERVICE,
-                network: process.env.NETWORK,
-              },
-            },
-          ],
-        },
-      },
       {
         action: "register",
         root: nodeRoot,

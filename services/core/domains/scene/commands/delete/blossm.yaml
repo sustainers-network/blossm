@@ -47,34 +47,41 @@ testing:
     - domain: principal
       service: core
       procedure: event-store
-    - domain: group
-      service: core
-      procedure: event-store
 
   steps:
     - pre:
-        # The principal administers the scene being deleted.
+        # The principal administers the group of the scene being deleted.
         - domain: principal
           service: core
           root: some-principal-root
           action: add-roles
           payload:
             roles:
-              - id: SceneAdmin
+              - id: GroupMember
                 subject:
-                  root: cb00ed30-b743-4fda-a8a1-c27544374f2e
-                  domain: scene
+                  root: some-group-root
+                  domain: group
                   service: core
                   network: local.network
-        - domain: group 
+              - id: GroupAdmin
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
+        # And is only a member of another.
+        - domain: principal
           service: core
-          root: some-group-root
-          action: add-principals
+          root: some-principal-root
+          action: add-roles
           payload:
-            principals:
-              - root: some-principal-root
-                service: core
-                network: local.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-member-group-root
+                  domain: group
+                  service: core
+                  network: local.network
         - domain: scene
           service: core
           root: cb00ed30-b743-4fda-a8a1-c27544374f2e
@@ -95,6 +102,7 @@ testing:
           service: some-scene-service-root
           network: some.scene-network-root
       code: 202
+    # A scene of a group the principal isn't in.
     - pre:
         - domain: scene
           service: core
@@ -116,36 +124,15 @@ testing:
           service: some-scene-service-root
           network: some.scene-network-root
       code: 403
-    # In the scene's group, and an admin of another scene, but not of this one.
+    # A scene of a group the principal is in but doesn't administer.
     - pre:
-        - domain: principal
-          service: core
-          root: some-principal-root
-          action: add-roles
-          payload:
-            roles:
-              - id: SceneAdmin
-                subject:
-                  root: cb00ed30-b743-4fda-a8a1-c27544374f2e
-                  domain: scene
-                  service: core
-                  network: local.network
-        - domain: group
-          service: core
-          root: some-group-root
-          action: add-principals
-          payload:
-            principals:
-              - root: some-principal-root
-                service: core
-                network: local.network
         - domain: scene
           service: core
           root: eb00ed30-b743-4fda-a8a1-c27544374f2e
           action: register
           payload:
             group:
-              root: some-group-root
+              root: some-member-group-root
               service: core
               network: local.network
       context:
@@ -166,16 +153,16 @@ testing:
           action: delete
           payload:
             deleted: 2019-12-31T00:00:00.000Z
-      payload:
-        scene:
-          root: cb00ed30-b743-4fda-a8a1-c27544374f2e
-          service: some-scene-service-root
-          network: some.scene-network-root
       context:
         principal:
           root: some-principal-root
           service: core
           network: local.network
+      payload:
+        scene:
+          root: cb00ed30-b743-4fda-a8a1-c27544374f2e
+          service: some-scene-service-root
+          network: some.scene-network-root
       code: 204
 
 #don't change

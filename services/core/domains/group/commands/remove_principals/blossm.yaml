@@ -12,6 +12,14 @@ payload:
     - root: string
       service: string
       network: domain
+      # Named, only these roles are taken and the principal stays a member.
+      # With none named the principal is put out of the group.
+      roles:
+        type:
+          - type: string
+            in:
+              - GroupAdmin
+        optional: true
 
 dependencies:
   # At least the runtime that writes a numbered event before queuing the
@@ -33,8 +41,20 @@ testing:
           - root: some-root
             service: some-service
             network: some.network
+      - principals:
+          - root: some-root
+            service: some-service
+            network: some.network
+            roles:
+              - GroupAdmin
     bad:
       - principals: 3
+      - principals:
+          - root: some-root
+            service: some-service
+            network: some.network
+            roles:
+              - GroupMember
       - principals:
           - root: 3
       - principals:
@@ -60,6 +80,38 @@ testing:
             service: some-service
             network: some.network
 
+    # Named roles add up. One listing with none named takes every role.
+    - payload:
+        principals:
+          - root: some-root
+            service: some-service
+            network: some.network
+            roles:
+              - GroupAdmin
+          - root: some-root
+            service: some-service
+            network: some.network
+            roles:
+              - GroupAdmin
+          - root: some-other-root
+            service: some-service
+            network: some.network
+            roles:
+              - GroupAdmin
+          - root: some-other-root
+            service: some-service
+            network: some.network
+      normalized:
+        principals:
+          - root: some-root
+            service: some-service
+            network: some.network
+            roles:
+              - GroupAdmin
+          - root: some-other-root
+            service: some-service
+            network: some.network
+
   dependencies:
     - domain: principal
       service: core
@@ -75,36 +127,24 @@ testing:
           payload:
             networks:
               - some.group-network
-        - domain: group
-          service: core
-          root: some-group-root
-          action: add-principals
-          payload:
-            principals:
-              - root: some-admin-root
-                service: core
-                network: some.group-network
         - domain: principal
           service: core
           root: some-admin-root
           action: add-roles
           payload:
             roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
               - id: GroupAdmin
                 subject:
                   root: some-group-root
                   domain: group
                   service: core
                   network: local.network
-        - domain: group
-          service: core
-          root: some-group-root
-          action: add-principals
-          payload:
-            principals:
-              - root: some-principal-root
-                service: core
-                network: some.group-network
         - domain: principal
           service: core
           root: some-principal-root
@@ -117,15 +157,6 @@ testing:
                   domain: group
                   service: core
                   network: local.network
-        - domain: group
-          service: core
-          root: some-group-root
-          action: add-principals
-          payload:
-            principals:
-              - root: some-leaver-root
-                service: core
-                network: some.group-network
         - domain: principal
           service: core
           root: some-leaver-root
@@ -133,6 +164,24 @@ testing:
           payload:
             roles:
               - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
+        - domain: principal
+          service: core
+          root: some-deputy-root
+          action: add-roles
+          payload:
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
+              - id: GroupAdmin
                 subject:
                   root: some-group-root
                   domain: group
@@ -221,7 +270,37 @@ testing:
           network: some.group-network
       root: some-group-root
       code: 202
-    # 6. A group that isn't in the caller's network is refused.
+    # 6. An admin makes another admin a member again.
+    - payload:
+        principals:
+          - root: some-deputy-root
+            service: core
+            network: some.group-network
+            roles:
+              - GroupAdmin
+      context:
+        network: some.group-network
+        principal:
+          root: some-admin-root
+          service: core
+          network: some.group-network
+      root: some-group-root
+      code: 202
+    # 7. Who, still a member, can no longer remove anyone.
+    - payload:
+        principals:
+          - root: some-admin-root
+            service: core
+            network: some.group-network
+      context:
+        network: some.group-network
+        principal:
+          root: some-deputy-root
+          service: core
+          network: some.group-network
+      root: some-group-root
+      code: 403
+    # 8. A group that isn't in the caller's network is refused.
     - pre:
         - domain: group
           service: core

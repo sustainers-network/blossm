@@ -4,7 +4,10 @@ service: core
 isPublic: true
 
 actions:
-  - add-principals
+  # Marks that someone was put out of the group or stepped down, and carries
+  # nothing. Members and their roles live on each principal; this event is
+  # numbered so that two such changes can't both be written from the same
+  # state.
   - remove-principals
   - add-networks
   - remove-networks
@@ -12,100 +15,33 @@ actions:
 schema:
   networks:
     - String
-  principals:
-    - root: String
-      service: String
-      network: String
-
-indexes:
-  - principals.root 
-  - principals.service
-  - principals.network
 
 dependencies:
   "@blossm/array-difference": "*"
 
 testing:
   examples:
-    - action: add-principals
-      payload:
-        principals:
-          - root: some-principal
-            service: some-principal-service
-            network: some.principal-network
-    - action: add-principals
-      payload:
-        principals:
-          - root: some-other-principal
-            service: some-other-principal-service
-            network: some.other-principal-network
-    - action: remove-principals
-      payload:
-        principals:
-          - root: some-principal
-            service: some-principal-service
-            network: some.principal-network
     - action: add-networks
       payload:
         networks:
           - some.network
+    - action: remove-principals
+      payload: {}
     - action: remove-networks
       payload:
         networks:
           - some.network
 
   handlers:
-    - action: add-principals
-      examples:
-        - state:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
-          payload:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
-              - root: some-other-principal
-                service: some-other-principal-service
-                network: some.other-principal-network
-          result:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
-              - root: some-other-principal
-                service: some-other-principal-service
-                network: some.other-principal-network
     - action: remove-principals
       examples:
         - state:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
-              - root: some-other-principal
-                service: some-other-principal-service
-                network: some.other-principal-network
-          payload:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
+            networks:
+              - some.network
+          payload: {}
           result:
-            principals:
-              - root: some-other-principal
-                service: some-other-principal-service
-                network: some.other-principal-network
-        - state: {}
-          payload:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
-          result:
-            principals: []
+            networks:
+              - some.network
     - action: add-networks
       examples:
         - state:

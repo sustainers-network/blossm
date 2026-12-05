@@ -197,22 +197,8 @@ describe("Command handler unit tests", () => {
         value: hmacEmail,
       }],
     });
-    expect(queryAggregatesFnFake.getCall(1)).to.have.been.calledWith({
-      domain: "group",
-      queryPairs: [{
-        key: "principals.root",
-        value: contextPrincipalRoot,
-      },
-      {
-        key: "principals.service",
-        value: contextPrincipalService,
-      },
-      {
-        key: "principals.network",
-        value: contextPrincipalNetwork,
-      }],
-    });
-    expect(queryAggregatesFnFake).to.have.callCount(2);
+    // Who is in a group is read from the principals alone.
+    expect(queryAggregatesFnFake).to.have.been.calledOnce;
     expect(aggregateFake.getCall(0)).to.have.been.calledWith(
       contextPrincipalRoot,
       {
@@ -242,62 +228,13 @@ describe("Command handler unit tests", () => {
           principal: account.state.principal,
         },
         events: [
+          // Every role, group roles among them: holding one is being in the group.
           {
             action: "add-roles",
             domain: "principal",
             service,
             root: principalRoot,
-            payload: {
-              roles: [
-                {
-                  id: "some-other-role-id",
-                  subject: {
-                    root: "some-other-role-root",
-                    domain,
-                    service,
-                    network,
-                  },
-                },
-                {
-                  id: "some-silly-role-id",
-                  subject: { root: "some-silly-root", domain: "non-group", service, network },
-                },
-                {
-                  id: "some-other-silly-role-id",
-                  subject: { root: "some-other-silly-root", domain: "non-group", service, network },
-                },
-              ],
-            },
-          },
-          {
-            action: "add-roles",
-            domain: "principal",
-            service,
-            root: principalRoot,
-            payload: { roles: [{
-                  id: roleId,
-                  subject: {
-                    root: sessionPrincipalGroupRoot,
-                    domain: "group",
-                    service,
-                    network,
-                  },
-                }] },
-          },
-          {
-            action: "add-principals",
-            domain: "group",
-            service,
-            root: sessionPrincipalGroupRoot,
-            payload: {
-              principals: [
-                {
-                  root: principalRoot,
-                  service: principalService,
-                  network: principalNetwork,
-                },
-              ],
-            },
+            payload: { roles: sessionPrincipalAggregate.state.roles },
           },
           {
             action: "remove-roles",
@@ -306,34 +243,7 @@ describe("Command handler unit tests", () => {
             root: contextPrincipalRoot,
             // Numbered from the principal as it was when saved.
             correctNumber: 5,
-            payload: { roles: [
-                ...sessionPrincipalAggregate.state.roles.filter(
-                  (role) => role.subject.domain != "group"
-                ),
-                {
-                  id: roleId,
-                  subject: {
-                    root: sessionPrincipalGroupRoot,
-                    domain: "group",
-                    service,
-                    network,
-                  },
-                }] },
-          },
-          {
-            action: "remove-principals",
-            domain: "group",
-            payload: {
-              principals: [
-                {
-                  network: contextPrincipalNetwork,
-                  root: contextPrincipalRoot,
-                  service: contextPrincipalService,
-                },
-              ],
-            },
-            root: sessionPrincipalGroupRoot,
-            service,
+            payload: { roles: sessionPrincipalAggregate.state.roles },
           },
         ],
       },
@@ -475,22 +385,7 @@ describe("Command handler unit tests", () => {
         value: hmacEmail,
       }],
     });
-    expect(queryAggregatesFnFake.getCall(1)).to.have.been.calledWith({
-      domain: "group",
-      queryPairs: [{
-        key: "principals.root",
-        value: principalRoot,
-      },
-      {
-        key: "principals.service",
-        value: principalService,
-      },
-      {
-        key: "principals.network",
-        value: principalNetwork,
-      }],
-    });
-    expect(queryAggregatesFnFake).to.have.callCount(2);
+    expect(queryAggregatesFnFake).to.have.been.calledOnce;
     expect(aggregateFake.getCall(0)).to.have.been.calledWith(contextPrincipalRoot, {
       domain: "principal",
       service: contextPrincipalService,
@@ -517,57 +412,13 @@ describe("Command handler unit tests", () => {
         },
         events: [
           {
-            action: "add-roles",
-            domain: "principal",
-            service,
-            root: principalRoot,
-            payload: { roles: [{ id: "some-role-id", subject: { root: principalGroupRoot, domain: "group", service, network } }] },
-          },
-          {
-            action: "add-principals",
-            domain: "group",
-            service,
-            root: principalGroupRoot,
-            payload: {
-              principals: [
-                {
-                  root: principalRoot,
-                  service: principalService,
-                  network: principalNetwork,
-                },
-              ],
-            },
-          },
-          {
             action: "remove-roles",
             domain: "principal",
             service,
             root: principalRoot,
             correctNumber: 5,
-            payload: {
-              roles: [
-                ...principalAggregate.state.roles.filter(
-                  (role) => role.subject.domain != "group"
-                ),
-                { id: "some-role-id", subject: { root: principalGroupRoot, domain: "group", service, network } },
-              ],
-            },
+            payload: { roles: principalAggregate.state.roles },
           },
-          {
-            action: "remove-principals",
-            domain: "group",
-            payload: {
-              principals: [
-                {
-                  network: principalNetwork,
-                  root: principalRoot,
-                  service: principalService,
-                },
-              ],
-            },
-            root: principalGroupRoot,
-            service,
-          }
         ],
       },
     });
@@ -629,7 +480,7 @@ describe("Command handler unit tests", () => {
       payload: { roles: [sameIdRole] },
     });
   });
-  it("should carry a group role over to the account's principal and nothing else", async () => {
+  it("should carry a group role over to the account's principal with principal events alone", async () => {
     replace(deps, "secret", fake.returns(hmacSecret));
     replace(deps, "hmacCreate", fake.returns(hmacEmail));
 
@@ -665,11 +516,9 @@ describe("Command handler unit tests", () => {
     });
 
     const { events } = commandFnFake.lastCall.args[0].options;
-    expect(events.map((e) => `${e.action}:${e.root}`)).to.deep.equal([
-      `add-roles:${principalRoot}`,
-      `add-principals:${principalGroupRoot}`,
-      `remove-roles:${contextPrincipalRoot}`,
-      `remove-principals:${principalGroupRoot}`,
+    expect(events.map((e) => `${e.domain}:${e.action}:${e.root}`)).to.deep.equal([
+      `principal:add-roles:${principalRoot}`,
+      `principal:remove-roles:${contextPrincipalRoot}`,
     ]);
     expect(events[0].payload.roles.map((role) => role.id)).to.deep.equal([
       "some-new-group-role-id",

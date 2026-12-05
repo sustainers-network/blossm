@@ -52,9 +52,7 @@ The dependency order is unchanged. Only the first item of step 1 is prepared.
 3. Commands:
 - core.group.add_principals
 - core.group.remove_principals
-- core.principal.add_roles
 - core.principal.add_scenes
-- core.principal.remove_roles
 - core.principal.remove_scenes
 - core.scene.delete
 - core.session.change_scene

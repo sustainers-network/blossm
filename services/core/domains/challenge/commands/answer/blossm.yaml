@@ -54,9 +54,6 @@ testing:
     - domain: principal
       procedure: event-store
       service: core
-    - domain: group
-      procedure: event-store
-      service: core
 
   steps:
     - pre:

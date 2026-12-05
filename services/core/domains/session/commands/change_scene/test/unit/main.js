@@ -1,125 +1,108 @@
 import * as chai from "chai";
-import chaiDateTime from "chai-datetime";
 import sinonChai from "sinon-chai";
-import { restore, replace, fake, stub, match, useFakeTimers } from "sinon";
+import { restore, replace, fake, match, useFakeTimers } from "sinon";
 
 import main from "../../main.js";
 import deps from "../../deps.js";
 
-chai.use(chaiDateTime);
 chai.use(sinonChai);
 const { expect } = chai;
 
 let clock;
-const now = new Date();
 
-const newSceneRoot = "some-new-scene-root";
-const sceneService = "some-scene-service";
-const sceneNetwork = "some-scene-network";
-
-const payload = {
-  scene: newSceneRoot,
-};
-
-const token = "some-token";
-const project = "some-projectl";
-const sessionRoot = "some-session-root";
-const account = "some-account";
-const oldDomain = "some-old-domain";
-const contextPrincipalRoot = "some-context-principal-root";
-const contextPrincipalService = "some-context-principal-service";
-const contextPrincipalNetwork = "some-context-principal-network";
-const context = {
-  account,
-  session: {
-    root: sessionRoot,
-  },
-  principal: {
-    root: contextPrincipalRoot,
-    service: contextPrincipalService,
-    network: contextPrincipalNetwork,
-  },
-  domain: oldDomain,
-  [oldDomain]: "some-old-domain",
-};
-const sceneAggregateRoot = "some-scene-aggregate-root";
-const sceneAggregateDomain = "some-scene-aggregate-domain";
-const sceneAggregateService = "some-scene-aggregate-service";
-const sceneAggregateNetwork = "some-scene-aggregate-network";
-
-const groupPrincipalRoot = "some-group-principal-root";
-const groupRoot = "some-group-root";
-
-const iss = "some-iss";
-const aud = "some-aud";
-const sub = "some-sub";
-const exp = deps.stringFromDate(new Date(deps.fineTimestamp() + 300));
-const claims = {
-  iss,
-  aud,
-  sub,
-  exp,
-};
-
+const project = "some-project";
 const service = "some-service";
-const network = "some-network";
-
+const network = "some.network";
 process.env.GCP_PROJECT = project;
 process.env.SERVICE = service;
 process.env.NETWORK = network;
 
+const token = "some-token";
+const payload = { scene: "some-new-scene-root" };
+const session = { root: "some-session-root" };
+const principal = {
+  root: "some-principal-root",
+  service: "some-principal-service",
+  network: "some.principal-network",
+};
+const oldDomain = "some-old-domain";
+const context = {
+  account: "some-account",
+  session,
+  principal,
+  domain: oldDomain,
+  [oldDomain]: "some-old-domain",
+  // The group of the scene being left.
+  group: { root: "some-old-group-root", service, network },
+};
+const subject = {
+  root: "some-subject-root",
+  domain: "some-subject-domain",
+  service: "some-subject-service",
+  network: "some.subject-network",
+};
+const group = { root: "some-group-root", service, network };
+const role = (id, root = group.root, domain = "group") => ({
+  id,
+  subject: { root, domain, service, network },
+});
+const claims = {
+  iss: "some-iss",
+  aud: "some-aud",
+  sub: "some-sub",
+  exp: deps.stringFromDate(new Date(deps.fineTimestamp() + 300)),
+};
+
+// The session, the scene and the caller's principal.
+const stores = ({
+  roles = [role("GroupMember")],
+  scene = {},
+  sessionState = {},
+} = {}) =>
+  fake(async (root, { domain } = {}) =>
+    domain == "scene"
+      ? { state: { subject, group, ...scene } }
+      : domain == "principal"
+      ? roles && { state: { roles } }
+      : { state: sessionState, lastEventNumber: 4 }
+  );
+const signing = () => {
+  const signFake = fake();
+  const signerFake = fake.resolves({ keyId: "some-key-version", signFn: signFake });
+  replace(deps, "signer", signerFake);
+  const createJwtFake = fake.returns(token);
+  replace(deps, "createJwt", createJwtFake);
+  return { signFake, signerFake, createJwtFake };
+};
+const refused = async (options, ctx = context) => {
+  const { createJwtFake } = signing();
+  try {
+    await main({ payload, context: { ...ctx }, claims, aggregateFn: stores(options) });
+  } catch (e) {
+    expect(createJwtFake).to.not.have.been.called;
+    return e;
+  } finally {
+    restore();
+  }
+};
+
 describe("Command handler unit tests", () => {
   beforeEach(() => {
-    clock = useFakeTimers(now.getTime());
+    clock = useFakeTimers(Date.now());
   });
   afterEach(() => {
     clock.restore();
     restore();
   });
-  it("should return successfully", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
+  it("should issue a token for the scene, its subject and its group", async () => {
+    const { signFake, signerFake, createJwtFake } = signing();
+    const aggregateFn = stores();
 
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
-
-    const aggregateFake = stub()
-      .onFirstCall()
-      .returns({ state: {}, lastEventNumber: 4 })
-      .onSecondCall()
-      .returns({
-        state: {
-          subject: {
-            domain: sceneAggregateDomain,
-            service: sceneAggregateService,
-            network: sceneAggregateNetwork,
-            root: sceneAggregateRoot,
-          },
-          group: {
-            root: groupRoot,
-            service,
-            network,
-          }
-        },
-      });
-
-    const queryAggregatesFnFake = fake
-      .returns([{
-        root: groupRoot,
-        service,
-        network,
-      }]);
     const result = await main({
       payload,
-      context,
+      context: { ...context },
       claims,
-      aggregateFn: aggregateFake,
-      queryAggregatesFn: queryAggregatesFnFake,
+      aggregateFn,
     });
 
     expect(result).to.deep.equal({
@@ -127,66 +110,40 @@ describe("Command handler unit tests", () => {
         {
           action: "change-scene",
           correctNumber: 5,
-          payload: {
-            scene: {
-              root: newSceneRoot,
-              service,
-              network,
-            },
-          },
-          root: sessionRoot,
+          payload: { scene: { root: payload.scene, service, network } },
+          root: session.root,
         },
       ],
       tokens: [{ network, type: "access", value: token }],
     });
-    expect(aggregateFake).to.have.been.calledWith(sessionRoot);
-    expect(aggregateFake).to.have.been.calledWith(newSceneRoot, {
+    expect(aggregateFn).to.have.been.calledWith(session.root);
+    expect(aggregateFn).to.have.been.calledWith(payload.scene, {
       domain: "scene",
     });
-    expect(queryAggregatesFnFake).to.have.been.calledWith({
-      domain: "group",
-      queryPairs: [{
-        key: "principals.root",
-        value: contextPrincipalRoot,
-      },
-      {
-        key: "principals.service",
-        value: contextPrincipalService,
-      },
-      {
-        key: "principals.network",
-        value: contextPrincipalNetwork,
-      }],
+    expect(aggregateFn).to.have.been.calledWith(principal.root, {
+      domain: "principal",
+      notFoundThrows: false,
     });
-    expect(aggregateFake).to.have.callCount(2);
     expect(createJwtFake).to.have.been.calledWith({
       options: {
-        issuer: iss,
-        subject: sub,
-        audience: aud,
-        expiresIn: Date.parse(exp) - deps.fineTimestamp(),
+        issuer: claims.iss,
+        subject: claims.sub,
+        audience: claims.aud,
+        expiresIn: Date.parse(claims.exp) - deps.fineTimestamp(),
       },
       payload: {
         context: {
-          account,
-          session: {
-            root: sessionRoot,
-          },
-          scene: {
-            root: newSceneRoot,
-            service,
-            network,
-          },
-          domain: sceneAggregateDomain,
-          principal: {
-            root: contextPrincipalRoot,
-            service: contextPrincipalService,
-            network: contextPrincipalNetwork,
-          },
-          [sceneAggregateDomain]: {
-            root: sceneAggregateRoot,
-            service: sceneAggregateService,
-            network: sceneAggregateNetwork,
+          account: context.account,
+          session,
+          principal,
+          scene: { root: payload.scene, service, network },
+          // The new scene's group, not the one of the scene left.
+          group,
+          domain: subject.domain,
+          [subject.domain]: {
+            root: subject.root,
+            service: subject.service,
+            network: subject.network,
           },
         },
       },
@@ -199,470 +156,70 @@ describe("Command handler unit tests", () => {
             key: "access",
             location: "global",
             project,
-          }),
+          })
       ),
     });
   });
-  it("should return successfully with network in context", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
-
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
-
-    const aggregateFake = stub()
-      .onFirstCall()
-      .returns({ state: {}, lastEventNumber: 4 })
-      .onSecondCall()
-      .returns({
-        state: {
-          subject: {
-            domain: sceneAggregateDomain,
-            service: sceneAggregateService,
-            network: sceneAggregateNetwork,
-            root: sceneAggregateRoot,
-          },
-          group: {
-            root: groupRoot,
-            service,
-            network,
-          }
-        },
-      });
-    
-    const queryAggregatesFnFake = fake
-      .returns([{
-        root: groupRoot,
-        service,
-        network,
-      }]);
-
-    const contextNetwork = "some-context-network";
+  it("should issue the token for the network in the context", async () => {
+    signing();
     const result = await main({
       payload,
-      context: {
-        ...context,
-        network: contextNetwork,
-      },
+      context: { ...context, network: "some.context-network" },
       claims,
-      aggregateFn: aggregateFake,
-      queryAggregatesFn: queryAggregatesFnFake,
+      aggregateFn: stores(),
     });
 
-    expect(result).to.deep.equal({
-      events: [
-        {
-          action: "change-scene",
-          correctNumber: 5,
-          payload: {
-            scene: {
-              root: newSceneRoot,
-              service,
-              network,
-            },
-          },
-          root: sessionRoot,
-        },
-      ],
-      tokens: [{ network: contextNetwork, type: "access", value: token }],
-    });
-    expect(aggregateFake).to.have.been.calledWith(sessionRoot);
-    expect(aggregateFake).to.have.been.calledWith(newSceneRoot, {
-      domain: "scene",
-    });
-    expect(aggregateFake).to.have.callCount(2);
-    expect(queryAggregatesFnFake).to.have.been.calledWith({
-      domain: "group",
-      queryPairs: [{
-        key: "principals.root",
-        value: contextPrincipalRoot,
-      },
-      {
-        key: "principals.service",
-        value: contextPrincipalService,
-      },
-      {
-        key: "principals.network",
-        value: contextPrincipalNetwork,
-      }],
-    });
-    expect(createJwtFake).to.have.been.calledWith({
-      options: {
-        issuer: iss,
-        subject: sub,
-        audience: aud,
-        expiresIn: Date.parse(exp) - deps.fineTimestamp(),
-      },
-      payload: {
-        context: {
-          network: contextNetwork,
-          account,
-          session: {
-            root: sessionRoot,
-          },
-          scene: {
-            root: newSceneRoot,
-            service,
-            network,
-          },
-          principal: {
-            root: contextPrincipalRoot,
-            service: contextPrincipalService,
-            network: contextPrincipalNetwork,
-          },
-          domain: sceneAggregateDomain,
-          [sceneAggregateDomain]: {
-            root: sceneAggregateRoot,
-            service: sceneAggregateService,
-            network: sceneAggregateNetwork,
-          },
-        },
-      },
-      keyId: "some-key-version",
-      signFn: match(
-        (fn) =>
-          fn == signFake &&
-          signerFake.calledWith({
-            ring: "jwt",
-            key: "access",
-            location: "global",
-            project,
-          }),
-      ),
-    });
+    expect(result.tokens).to.deep.equal([
+      { network: "some.context-network", type: "access", value: token },
+    ]);
   });
-  it("should throw correctly if scene isnt accessible", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
-
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
-
-    const error = "some-error";
-    const messageFake = fake.returns(error);
-    replace(deps, "forbiddenError", {
-      message: messageFake,
-    });
-
-    const aggregateFake = stub()
-      .onFirstCall()
-      .returns({ state: {}, lastEventNumber: 4 })
-      .onSecondCall()
-      .returns({
-        state: {
-          subject: {
-            domain: sceneAggregateDomain,
-            service: sceneAggregateService,
-            network: sceneAggregateNetwork,
-            root: sceneAggregateRoot,
-          },
-          group: {
-            root: "bogus",
-            service,
-            network,
-          }
-        },
-      });
-
-    const queryAggregatesFnFake = fake
-      .returns([{
-        root: groupRoot,
-        service,
-        network,
-      }]);
-
-    try {
-      await main({
-        payload,
-        context,
-        claims,
-        aggregateFn: aggregateFake,
-        queryAggregatesFn: queryAggregatesFnFake,
-      });
-      //shouldn't get called
-      expect(2).to.equal(3);
-    } catch (e) {
-      expect(messageFake).to.have.been.calledWith(
-        "This scene isn't accessible.",
-        {
-          info: {
-            scene: newSceneRoot,
-          },
-        }
-      );
-      expect(e).to.equal(error);
-    }
+  it("should refuse a principal with no role in the scene's group", async () => {
+    for (const roles of [
+      null,
+      [],
+      [role("GroupAdmin", "some-other-group-root")],
+      // The group of the scene being left.
+      [role("GroupAdmin", context.group.root)],
+      [role("AccountAdmin", group.root, "account")],
+    ])
+      expect((await refused({ roles })).statusCode).to.equal(403);
   });
-  it("should throw correctly if no scenes", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
-
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
-
-    const error = "some-error";
-    const messageFake = fake.returns(error);
-    replace(deps, "forbiddenError", {
-      message: messageFake,
-    });
-
-    const aggregateFake = stub()
-      .onFirstCall()
-      .returns({ state: {}, lastEventNumber: 4 })
-      .onSecondCall()
-      .returns({
-        state: {
-          subject: {
-            domain: sceneAggregateDomain,
-            service: sceneAggregateService,
-            network: sceneAggregateNetwork,
-            root: sceneAggregateRoot,
-          },
-          group: {
-            root: groupRoot,
-            service,
-            network,
-          }
-        },
-      });
-    
-    const queryAggregatesFnFake = fake
-      .returns([]);
-
-    try {
-      await main({
-        payload,
-        context,
-        claims,
-        aggregateFn: aggregateFake,
-        queryAggregatesFn: queryAggregatesFnFake,
-      });
-      //shouldn't get called
-      expect(2).to.equal(3);
-    } catch (e) {
-      expect(messageFake).to.have.been.calledWith(
-        "This scene isn't accessible.",
-        {
-          info: {
-            scene: newSceneRoot,
-          },
-        }
-      );
-      expect(e).to.equal(error);
-    }
+  it("should refuse a deleted scene and a terminated session", async () => {
+    expect(
+      (await refused({ scene: { deleted: "some-date" } })).message
+    ).to.equal("This scene has been deleted.");
+    expect(
+      (await refused({ sessionState: { terminated: "some-date" } })).message
+    ).to.equal("This session is terminated.");
   });
-  it("should throw correctly if the scene is deleted", async () => {
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
+  it("should throw what signing throws", async () => {
     replace(deps, "signer", fake.resolves({}));
-
-    const aggregateFake = stub()
-      .onFirstCall()
-      .returns({ state: {}, lastEventNumber: 4 })
-      .onSecondCall()
-      .returns({
-        state: {
-          deleted: deps.stringDate(),
-          subject: {
-            domain: sceneAggregateDomain,
-            service: sceneAggregateService,
-            network: sceneAggregateNetwork,
-            root: sceneAggregateRoot,
-          },
-          group: {
-            root: groupRoot,
-            service,
-            network,
-          }
-        },
-      });
-
-    const queryAggregatesFnFake = fake
-      .returns([{
-        root: groupRoot,
-        service,
-        network,
-      }]);
-    const error = "some-error";
-    const messageFake = fake.returns(error);
-    replace(deps, "badRequestError", {
-      message: messageFake,
-    });
-
-    let thrown;
+    replace(deps, "createJwt", fake.rejects("some-error"));
     try {
-      await main({
-        payload,
-        context,
-        claims,
-        aggregateFn: aggregateFake,
-        queryAggregatesFn: queryAggregatesFnFake,
-      });
+      await main({ payload, context: { ...context }, claims, aggregateFn: stores() });
+      expect.fail("should have thrown");
     } catch (e) {
-      thrown = e;
-    }
-    expect(thrown).to.equal(error);
-    expect(messageFake).to.have.been.calledWith("This scene has been deleted.");
-    expect(createJwtFake).to.not.have.been.called;
-  });
-  it("should throw correctly if session terminated", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
-
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
-
-    const aggregateFake = stub()
-      .onFirstCall()
-      .returns({ state: { terminated: deps.stringDate() } })
-      .onSecondCall()
-      .returns({
-        state: {
-          subject: {
-            domain: sceneAggregateDomain,
-            service: sceneAggregateService,
-            network: sceneAggregateNetwork,
-            root: sceneAggregateRoot,
-          },
-          group: {
-            root: groupRoot,
-            service,
-            network,
-          }
-        },
-      });
-
-    const queryAggregatesFnFake = fake
-      .returns([{
-        root: groupRoot,
-        service,
-        network,
-      }]);
-    const error = "some-error";
-    const messageFake = fake.returns(error);
-    replace(deps, "badRequestError", {
-      message: messageFake,
-    });
-
-    try {
-      await main({
-        payload,
-        context,
-        claims,
-        aggregateFn: aggregateFake,
-        queryAggregatesFn: queryAggregatesFnFake,
-      });
-      //shouldn't get called
-      expect(2).to.equal(3);
-    } catch (e) {
-      expect(messageFake).to.have.been.calledWith(
-        "This session is terminated."
-      );
-      expect(e).to.equal(error);
-    }
-  });
-  it("should throw correctly", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
-
-    const errorMessage = "some-error";
-    const createJwtFake = fake.rejects(errorMessage);
-    replace(deps, "createJwt", createJwtFake);
-
-    const aggregateFake = stub()
-      .onFirstCall()
-      .returns({ state: {}, lastEventNumber: 4 })
-      .onSecondCall()
-      .returns({
-        state: {
-          subject: {
-            domain: sceneAggregateDomain,
-            service: sceneAggregateService,
-            network: sceneAggregateNetwork,
-            root: sceneAggregateRoot,
-          },
-          group: {  
-            root: groupRoot,
-            service,
-            network,
-          }
-        },
-      });
-
-    const queryAggregatesFnFake = fake
-      .returns([{
-        root: groupRoot,
-        service,
-        network,
-      }]);
-    try {
-      await main({
-        payload,
-        context,
-        claims,
-        aggregateFn: aggregateFake,
-        queryAggregatesFn: queryAggregatesFnFake,
-      });
-      //shouldn't get called
-      expect(2).to.equal(3);
-    } catch (e) {
-      expect(e.message).to.equal(errorMessage);
+      expect(e.message).to.equal("some-error");
     }
   });
   it("should never let a scene's subject replace part of the token", async () => {
-    const session = { root: sessionRoot };
-    const principal = { root: contextPrincipalRoot };
     const held = { root: "some-held-root" };
-    for (const domain of ["principal", "session", "held", "scene", "domain"]) {
-      const createJwtFake = fake.returns(token);
-      replace(deps, "createJwt", createJwtFake);
-      replace(deps, "signer", fake.resolves({}));
+    for (const domain of ["principal", "session", "held", "scene", "group", "domain"]) {
+      const { createJwtFake } = signing();
       await main({
         payload,
         context: { session, principal, held },
         claims,
-        aggregateFn: stub()
-          .onFirstCall()
-          .returns({ state: {} })
-          .onSecondCall()
-          .returns({
-            state: {
-              subject: { domain, root: "some-chosen-root" },
-              group: { root: groupRoot, service, network },
-            },
-          }),
-        queryAggregatesFn: fake.returns([{ root: groupRoot, service, network }]),
+        aggregateFn: stores({
+          scene: { subject: { domain, root: "some-chosen-root" } },
+        }),
       });
       expect(createJwtFake.firstCall.args[0].payload.context, domain).to.deep.equal({
         session,
         principal,
         held,
         scene: { root: payload.scene, service, network },
+        group,
         domain,
       });
       restore();

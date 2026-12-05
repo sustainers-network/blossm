@@ -24,23 +24,20 @@ const role = (id, groupRoot = root, domain = "group") => ({
 });
 const otherRoles = [
   role("GroupAdmin", "some-other-group-root"),
-  role("SceneAdmin", root, "scene"),
+  role("AccountAdmin", root, "account"),
 ];
 
 const stores = ({ networks = [network], roles = {} } = {}) => {
   const held = {
-    [admin.root]: [role("GroupAdmin")],
-    [otherAdmin.root]: [role("GroupAdmin"), role("GroupMember"), ...otherRoles],
+    [admin.root]: [role("GroupMember"), role("GroupAdmin")],
+    [otherAdmin.root]: [role("GroupMember"), role("GroupAdmin"), ...otherRoles],
     [member.root]: [role("GroupMember"), ...otherRoles],
     ...roles,
   };
   return fake(async (aggregateRoot, { domain } = {}) =>
     domain == "principal"
       ? held[aggregateRoot] && { state: { roles: held[aggregateRoot] } }
-      : {
-          state: { principals: [admin, otherAdmin, member], networks },
-          lastEventNumber: 7,
-        }
+      : { state: { networks }, lastEventNumber: 7 }
   );
 };
 const run = (caller, principals, options) =>
@@ -57,7 +54,7 @@ const statusCode = async (...args) => {
     return e.statusCode;
   }
 };
-const removed = (principal, ids = ["GroupAdmin", "GroupMember"]) => [
+const removed = (principal, ids) => [
   {
     domain: "principal",
     service,
@@ -71,7 +68,7 @@ const removed = (principal, ids = ["GroupAdmin", "GroupMember"]) => [
     action: "remove-principals",
     root,
     correctNumber: 8,
-    payload: { principals: [principal] },
+    payload: {},
   },
 ];
 
@@ -81,17 +78,25 @@ describe("Command handler unit tests", () => {
   });
   it("should let an admin remove a member, with every role for this group and no other", async () => {
     expect((await run(admin, [member])).events).to.deep.equal(
-      removed(member)
+      removed(member, ["GroupMember", "GroupAdmin"])
     );
   });
   it("should let an admin remove another admin", async () => {
     expect((await run(admin, [otherAdmin])).events).to.deep.equal(
-      removed(otherAdmin)
+      removed(otherAdmin, ["GroupMember", "GroupAdmin"])
     );
+  });
+  it("should let an admin make another admin a member again", async () => {
+    expect(
+      (await run(admin, [{ ...otherAdmin, roles: ["GroupAdmin"] }])).events
+    ).to.deep.equal(removed(otherAdmin, ["GroupAdmin"]));
+    // A member has no admin role to lose.
+    expect(await run(admin, [{ ...member, roles: ["GroupAdmin"] }])).to.be
+      .undefined;
   });
   it("should let a member leave", async () => {
     expect((await run(member, [member])).events).to.deep.equal(
-      removed(member)
+      removed(member, ["GroupMember", "GroupAdmin"])
     );
   });
   it("should return nothing if the principal isn't in the group", async () => {
@@ -100,6 +105,17 @@ describe("Command handler unit tests", () => {
   it("should refuse an admin removing themselves", async () => {
     expect(await statusCode(admin, [admin])).to.equal(403);
     expect(await statusCode(admin, [member, admin])).to.equal(403);
+    // Nor by naming themselves with another service or network.
+    expect(
+      await statusCode(admin, [{ ...admin, service: "some-other-service" }])
+    ).to.equal(403);
+    expect(
+      await statusCode(admin, [{ ...admin, network: "some.other-network" }])
+    ).to.equal(403);
+    // Nor step down on their own.
+    expect(
+      await statusCode(admin, [{ ...admin, roles: ["GroupAdmin"] }])
+    ).to.equal(403);
   });
   it("should refuse a member removing someone else", async () => {
     expect(await statusCode(member, [admin])).to.equal(403);
@@ -108,10 +124,12 @@ describe("Command handler unit tests", () => {
   it("should refuse a caller that isn't a member", async () => {
     expect(await statusCode(outsider, [member])).to.equal(403);
     expect(await statusCode(outsider, [outsider])).to.equal(403);
-    // Holding the role without being a member isn't enough.
+    // A role in another group isn't enough.
     expect(
       await statusCode(outsider, [member], {
-        roles: { [outsider.root]: [role("GroupAdmin")] },
+        roles: {
+          [outsider.root]: [role("GroupAdmin", "some-other-group-root")],
+        },
       })
     ).to.equal(403);
   });

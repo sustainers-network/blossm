@@ -1,17 +1,16 @@
 import deps from "./deps.js";
 
-const principalLimit = 100;
+// How many principals one request may name. A group has no size limit: its
+// members are not kept together anywhere.
+const perRequest = 100;
 
-const same = (a, b) =>
-  a.root == b.root && a.service == b.service && a.network == b.network;
-
-// The ids of the roles a principal holds for this group.
-const groupRoles = async ({ principal, root, aggregateFn }) => {
+// The roles a principal holds in this group. A group's members and their
+// roles live only on each principal, so one event changes one person whole.
+const heldIn = async ({ principal, root, aggregateFn }) => {
   const principalAggregate = await aggregateFn(principal.root, {
     domain: "principal",
     notFoundThrows: false,
   });
-
   return ((principalAggregate && principalAggregate.state.roles) || [])
     .filter(
       (role) =>
@@ -23,83 +22,70 @@ const groupRoles = async ({ principal, root, aggregateFn }) => {
     .map((role) => role.id);
 };
 
+// A principal's roles are read by its root alone, so the root alone says
+// whether two are the same: naming oneself with another service or network
+// is still naming oneself.
+const same = (a, b) => a.root == b.root;
+
 export default async ({ context, payload, root, aggregateFn }) => {
-  // A member always holds a role. Validation lets an empty root or service
-  // through, and a network can't be empty.
+  // Validation lets an empty root or service through, and a network can't be
+  // empty.
   if (payload.principals.some((p) => !p.roles.length || !p.root || !p.service))
     throw deps.badRequestError.message(
       "Each principal needs a root, a service, a network and a role."
     );
 
-  // The principals joining the group, and the members gaining a role in it.
-  const principalsToAdd = [];
-  const principalsToPromote = [];
+  if (payload.principals.length > perRequest)
+    throw deps.badRequestError.message(
+      `At most ${perRequest} principals can be added at a time.`
+    );
+
+  // Every member holds GroupMember. An admin holds GroupAdmin as well.
+  const wanted = (roles) => [...new Set(["GroupMember", ...roles])];
+
+  // Each principal with the roles they are to gain.
+  const changes = [];
 
   if (root) {
-    // If we're adding to a group that already exists, get the group's aggregate.
     const groupAggregate = await aggregateFn(root);
-    const members = groupAggregate.state.principals || [];
 
-    // Make sure the session's context network can access the group based on its networks.
+    // Only allow adding principals from networks that the group already knows.
     if (!(groupAggregate.state.networks || []).includes(context.network))
       throw deps.forbiddenError.message("This group isn't accessible.");
 
-    // Make sure the calling principal is a member of the group and administers it.
+    // Only an admin of the group changes who is in it.
     if (
-      !members.some((p) => same(p, context.principal)) ||
       !(
-        await groupRoles({ principal: context.principal, root, aggregateFn })
+        await heldIn({ principal: context.principal, root, aggregateFn })
       ).includes("GroupAdmin")
     )
       throw deps.forbiddenError.message("This group isn't accessible.");
 
     for (const principal of payload.principals) {
-      if (!members.some((p) => same(p, principal))) {
-        principalsToAdd.push(principal);
-        continue;
-      }
       // A member only gains the roles they don't hold yet.
-      const held = await groupRoles({ principal, root, aggregateFn });
-      const roles = principal.roles.filter((role) => !held.includes(role));
-      if (roles.length) principalsToPromote.push({ ...principal, roles });
+      const held = await heldIn({ principal, root, aggregateFn });
+      const roles = wanted(principal.roles).filter(
+        (role) => !held.includes(role)
+      );
+      if (roles.length) changes.push({ ...principal, roles });
     }
 
-    // Make sure the total principals in the group after adding won't exceed the limit.
-    if (members.length + principalsToAdd.length > principalLimit)
-      throw deps.badRequestError.message(
-        `A group has a max size of ${principalLimit}`,
-        {
-          info: {
-            currentCount: members.length,
-          },
-        }
-      );
-
     // If there is nothing to change, return.
-    if (!principalsToAdd.length && !principalsToPromote.length) return;
+    if (!changes.length) return;
   } else {
-    // A new group always starts with its creator as an admin, so it is never without one.
+    // A new group always starts with its creator as an admin, so it starts with one.
     const own = payload.principals.find((p) => same(p, context.principal));
-    principalsToAdd.push(
+    changes.push(
       {
         root: context.principal.root,
         service: context.principal.service,
         network: context.principal.network,
-        roles: [...new Set(["GroupAdmin", ...(own ? own.roles : [])])],
+        roles: wanted(["GroupAdmin", ...(own ? own.roles : [])]),
       },
-      ...payload.principals.filter((p) => !same(p, context.principal))
+      ...payload.principals
+        .filter((p) => !same(p, context.principal))
+        .map((p) => ({ ...p, roles: wanted(p.roles) }))
     );
-
-    // Make sure the number of principals doesn't exceed the limit.
-    if (principalsToAdd.length > principalLimit)
-      throw deps.badRequestError.message(
-        `A group has a max size of ${principalLimit}`,
-        {
-          info: {
-            currentCount: 0,
-          },
-        }
-      );
   }
 
   // Make a new root if needed.
@@ -107,8 +93,8 @@ export default async ({ context, payload, root, aggregateFn }) => {
 
   return {
     events: [
-      // Add the roles to the principals. A member always holds a role for the group.
-      ...[...principalsToAdd, ...principalsToPromote].map((principal) => ({
+      // One event per principal: joining and gaining a role are the same act.
+      ...changes.map((principal) => ({
         domain: "principal",
         service: process.env.SERVICE,
         network: process.env.NETWORK,
@@ -126,22 +112,6 @@ export default async ({ context, payload, root, aggregateFn }) => {
           })),
         },
       })),
-      // Add the principals to this group.
-      ...(principalsToAdd.length
-        ? [
-            {
-              action: "add-principals",
-              root: groupRoot,
-              payload: {
-                principals: principalsToAdd.map((principal) => ({
-                  root: principal.root,
-                  service: principal.service,
-                  network: principal.network,
-                })),
-              },
-            },
-          ]
-        : []),
       // If making a new group, add the session context's network to the group.
       ...(groupRoot != root
         ? [
