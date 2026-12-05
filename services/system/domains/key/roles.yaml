@@ -1,0 +1,7 @@
+# A key belongs to a node, whose authority is its scene's group. This adds
+# what that group's admin may do with keys. See
+# core/domains/group/roles.yaml.
+GroupAdmin:
+  permissions:
+    - system:key:create
+    - system:key:delete

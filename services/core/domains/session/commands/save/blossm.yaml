@@ -57,9 +57,6 @@ testing:
     - domain: principal
       procedure: event-store
       service: core
-    - domain: group
-      procedure: event-store
-      service: core
     - domain: account
       procedure: event-store
       service: core
@@ -257,15 +254,18 @@ testing:
                   service: some-service
                   network: some.network
         # Add the principal to a group.
-        - domain: group
+        - domain: principal
           service: core
-          root: some-group-root
-          action: add-principals
+          root: some-principal-root
+          action: add-roles
           payload:
-            principals:
-              - root: some-principal-root
-                service: core
-                network: local.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
         # Add a role to another principal, these will be merged with the first principal's roles.
         - domain: principal
           service: core
@@ -280,15 +280,18 @@ testing:
                   service: some-service
                   network: some.network
         # Add the other principal to another group, this will be replaced with the other principal.
-        - domain: group
+        - domain: principal
           service: core
-          root: some-other-group-root
-          action: add-principals
+          root: some-other-principal-root
+          action: add-roles
           payload:
-            principals:
-              - root: some-other-principal-root
-                service: core
-                network: local.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-other-group-root
+                  domain: group
+                  service: core
+                  network: local.network
         # Make an account for one of the principals.
         - domain: account
           service: core

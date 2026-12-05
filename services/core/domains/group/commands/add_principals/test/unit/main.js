@@ -32,19 +32,31 @@ const addRoles = (principal, ids, groupRoot = root) => ({
   payload: { roles: ids.map((id) => role(id, groupRoot)) },
 });
 
-// A group with an admin and a member, and each principal's roles.
-const stores = ({ principals = [admin, member], networks = [network], roles = {} } = {}) => {
+// Each principal's roles, and the group's networks and admins. Who is in the
+// group is whoever holds a role in it.
+const stores = ({
+  networks = [network],
+  roles = {},
+  admins = [admin.root],
+} = {}) => {
   const held = {
-    [admin.root]: [role("GroupAdmin")],
+    [admin.root]: [role("GroupMember"), role("GroupAdmin")],
     [member.root]: [role("GroupMember")],
     ...roles,
   };
   return fake(async (aggregateRoot, { domain } = {}) =>
     domain == "principal"
       ? held[aggregateRoot] && { state: { roles: held[aggregateRoot] } }
-      : { state: { principals, networks } }
+      : { state: { networks, admins }, lastEventNumber: 7 }
   );
 };
+const addAdmins = (admins, groupRoot = root) => ({
+  action: "add-admins",
+  root: groupRoot,
+  // Numbered in a group that exists.
+  ...(groupRoot == root && { correctNumber: 8 }),
+  payload: { admins },
+});
 const statusCode = async (args) => {
   try {
     await main(args);
@@ -66,12 +78,22 @@ describe("Command handler unit tests", () => {
     });
 
     expect(result).to.deep.equal({
-      events: [
-        addRoles(outsider, ["GroupMember"]),
-        { action: "add-principals", root, payload: { principals: [outsider] } },
-      ],
+      events: [addRoles(outsider, ["GroupMember"])],
       response: {},
     });
+  });
+  it("should make an added admin a member as well", async () => {
+    const result = await main({
+      payload: { principals: [{ ...outsider, roles: ["GroupAdmin"] }] },
+      root,
+      context,
+      aggregateFn: stores(),
+    });
+
+    expect(result.events).to.deep.equal([
+      addRoles(outsider, ["GroupMember", "GroupAdmin"]),
+      addAdmins([outsider.root]),
+    ]);
   });
   it("should give a member only the roles they don't hold yet", async () => {
     const result = await main({
@@ -83,7 +105,46 @@ describe("Command handler unit tests", () => {
       aggregateFn: stores(),
     });
 
+    expect(result.events).to.deep.equal([
+      addRoles(member, ["GroupAdmin"]),
+      addAdmins([member.root]),
+    ]);
+  });
+  it("should give the role again to a listed admin who doesn't hold it", async () => {
+    const result = await main({
+      payload: { principals: [{ ...member, roles: ["GroupAdmin"] }] },
+      root,
+      context,
+      aggregateFn: stores({ admins: [admin.root, member.root] }),
+    });
+
     expect(result.events).to.deep.equal([addRoles(member, ["GroupAdmin"])]);
+  });
+  it("should wait for a demotion that hasn't landed before promoting again", async () => {
+    // Off the list, and the role is still on its way off.
+    const aggregateFn = stores({
+      roles: { [member.root]: [role("GroupMember"), role("GroupAdmin")] },
+      admins: [admin.root],
+    });
+    expect(
+      await statusCode({
+        payload: { principals: [{ ...member, roles: ["GroupAdmin"] }] },
+        root,
+        context,
+        aggregateFn,
+      })
+    ).to.equal(409);
+  });
+  it("should refuse an admin by role that the group no longer lists", async () => {
+    // Stepped down or put out a moment ago: the role is still on its way off.
+    expect(
+      await statusCode({
+        payload: { principals: [{ ...outsider, roles: ["GroupMember"] }] },
+        root,
+        context,
+        aggregateFn: stores({ admins: ["some-other-admin-root"] }),
+      })
+    ).to.equal(403);
   });
   it("should return nothing if there is nothing to change", async () => {
     const result = await main({
@@ -99,7 +160,6 @@ describe("Command handler unit tests", () => {
     ["a member that isn't an admin", member],
     ["an outsider adding itself", outsider],
     ["an admin of another group", outsider, { roles: { [outsider.root]: [role("GroupAdmin", "some-other-group-root")] } }],
-    ["a role holder that is no longer a member", outsider, { roles: { [outsider.root]: [role("GroupAdmin")] } }],
     ["a caller on a network the group isn't in", admin, { networks: ["some.other-network"] }],
     ["a group with no networks", admin, { networks: null }],
   ])
@@ -126,13 +186,9 @@ describe("Command handler unit tests", () => {
     expect(aggregateFn).to.not.have.been.called;
     expect(result).to.deep.equal({
       events: [
-        addRoles(admin, ["GroupAdmin"], groupRoot),
+        addRoles(admin, ["GroupMember", "GroupAdmin"], groupRoot),
         addRoles(outsider, ["GroupMember"], groupRoot),
-        {
-          action: "add-principals",
-          root: groupRoot,
-          payload: { principals: [admin, outsider] },
-        },
+        addAdmins([admin.root], groupRoot),
         {
           action: "add-networks",
           root: groupRoot,
@@ -154,41 +210,25 @@ describe("Command handler unit tests", () => {
     });
 
     expect(result.events[0]).to.deep.equal(
-      addRoles(admin, ["GroupAdmin", "GroupMember"], groupRoot)
+      addRoles(admin, ["GroupMember", "GroupAdmin"], groupRoot)
     );
-    expect(result.events[1].payload.principals).to.deep.equal([admin]);
+    expect(result.events).to.have.length(3);
   });
-  it("should refuse to grow a group past the limit", async () => {
-    const principals = [admin, ...[...Array(99)].map((_, i) => who(`m${i}`))];
-    const aggregateFn = stores({ principals });
-    const args = { root, context, aggregateFn };
-    // Promoting a member of a full group is fine.
-    expect(
-      await statusCode({
-        ...args,
-        payload: { principals: [{ ...who("m0"), roles: ["GroupAdmin"] }] },
-      })
-    ).to.be.undefined;
-    expect(
-      await statusCode({
-        ...args,
-        payload: { principals: [{ ...outsider, roles: ["GroupMember"] }] },
-      })
-    ).to.equal(400);
-  });
-  it("should refuse a new group past the limit", async () => {
-    expect(
-      await statusCode({
-        payload: {
-          principals: [...Array(100)].map((_, i) => ({
-            ...who(`m${i}`),
-            roles: ["GroupMember"],
-          })),
-        },
-        context,
-        aggregateFn: fake(),
-      })
-    ).to.equal(400);
+  it("should take any number of members, a hundred at a time", async () => {
+    const batch = (count) =>
+      [...Array(count)].map((_, i) => ({
+        ...who(`m${i}`),
+        roles: ["GroupMember"],
+      }));
+    for (const groupRoot of [root, undefined]) {
+      const args = { root: groupRoot, context, aggregateFn: stores() };
+      expect(
+        await statusCode({ ...args, payload: { principals: batch(100) } })
+      ).to.be.undefined;
+      expect(
+        await statusCode({ ...args, payload: { principals: batch(101) } })
+      ).to.equal(400);
+    }
   });
   it("should refuse a principal with no role or an empty part", async () => {
     for (const principal of [

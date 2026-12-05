@@ -109,18 +109,22 @@ testing:
         - domain: group
           service: core
           root: some-group-root
-          action: add-principals
+          action: add-admins
           payload:
-            principals:
-              - root: some-admin-root
-                service: core
-                network: some.group-network
+            admins:
+              - some-admin-root
         - domain: principal
           service: core
           root: some-admin-root
           action: add-roles
           payload:
             roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
               - id: GroupAdmin
                 subject:
                   root: some-group-root

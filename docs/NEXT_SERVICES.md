@@ -152,15 +152,17 @@ gcloud storage buckets create "gs://$PROJECT-roles" \
 
 Set `vendors.cloud.gcp.rolesBuckets.development` in `config.yaml`, then upload
 each roles file from its own directory. The object path is taken from the
-last three directories, for example `core/domains/scene/roles.yaml`:
+last three directories, for example `core/domains/group/roles.yaml`:
 
 ```bash
-cd services/core/domains/scene && blossm roles upload -e development
+cd services/core/domains/group && blossm roles upload -e development
 ```
 
-Roles files exist for `core.account`, `core.group`, `core.scene` and
-`system.node`. The routes that require a privilege today, and so need the
-bucket, are `core.principal` `add-roles` and `remove-roles`, `core.scene`
+Roles files exist for `core.account`, `core.group`, `core.scene`,
+`system.node` and `system.key`. What a person may do in a scene is their role
+in its group. `core.group` defines the two rungs; the other three each add
+what an admin may do there, and files that name the same role add up. The routes that
+require a privilege today, and so need the bucket, are `core.scene`
 `delete`, `system.node` `verify`, `system.key` `create` and `revoke`,
 `system.connection` `open` and
 `system.updates` `push`. The deployment grants each such gateway read on the

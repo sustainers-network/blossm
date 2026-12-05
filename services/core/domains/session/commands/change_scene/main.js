@@ -1,36 +1,29 @@
 import deps from "./deps.js";
 
-export default async ({ payload, context, claims, aggregateFn, queryAggregatesFn }) => {
+export default async ({ payload, context, claims, aggregateFn }) => {
   // Get aggregates for the principal, this session, and the context to be switched in to.
-  const [sessionAggregate, sceneAggregate, principalGroupAggregates] = await Promise.all([
-    aggregateFn(context.session.root),
-    aggregateFn(payload.scene, {
-      domain: "scene",
-    }),
-    queryAggregatesFn({
-      domain: "group",
-      queryPairs: [{
-        key: "principals.root",
-        value: context.principal.root,
-      },
-      {
-        key: "principals.service",
-        value: context.principal.service,
-      },
-      {
-        key: "principals.network",
-        value: context.principal.network,
-      }],
-    }),
-  ]);
+  const [sessionAggregate, sceneAggregate, principalAggregate] =
+    await Promise.all([
+      aggregateFn(context.session.root),
+      aggregateFn(payload.scene, {
+        domain: "scene",
+      }),
+      aggregateFn(context.principal.root, {
+        domain: "principal",
+        notFoundThrows: false,
+      }),
+    ]);
 
-  // Make sure the principal has access to the scene being changed to.
+  // Make sure the principal has access to the scene being changed to: a role
+  // in its group.
+  const group = sceneAggregate.state.group;
   if (
-    !principalGroupAggregates.some(
-      (groupAggregate) =>
-        sceneAggregate.state.group.root == groupAggregate.root &&
-        sceneAggregate.state.group.service == groupAggregate.service &&
-        sceneAggregate.state.group.network == groupAggregate.network
+    !((principalAggregate && principalAggregate.state.roles) || []).some(
+      (role) =>
+        role.subject.domain == "group" &&
+        role.subject.root == group.root &&
+        role.subject.service == group.service &&
+        role.subject.network == group.network
     )
   )
     throw deps.forbiddenError.message("This scene isn't accessible.", {
@@ -73,6 +66,13 @@ export default async ({ payload, context, claims, aggregateFn, queryAggregatesFn
           root: payload.scene,
           service: process.env.SERVICE,
           network: process.env.NETWORK,
+        },
+        // Add the scene's group. Gateways weigh the caller's roles in it:
+        // what someone may do in a scene is what their group role allows.
+        group: {
+          root: group.root,
+          service: group.service,
+          network: group.network,
         },
         // Add the domain of the new scene.
         domain: sceneAggregate.state.subject.domain,

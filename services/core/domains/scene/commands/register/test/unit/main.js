@@ -8,13 +8,11 @@ import deps from "../../deps.js";
 chai.use(sinonChai);
 const { expect } = chai;
 
-const role = "some-role";
 const subjectRoot = "some-subject-root";
 const subjectDomain = "some-subject-domain";
 const subjectService = "some-subject-service";
 const subjectNetwork = "some-subject-network";
 const payload = {
-  role,
   subject: {
     root: subjectRoot,
     domain: subjectDomain,
@@ -79,8 +77,8 @@ describe("Command handler unit tests", () => {
           payload: {
             roles: [
               {
-                id: role,
-                subject: { root, domain: "scene", service, network },
+                id: "GroupMember",
+                subject: { root: groupRoot, domain: "group", service, network },
               },
               {
                 id: "GroupAdmin",
@@ -112,15 +110,9 @@ describe("Command handler unit tests", () => {
           domain: "group",
           service,
           network,
-          action: "add-principals",
+          action: "add-admins",
           root: groupRoot,
-          payload: {
-            principals: [{ 
-              root: uuid, 
-              service, 
-              network 
-            }],
-          },
+          payload: { admins: [uuid] },
         },
         {
           domain: "group",
@@ -165,111 +157,6 @@ describe("Command handler unit tests", () => {
       },
     });
   });
-  it("should return successfully with no role", async () => {
-    const uuid = "some-uuid";
-    const uuidFake = stub()
-      .onFirstCall()
-      .returns(root)
-      .onSecondCall()
-      .returns(groupRoot)
-      .onThirdCall()
-      .returns(uuid);
-    replace(deps, "uuid", uuidFake);
-
-    const _tokens = "some-tokens";
-    const newContext = "some-new-context";
-    const commandFnFake = fake.returns({
-      body: { _tokens, context: newContext },
-    });
-
-    const result = await main({
-      payload: {
-        subject: {
-          root: subjectRoot,
-          domain: subjectDomain,
-          service: subjectService,
-          network: subjectNetwork,
-        }
-      },
-      context,
-      commandFn: commandFnFake,
-    });
-    expect(result).to.deep.equal({
-      events: [
-        {
-          domain: "principal",
-          service: service,
-          network: network,
-          action: "add-roles",
-          root: uuid,
-          payload: {
-            roles: [
-              {
-                id: "GroupAdmin",
-                subject: { root: groupRoot, domain: "group", service, network },
-              },
-            ],
-          },
-        },
-        {
-          action: "register",
-          payload: {
-            subject: {
-              domain: subjectDomain,
-              root: subjectRoot,
-              service: subjectService,
-              network: subjectNetwork,
-            },
-            group: {
-              root: groupRoot,
-              service,
-              network,
-            },
-          },
-          groupsAdded: [{ root: groupRoot, service, network }],
-          root,
-          correctNumber: 0,
-        },
-        {
-          domain: "group",
-          service,
-          network,
-          action: "add-principals",
-          root: groupRoot,
-          payload: {
-            principals: [{ 
-              root: uuid, 
-              service, 
-              network 
-            }],
-          },
-        },
-        {
-          domain: "group",
-          service,
-          network,
-          action: "add-networks",
-          root: groupRoot,
-          payload: { networks: [network] },
-        },
-      ],
-      response: {
-        receipt: {
-          group: {
-            root: groupRoot,
-            service,
-            network,
-          },
-          scene: {
-            root,
-            service,
-            network,
-          },
-        },
-      },
-    });
-    expect(commandFnFake).to.not.have.been.called;
-  });
   it("should return successfully if there's a context principal", async () => {
     const uuid = "some-uuid";
     const uuidFake = stub()
@@ -308,8 +195,8 @@ describe("Command handler unit tests", () => {
           payload: {
             roles: [
               {
-                id: role,
-                subject: { root, domain: "scene", service, network },
+                id: "GroupMember",
+                subject: { root: groupRoot, domain: "group", service, network },
               },
               {
                 id: "GroupAdmin",
@@ -341,124 +228,9 @@ describe("Command handler unit tests", () => {
           domain: "group",
           service,
           network,
-          action: "add-principals",
+          action: "add-admins",
           root: groupRoot,
-          payload: {
-            principals: [{ 
-              root: principalRoot, 
-              service: principalService, 
-              network: principalNetwork 
-            }],
-          },
-        },
-        {
-          domain: "group",
-          service,
-          network,
-          action: "add-networks",
-          root: groupRoot,
-          payload: { networks: [network] },
-        },
-      ],
-      response: {
-        receipt: {
-          group: {
-            root: groupRoot,
-            service,
-            network,
-          },
-          scene: {
-            root,
-            service,
-            network,
-          },
-        },
-      },
-    });
-  });
-  it("should return successfully with no role", async () => {
-    const uuid = "some-uuid";
-    const uuidFake = stub()
-      .onFirstCall()
-      .returns(root)
-      .onSecondCall()
-      .returns(groupRoot)
-      .onThirdCall()
-      .returns(uuid);
-    replace(deps, "uuid", uuidFake);
-
-    const token = "some-token";
-    const commandFnFake = fake.returns({ body: { token } });
-
-    const principalContext = {
-      session: contextSession,
-      principal: {
-        root: principalRoot,
-        service: principalService,
-        network: principalNetwork,
-      },
-    };
-    const result = await main({
-      payload: {
-        subject: {
-          root: subjectRoot,
-          domain: subjectDomain,
-          service: subjectService,
-          network: subjectNetwork,
-        }
-      },
-      context: principalContext,
-      commandFn: commandFnFake,
-    });
-    expect(result).to.deep.equal({
-      events: [
-        {
-          domain: "principal",
-          service: principalService,
-          network: principalNetwork,
-          action: "add-roles",
-          root: principalRoot,
-          payload: {
-            roles: [
-              {
-                id: "GroupAdmin",
-                subject: { root: groupRoot, domain: "group", service, network },
-              },
-            ],
-          },
-        },
-        {
-          action: "register",
-          payload: {
-            subject: {
-              domain: subjectDomain,
-              root: subjectRoot,
-              service: subjectService,
-              network: subjectNetwork,
-            },
-            group: {
-              root: groupRoot,
-              service,
-              network,
-            },
-          },
-          groupsAdded: [{ root: groupRoot, service, network }],
-          root,
-          correctNumber: 0,
-        },
-        {
-          domain: "group",
-          service,
-          network,
-          action: "add-principals",
-          root: groupRoot,
-          payload: {
-            principals: [{ 
-              root: principalRoot, 
-              service: principalService, 
-              network: principalNetwork 
-            }],
-          },
+          payload: { admins: [principalRoot] },
         },
         {
           domain: "group",

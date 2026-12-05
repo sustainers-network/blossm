@@ -1,128 +1,55 @@
 import deps from "./deps.js";
 
+const key = (role) =>
+  `${role.id}:${role.subject.root}:${role.subject.domain}:${role.subject.service}:${role.subject.network}`;
+
 const getEventsForPermissionsMerge = async ({
   principal,
   sessionPrincipalAggregate,
   accountRoot,
   aggregateFn,
-  queryAggregatesFn,
 }) => {
-
-  // Get the aggregates of the principal of the account and the current principal of the session if one exists.
-  const [principalAggregate, sessionPrincipalGroupAggregates] = await Promise.all([
-    aggregateFn(principal.root, {
-      domain: "principal",
-    }),
-    ...(sessionPrincipalAggregate
-      ? [
-          queryAggregatesFn({
-            domain: "group",
-            queryPairs: [{
-              key: "principals.root",
-              value: sessionPrincipalAggregate.root,
-            },
-            {
-              key: "principals.service",
-              value: sessionPrincipalAggregate.service,
-            },
-            {
-              key: "principals.network",
-              value: sessionPrincipalAggregate.network,
-            }],
-          }),
-        ]
-      : []),
-  ]);
-  
-  // The roles the session principal holds for each of its groups.
-  const sessionGroups = (sessionPrincipalGroupAggregates || []).map(
-    (groupAggregate) => ({
-      groupAggregate,
-      roles: sessionPrincipalAggregate.state.roles.filter(
-        (role) =>
-          role.subject.root == groupAggregate.root &&
-          role.subject.domain == "group" &&
-          role.subject.service == groupAggregate.service &&
-          role.subject.network == groupAggregate.network
-      ),
-    })
-  );
+  // Get the aggregate of the principal of the account.
+  const principalAggregate = await aggregateFn(principal.root, {
+    domain: "principal",
+  });
 
   // Every role the account's principal takes over from the session principal.
+  // Group roles are among them: holding a role in a group is being in it, so
+  // the account's principal takes the session principal's place in each.
   const handedOver = sessionPrincipalAggregate
-    ? [
-        ...sessionPrincipalAggregate.state.roles.filter(
-          (role) => role.subject.domain != "group"
-        ),
-        ...sessionGroups.flatMap(({ roles }) => roles),
-      ]
+    ? sessionPrincipalAggregate.state.roles || []
     : [];
+
+  // The groups the session principal runs. Each lists its admins, so the
+  // account's principal takes that place too. A role that has gone since
+  // changes the principal's number, which refuses the merge.
+  const groupsRun = handedOver
+    .filter(
+      (role) => role.id == "GroupAdmin" && role.subject.domain == "group"
+    )
+    .map((role) => role.subject);
 
   return {
     accountRoot,
     events: [
-      // If there is a session principal,
-      // and if the account's principal has roles that differ from the session principal,
-      // add any roles that the session principal has that the account's principal doesn't have. 
-      // The principal event store will remove duplicates.
-      ...(sessionPrincipalAggregate
-        ? deps.difference(
-            sessionPrincipalAggregate.state.roles
-              .filter((role) => role.subject.domain != "group")
-              .map(
-                (role) =>
-                  `${role.id}:${role.subject.root}:${role.subject.domain}:${role.subject.service}:${role.subject.network}`
-              ),
-            principalAggregate.state.roles
-              .filter((role) => role.subject.domain != "group")
-              .map(
-                (role) =>
-                  `${role.id}:${role.subject.root}:${role.subject.domain}:${role.subject.service}:${role.subject.network}`
-              )
-          ).length
-          ? [
-              {
-                domain: "principal",
-                service: process.env.SERVICE,
-                action: "add-roles",
-                root: principal.root,
-                payload: {
-                  roles: sessionPrincipalAggregate.state.roles.filter(
-                    (role) => role.subject.domain != "group"
-                  ),
-                },
-              },
-            ]
-          : []
-        : []),
-      // The account's principal takes the session principal's place in each of its groups,
-      // with the same roles. These events only happen once the challenge is answered.
-      ...sessionGroups
-        .filter(({ roles }) => roles.length)
-        .flatMap(({ groupAggregate, roles }) => [
-          {
-            domain: "principal",
-            service: process.env.SERVICE,
-            action: "add-roles",
-            root: principal.root,
-            payload: { roles },
-          },
-          {
-            domain: "group",
-            service: groupAggregate.service,
-            action: "add-principals",
-            root: groupAggregate.root,
-            payload: {
-              principals: [
-                {
-                  root: principal.root,
-                  service: principal.service,
-                  network: principal.network,
-                },
-              ],
+      // Add any roles that the session principal has that the account's
+      // principal doesn't have. The principal event store will remove
+      // duplicates. These events only happen once the challenge is answered.
+      ...(deps.difference(
+        handedOver.map(key),
+        (principalAggregate.state.roles || []).map(key)
+      ).length
+        ? [
+            {
+              domain: "principal",
+              service: process.env.SERVICE,
+              action: "add-roles",
+              root: principal.root,
+              payload: { roles: handedOver },
             },
-          },
-        ]),
+          ]
+        : []),
       // The session principal gives up every role it hands over. Numbered from
       // what the principal was when this was worked out: these events wait
       // for the challenge to be answered, and if the principal has changed by
@@ -139,20 +66,16 @@ const getEventsForPermissionsMerge = async ({
             },
           ]
         : []),
-      // If there is a session principal, remove it from all of its groups.
-      ...(sessionPrincipalGroupAggregates ? sessionPrincipalGroupAggregates.map((groupAggregate) => ({
-            domain: "group",
-            service: groupAggregate.service,
-            action: "remove-principals",
-            root: groupAggregate.root,
-            payload: {
-              principals: [{
-                root: sessionPrincipalAggregate.root,
-                service: sessionPrincipalAggregate.service,
-                network: sessionPrincipalAggregate.network,
-              }],
-            },
-          })) : []),
+      // The session principal gives its place to the account's. The group
+      // decides when the event lands whether there is still a place to give.
+      ...groupsRun.map((group) => ({
+        domain: "group",
+        service: group.service,
+        network: group.network,
+        action: "replace-admins",
+        root: group.root,
+        payload: { admins: [sessionPrincipalAggregate.root, principal.root] },
+      })),
     ],
     principal,
   };
@@ -322,7 +245,6 @@ export default async ({
         accountRoot: account.root,
         sessionPrincipalAggregate,
         aggregateFn,
-        queryAggregatesFn,
       })
     : await getEventsForAccountRegistering({
         context,

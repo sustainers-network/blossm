@@ -3,12 +3,6 @@ domain: scene
 service: core
 
 payload:
-  role:
-    type: string
-    in:
-      - SceneAdmin
-      - SceneViewer
-    optional: true
   # The subject is the entity that is being represented by this scene.
   subject:
     root: string
@@ -38,20 +32,12 @@ testing:
           domain: some-domain
           service: some-service
           network: some.network
-      - role: SceneViewer
-        subject:
-          root: some-root
-          domain: some-domain
-          service: some-service
-          network: some.network
       - subject:
           root: some-root
           domain: some-domain
           service: some-service
           network: some.network
     bad:
-      - role: 3
-      - role: some-bogus-role
       - subject: 3
       - subject:
           root: 3
@@ -78,6 +64,7 @@ testing:
           domain: some-domain
           service: some-service
           network: some.network
+    # A scene has no roles of its own. One sent by an older caller is dropped.
     - payload:
         role: some-role
         subject:
@@ -86,7 +73,6 @@ testing:
           service: some-service
           network: some.network
       normalized:
-        role: some-role
         subject:
           root: some-root
           domain: some-domain
@@ -115,7 +101,6 @@ testing:
             device:
               os: some-os
       payload:
-        role: SceneAdmin
         subject:
           root: some-root
           domain: some-domain
@@ -147,7 +132,6 @@ testing:
           type: access
           value:
       code: 202
-    # No role
     - payload:
         subject:
           root: some-root

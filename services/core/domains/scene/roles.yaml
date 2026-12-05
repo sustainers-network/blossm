@@ -1,13 +1,5 @@
-SceneAdmin:
-  title: Scene Admin
+# A scene has no roles of its own: its authority is its group's. This adds
+# what a group's admin may do to the scene. See core/domains/group/roles.yaml.
+GroupAdmin:
   permissions:
     - core:scene:delete
-    - core:scene:read
-    # Grant and revoke this scene's roles (SceneAdmin, SceneViewer) only.
-    # The scope is enforced by the principal add-roles and remove-roles commands.
-    - core:principal:update
-
-SceneViewer:
-  title: Scene Viewer
-  permissions:
-    - core:scene:read

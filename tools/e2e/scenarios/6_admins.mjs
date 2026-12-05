@@ -1,5 +1,6 @@
-// Who may change a group: a member cannot, an admin can, and an admin leaves
-// only when another admin puts them out. Needs no email.
+// Who may change a group: a member cannot, an admin can, an admin's role
+// counts in the group's scene, and an admin leaves or steps down only when
+// another admin says so. Needs no email.
 import { registerNode } from "../sign_in.mjs";
 
 export default async (world) => {
@@ -102,38 +103,68 @@ export default async (world) => {
     );
   });
 
-  await step("an admin of the group is not thereby an admin of its scene", async () => {
+  await step("an admin of the group has an admin's say in its scene", async () => {
     expect(
       await deputy.command("session.core", "change-scene", {
         scene: home.scene.root,
       }),
       202
     );
-    expect(
+    check(
+      deputy.context().group?.root == home.group.root,
+      "the token names no group"
+    );
+    // Past the gateway, which asks for an admin: refused only because the
+    // node's network is not proven.
+    const { message } = expect(
       await deputy.command(
-        "principal.core",
-        "add-roles",
-        {
-          roles: [
-            {
-              id: "SceneAdmin",
-              subject: {
-                root: home.scene.root,
-                domain: "scene",
-                service: "core",
-                network: world.network,
-              },
-            },
-          ],
-        },
-        { root: who.deputy.root, ...as(deputy) }
+        "key.system",
+        "create",
+        { name: "e2e-deputy", roles: ["NodeNetwork"] },
+        as(deputy)
       ),
       403
+    );
+    check(/verified/.test(message), `refused with: ${message}`);
+  });
+
+  await step("the founder makes the deputy a member again, who can let no one in", async () => {
+    // Refused with a 409 until the deputy's promotion has landed.
+    await eventually(async () =>
+      expect(
+        await group(founder, "remove-principals", [
+          { ...who.deputy, roles: ["GroupAdmin"] },
+        ]),
+        202
+      )
+    );
+    // At once, with no waiting: the group's own list of admins decides.
+    expect(
+      await group(deputy, "add-principals", [
+        { ...who.newcomer, roles: ["GroupMember"] },
+      ]),
+      403
+    );
+    check(
+      (await members(founder)).includes(who.deputy.root),
+      "stepping down put the deputy out"
+    );
+    // Refused with a 409 until the deputy's role has come off.
+    await eventually(async () =>
+      expect(
+        await group(founder, "add-principals", [
+          { ...who.deputy, roles: ["GroupAdmin"] },
+        ]),
+        202
+      )
     );
   });
 
   await step("one admin can put the other out", async () => {
     expect(await group(deputy, "remove-principals", [who.founder]), 202);
+    // The founder cannot answer in kind, even before their role is gone:
+    // two admins can't remove each other and leave the group with none.
+    expect(await group(founder, "remove-principals", [who.deputy]), 403);
     await eventually(async () =>
       check(
         !(await members(deputy)).includes(who.founder.root),

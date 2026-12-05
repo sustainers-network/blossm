@@ -1,8 +1,17 @@
+# The one set of roles a group has. What someone may do in anything built on
+# a group is what their role in it allows.
+# This file lists only what a rung may do to the group itself. A domain built
+# on a group names the rung in its own roles.yaml and lists what the rung may
+# do there: see core/domains/scene and system/domains/node. Role files that
+# name the same role add up.
+# No route asks for these two permissions yet: the group commands and facts
+# check the role itself.
 GroupAdmin:
   title: Group Admin
   permissions:
     - core:group:update
 
+# Every member holds this. An admin holds GroupAdmin as well.
 GroupMember:
   title: Group Member
   permissions:

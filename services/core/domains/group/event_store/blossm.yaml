@@ -4,108 +4,126 @@ service: core
 isPublic: true
 
 actions:
-  - add-principals
-  - remove-principals
+  # Who runs the group. Members and their roles live on each principal; the
+  # admins are listed here as well, so that the group's commands decide who
+  # may change it from a record that changes in order. A command that changes
+  # an existing group's admins numbers its event, so two such changes can't
+  # both be written from the same state.
+  - add-admins
+  # Sent for everyone put out of the group, admin or not.
+  - remove-admins
+  # Two roots: the first gives its place to the second, if it still has one.
+  # A session's principal hands over to its account's this way.
+  - replace-admins
   - add-networks
   - remove-networks
 
 schema:
   networks:
     - String
-  principals:
-    - root: String
-      service: String
-      network: String
-
-indexes:
-  - principals.root 
-  - principals.service
-  - principals.network
+  # Principal roots.
+  admins:
+    - String
 
 dependencies:
   "@blossm/array-difference": "*"
 
 testing:
   examples:
-    - action: add-principals
-      payload:
-        principals:
-          - root: some-principal
-            service: some-principal-service
-            network: some.principal-network
-    - action: add-principals
-      payload:
-        principals:
-          - root: some-other-principal
-            service: some-other-principal-service
-            network: some.other-principal-network
-    - action: remove-principals
-      payload:
-        principals:
-          - root: some-principal
-            service: some-principal-service
-            network: some.principal-network
     - action: add-networks
       payload:
         networks:
           - some.network
+    - action: add-admins
+      payload:
+        admins:
+          - some-principal-root
     - action: remove-networks
       payload:
         networks:
           - some.network
 
   handlers:
-    - action: add-principals
+    - action: add-admins
       examples:
         - state:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
+            networks:
+              - some.network
+            admins:
+              - some-root
           payload:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
-              - root: some-other-principal
-                service: some-other-principal-service
-                network: some.other-principal-network
+            admins:
+              - some-root
+              - some-other-root
           result:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
-              - root: some-other-principal
-                service: some-other-principal-service
-                network: some.other-principal-network
-    - action: remove-principals
-      examples:
-        - state:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
-              - root: some-other-principal
-                service: some-other-principal-service
-                network: some.other-principal-network
-          payload:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
-          result:
-            principals:
-              - root: some-other-principal
-                service: some-other-principal-service
-                network: some.other-principal-network
+            networks:
+              - some.network
+            admins:
+              - some-root
+              - some-other-root
         - state: {}
           payload:
-            principals:
-              - root: some-principal
-                service: some-principal-service
-                network: some.principal-network
+            admins:
+              - some-root
           result:
-            principals: []
+            admins:
+              - some-root
+    - action: replace-admins
+      examples:
+        - state:
+            admins:
+              - some-root
+              - some-other-root
+          payload:
+            admins:
+              - some-root
+              - some-new-root
+          result:
+            admins:
+              - some-new-root
+              - some-other-root
+        # No place to give.
+        - state:
+            admins:
+              - some-other-root
+          payload:
+            admins:
+              - some-root
+              - some-new-root
+          result:
+            admins:
+              - some-other-root
+        # The second is already an admin.
+        - state:
+            admins:
+              - some-root
+              - some-other-root
+          payload:
+            admins:
+              - some-root
+              - some-other-root
+          result:
+            admins:
+              - some-other-root
+    - action: remove-admins
+      examples:
+        - state:
+            admins:
+              - some-root
+              - some-other-root
+          payload:
+            admins:
+              - some-root
+              - some-member-root
+          result:
+            admins:
+              - some-other-root
+        - state: {}
+          payload:
+            admins:
+              - some-root
+          result:
+            admins: []
     - action: add-networks
       examples:
         - state:

@@ -44,12 +44,9 @@ testing:
     - domain: principal
       procedure: event-store
       service: core
-    - domain: group
-      procedure: event-store
-      service: core
 
   steps:
-    # 0. Should change scene if the context principal is in the scene's group.
+    # 0. Should change scene if the context principal holds a role in the scene's group.
     - pre:
         # Make sure there is a session started, not terminated.
         - domain: session
@@ -72,16 +69,19 @@ testing:
               root: some-group-root
               service: core
               network: local.network
-        # Make sure the scene's group has the context principal.
-        - domain: group 
+        # Make sure the context principal holds a role in the scene's group.
+        - domain: principal
           service: core
-          root: some-group-root
-          action: add-principals
+          root: some-principal-root
+          action: add-roles
           payload:
-            principals:
-              - root: some-principal-root
-                service: some-principal-service
-                network: local.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
       # Change into the scene.
       payload:
         scene: some-scene-root
@@ -117,16 +117,6 @@ testing:
               root: some-other-group-root
               service: core
               network: local.network
-        # Make sure the scene's group doesn't have the context principal.
-        - domain: group 
-          service: core
-          root: some-other-group-root
-          action: add-principals
-          payload:
-            principals:
-              - root: bogus
-                service: some-service
-                network: local.network
       # Change into the scene.
       payload:
         scene: some-other-scene-root
@@ -168,16 +158,19 @@ testing:
           action: delete
           payload:
             deleted: 2025-01-01T00:00:00.000Z
-        # Make sure the scene's group has the context principal.
-        - domain: group
+        # Make sure the context principal holds a role in the scene's group.
+        - domain: principal
           service: core
-          root: some-deleted-scene-group-root
-          action: add-principals
+          root: some-principal-root
+          action: add-roles
           payload:
-            principals:
-              - root: some-principal-root
-                service: some-principal-service
-                network: local.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-deleted-scene-group-root
+                  domain: group
+                  service: core
+                  network: local.network
       # Change into the scene.
       payload:
         scene: some-deleted-scene-root

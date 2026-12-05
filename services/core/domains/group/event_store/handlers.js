@@ -1,57 +1,31 @@
 import difference from "@blossm/array-difference";
 
 export default {
-  "add-principals": (state, payload) => {
-    state.principals = state.principals || [];
-    const diff = {
-      ...state,
-      // Dedup the principals. 
-      principals: state.principals.concat(
-        difference(
-          payload.principals.map(
-            (principal) =>
-              `${principal.root}:${principal.service}:${principal.network}`
-          ),
-          state.principals.map(
-            (principal) =>
-              `${principal.root}:${principal.service}:${principal.network}`
-          )
-        ).map((stringPrincipal) => {
-          const [root, service, network] = stringPrincipal.split(":");
-          return {
-            root,
-            service,
-            network,
-          };
-        })
-      ),
-    };
-    return diff;
-  },
-  "remove-principals": (state, payload) => ({
-      ...state,
-      ...payload,
-      // Dedup the principals.
-      principals: difference(
-        state.principals
-          ? state.principals.map(
-              (principal) =>
-                `${principal.root}:${principal.service}:${principal.network}`
-            )
-          : [],
-        payload.principals.map(
-          (principal) =>
-            `${principal.root}:${principal.service}:${principal.network}`
-        )
-      ).map((stringPrincipal) => {
-        const [root, service, network] = stringPrincipal.split(":");
-        return {
-          root,
-          service,
-          network,
-        };
-      }),
-    }),
+  // Who runs the group, by principal root. Everyone's roles, an admin's
+  // included, are kept on each principal; this list is what the group's own
+  // commands read, because it changes in order with the group.
+  "add-admins": (state, payload) => ({
+    ...state,
+    admins: (state.admins || []).concat(
+      difference(payload.admins, state.admins || [])
+    ),
+  }),
+  // The first gives its place to the second, if it has one to give. Decided
+  // here, in the group's own order, so a place lost a moment ago is not
+  // handed on.
+  "replace-admins": (state, { admins: [from, to] }) =>
+    (state.admins || []).includes(from)
+      ? {
+          ...state,
+          admins: [
+            ...new Set(state.admins.map((admin) => (admin == from ? to : admin))),
+          ],
+        }
+      : state,
+  "remove-admins": (state, payload) => ({
+    ...state,
+    admins: difference(state.admins || [], payload.admins),
+  }),
   "add-networks": (state, payload) => {
     state.networks = state.networks || [];
     return {

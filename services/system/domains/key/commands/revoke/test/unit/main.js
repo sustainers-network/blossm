@@ -9,7 +9,8 @@ const { expect } = chai;
 
 const root = "some-key-root";
 const node = { root: "some-node-root", service: "system", network: "some.network" };
-const context = { domain: "node", node };
+const group = { root: "some-group-root", service: "core", network: "some.network" };
+const context = { domain: "node", node, group };
 const principal = { root: "some-key-principal-root", service: "core", network: "some.network" };
 const key = (state = {}) => ({
   lastEventNumber: 0,
@@ -53,8 +54,18 @@ describe("Command handler unit tests", () => {
           payload: {
             roles: [
               { id: "NodeNetwork", subject: { ...node, domain: "node" } },
+              { id: "GroupMember", subject: { ...group, domain: "group" } },
+              { id: "GroupAdmin", subject: { ...group, domain: "group" } },
             ],
           },
+        },
+        {
+          domain: "group",
+          service: group.service,
+          network: group.network,
+          action: "remove-admins",
+          root: group.root,
+          payload: { admins: [principal.root] },
         },
       ],
     });
@@ -64,7 +75,10 @@ describe("Command handler unit tests", () => {
     // removal was queued.
     const aggregateFn = fake.resolves(key({ revoked: "2020-01-01T00:00:00.000Z" }));
     const { events } = await main({ root, context, aggregateFn });
-    expect(events.map((event) => event.action)).to.deep.equal(["remove-roles"]);
+    expect(events.map((event) => event.action)).to.deep.equal([
+      "remove-roles",
+      "remove-admins",
+    ]);
     expect(events[0].payload.roles[0].id).to.equal("NodeNetwork");
     expect(events[0].correctNumber).to.be.undefined;
   });

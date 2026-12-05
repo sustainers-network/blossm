@@ -1,11 +1,12 @@
-NodeAdmin:
-  title: Node Admin
+# What a person may do with a node is their role in its scene's group. This
+# adds what that group's admin may do to the node. See
+# core/domains/group/roles.yaml.
+GroupAdmin:
   permissions:
     - system:node:update
     - system:node:delete
-    - system:key:create
-    - system:key:delete
 
+# What a node's key may do.
 NodeNetwork:
   title: Node Network
   permissions:

@@ -10,35 +10,50 @@ testing:
     - domain: group
       procedure: event-store
       service: core
+    - domain: principal
+      procedure: event-store
+      service: core
 
   steps:
     - pre:
         - domain: group
           service: core
           root: some-group-root
-          action: add-principals
+          action: add-networks
           payload:
-            principals:
-              - root: some-principal-root
-                service: some-principal-service
-                network: some.network
+            networks:
+              - some.network
+        - domain: principal
+          service: core
+          root: some-principal-root
+          action: add-roles
+          payload:
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
       root: some-group-root
       context:
         principal:
           root: some-principal-root
-          service: some-principal-service
-          network: some.network
+          service: core
+          network: local.network
       response:
         - root: some-principal-root
-          service: some-principal-service
-          network: some.network
+          service: core
+          network: local.network
+          roles:
+            - GroupMember
     # A caller that isn't in the group.
     - root: some-group-root
       context:
         principal:
           root: some-other-principal-root
-          service: some-principal-service
-          network: some.network
+          service: core
+          network: local.network
       code: 403
     - root: some-bogus-root
       code: 404

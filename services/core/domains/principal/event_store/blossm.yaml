@@ -27,6 +27,8 @@ indexes:
   - subject.domain
   - subject.service
   - subject.network
+  # A group's members are found by the roles held in it.
+  - roles.subject.root
 
 dependencies:
   "@blossm/array-difference": "*"
@@ -53,6 +55,22 @@ testing:
           domain: some-subject-domain
           service: some-subject-service
           network: some.subject-network
+    # The build looks the second example up by each index, so it has to
+    # leave what it names in the state: an addition, not a removal.
+    - action: add-roles
+      payload:
+        roles:
+          - id: yet-another-role
+            subject:
+              root: yet-another-role-subject-root
+              domain: yet-another-role-subject-domain
+              service: yet-another-role-subject-service
+              network: yet.another-role-subject-network
+        subject:
+          root: some-other-subject-root
+          domain: some-other-subject-domain
+          service: some-other-subject-service
+          network: some.other-subject-network
     - action: remove-roles
       payload:
         roles:
@@ -62,11 +80,6 @@ testing:
               domain: some-role-subject-domain
               service: some-role-subject-service
               network: some.role-subject-network
-        subject:
-          root: some-other-subject-root
-          domain: some-other-subject-domain
-          service: some-other-subject-service
-          network: some.other-subject-network
     - action: set-subject
       payload:
         subject:

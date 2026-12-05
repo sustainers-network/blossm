@@ -1,52 +1,21 @@
 import deps from "./deps.js";
 
-export default async ({ payload, context, aggregateFn, queryAggregatesFn }) => {
-  // Get the scene, the principal's groups and the principal's roles.
-  const [sceneAggregate, principalGroupAggregates, principalAggregate] =
-    await Promise.all([
-      aggregateFn(payload.scene.root),
-      queryAggregatesFn({
-        domain: "group",
-        queryPairs: [
-          {
-            key: "principals.root",
-            value: context.principal.root,
-          },
-          {
-            key: "principals.service",
-            value: context.principal.service,
-          },
-          {
-            key: "principals.network",
-            value: context.principal.network,
-          },
-        ],
-      }),
-      aggregateFn(context.principal.root, {
-        domain: "principal",
-        notFoundThrows: false,
-      }),
-    ]);
+export default async ({ payload, context, aggregateFn }) => {
+  const sceneAggregate = await aggregateFn(payload.scene.root);
 
   // If the scene has already been deleted, return.
   if (sceneAggregate.state.deleted) return;
 
-  // Make sure the principal is in the scene's group and administers this
-  // scene. The gateway only checks for an admin role on some scene.
+  // Only an admin of this scene's group deletes it. The gateway only checks
+  // that the caller administers some group. Read from the group's own list,
+  // which changes in order, so an admin just put out is refused at once.
+  const groupAggregate = await aggregateFn(sceneAggregate.state.group.root, {
+    domain: "group",
+    notFoundThrows: false,
+  });
   if (
-    !principalGroupAggregates.some(
-      (groupAggregate) =>
-        sceneAggregate.state.group.root == groupAggregate.root &&
-        sceneAggregate.state.group.service == groupAggregate.service &&
-        sceneAggregate.state.group.network == groupAggregate.network
-    ) ||
-    !((principalAggregate && principalAggregate.state.roles) || []).some(
-      (role) =>
-        role.id == "SceneAdmin" &&
-        role.subject.domain == "scene" &&
-        role.subject.root == payload.scene.root &&
-        role.subject.service == process.env.SERVICE &&
-        role.subject.network == process.env.NETWORK
+    !((groupAggregate && groupAggregate.state.admins) || []).includes(
+      context.principal.root
     )
   )
     throw deps.forbiddenError.message("This scene isn't accessible.");
