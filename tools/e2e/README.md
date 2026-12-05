@@ -1,0 +1,55 @@
+# End-to-end checks
+
+Plays a deployed network as several people would, through its public
+gateways, with real requests. Build tests run each service against stand-ins;
+these run the deployed services against each other, with the real keys,
+queues, database and mail. Run them after every deploy.
+
+```bash
+yarn e2e --email you@example.com --node-network example.com
+```
+
+- `--email` is the inbox that receives sign-in codes. Each actor signs in as
+  a plus-address of it (`you+e2e-alice@example.com`), so all codes arrive in
+  one place. A code is asked for at the terminal.
+- `--node-network` is a domain you can publish a DNS record under, for the
+  node scenario. Without it that scenario waits.
+- `--network` is the network to play, `development.blossm.network` by default.
+- `--fresh` forgets every actor first.
+- Name scenarios to run only those: `yarn e2e 1_visitor`.
+
+## Who plays
+
+| Scenario | Actors | What it shows |
+| --- | --- | --- |
+| `1_visitor` | Someone with no account | A session alone: what it is told, what it is refused, that an altered or ended token stops working, and that a refusal about one token leaves the others. Needs no email. |
+| `2_member` | Alice | Signing in with a mailed code, a wrong code, a used code, her role over her own account, and a password that then guards the account. |
+| `3_strangers` | Alice and Bob | Neither holds, or can give themselves, anything over the other's account. |
+| `4_team` | An owner and a guest, neither with an account | Sharing a scene across the session, principal, group, scene and node domains: the owner lets the guest in, gives and takes a role, puts them out and deletes the scene, and at each point the other is refused what is not theirs. Needs no email. |
+| `5_node` | Alice, then her node's key | A node is registered and proven through DNS, its key opens a connection, the connection publishes an update, and a revoked key stops working. This is how another network joins this one. |
+
+## What a run prints
+
+Each step is marked `✓` passed, `✗` failed with what came back, or `…`
+waiting with what it needs: a code, a DNS record, a limit to reset. The steps
+after a wait in the same scenario are not run. The run exits 1 if any step
+failed.
+
+Run it with `node tools/e2e/run.mjs` to leave out yarn's own lines.
+
+## What is kept between runs
+
+Each actor's cookies and notes are kept in `~/.blossm-e2e/<network>/`, readable
+only by you, so a signed-in actor needs no new code on the next run. They are
+session tokens for test accounts on that network: treat them as such. A key's
+secret is never kept.
+
+The accounts, sessions, nodes and keys a run makes stay in the network. Each
+run adds one session per actor that starts one, and one key that it revokes.
+
+## Adding a scenario
+
+A file in `scenarios/` exports one function. It gets `actor(name)`,
+`step(label, fn)`, `expect(response, ...statuses)`, `check(condition, message)`,
+`ask(question)` and `wait(what)`. Say in each step label what the person
+experiences, so a failed line reads as what is broken for them.
