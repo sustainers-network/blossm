@@ -43,13 +43,13 @@
     find-up "^7.0.0"
     yaml "^2.9.1"
 
-"@blossm/cli@0.0.1982":
-  version "0.0.1982"
-  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.1982.tgz#cb9e536aa5a7dcf00854fbcc30b84d65f5389805"
-  integrity sha512-E3JvaHdSL55vSj6W+afptu2g073624rom7g3HR7pvpuhLZN46KHoMU7JZurExV6kCiHUTYqi6IXNJ8ZTmE0ptg==
+"@blossm/cli@0.0.1983":
+  version "0.0.1983"
+  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.1983.tgz#36afedcb7bbeb206547898dc15e0bf166e1a169e"
+  integrity sha512-+wpFfZ2qmfe0AEnPv5PdVPGp31Zq1D5JAFQeT+9mdeWbM7j7vFleekmHkURzoVKS4f0ggRseoUMerq3ewyzF1g==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
-    "@blossm/deploy-cli-template" "^0.0.700"
+    "@blossm/deploy-cli-template" "^0.0.701"
     "@blossm/execute-cli-template" "^0.0.81"
     "@blossm/gcp-queue" "^0.0.39"
     "@blossm/gcp-secret" "^0.0.67"
@@ -78,21 +78,21 @@
     "@blossm/rpc-delivery-consts" "^0.0.2"
     "@blossm/uuid" "^0.0.10"
 
-"@blossm/command-rpc@^0.0.311":
-  version "0.0.311"
-  resolved "https://registry.yarnpkg.com/@blossm/command-rpc/-/command-rpc-0.0.311.tgz#57e98038f9858d920f074e40259bcb4d32433a1c"
-  integrity sha512-pFg/UL4MX4W5ShehYhJzo6iC3XxjNIzPsWibtrNbDIBXrw4DVRcEs5LVysb3+4MC57gEBZZexykeTVkfbG+dRA==
+"@blossm/command-rpc@^0.0.312":
+  version "0.0.312"
+  resolved "https://registry.yarnpkg.com/@blossm/command-rpc/-/command-rpc-0.0.312.tgz#5bb405b6154644396c3002367cc7002df7a77cfa"
+  integrity sha512-T/igvjuTYuHqb3J4sPYP1XHqmJMHz4ju34mxotTex5Id6QP1G6Mgyuv7m4g1IDPFXQCP+uw2J7pReY/RBPhWig==
   dependencies:
     "@blossm/datetime" "^0.0.19"
-    "@blossm/rpc" "^0.0.271"
+    "@blossm/rpc" "^0.0.272"
 
-"@blossm/connection-token@^0.0.242":
-  version "0.0.242"
-  resolved "https://registry.yarnpkg.com/@blossm/connection-token/-/connection-token-0.0.242.tgz#70dcd6919a49678426ff4dd544739de9c18e6df4"
-  integrity sha512-b8RydMn1kZcB7e3ddqTXsalGbNJD1PQgl+gUgU7yNe2erZjMSGzYseDFgoc88D4m3S8//06t0Lf3J+2/Mbo3zg==
+"@blossm/connection-token@^0.0.243":
+  version "0.0.243"
+  resolved "https://registry.yarnpkg.com/@blossm/connection-token/-/connection-token-0.0.243.tgz#4d737f5d8dd8e168ed97d60966e43b27be173988"
+  integrity sha512-z4tC7ZVWJBFFvA5yoL2QUzY15tfeqORUiQu4J042FO3ZQZ3wVfL8lraEGBo8FokMbZHPzQa3Oz1rlAxRSk5iWg==
   dependencies:
     "@blossm/basic-token" "^0.0.12"
-    "@blossm/command-rpc" "^0.0.311"
+    "@blossm/command-rpc" "^0.0.312"
     "@blossm/jwt" "^0.0.74"
     "@blossm/redis" "^0.0.17"
 
@@ -127,13 +127,13 @@
     moment "^2.31.0"
     moment-timezone "^0.6.5"
 
-"@blossm/deploy-cli-template@^0.0.700":
-  version "0.0.700"
-  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.700.tgz#97608e4b6ab05f33b3bd08eda9ac4546f028c8ad"
-  integrity sha512-CvTPhnJjp+TpXFj34V0vJ4rIvgzKYLNJy8MdvwLgvPY7P+FDFnVlqtpJcDn3sXBf2QL30EGJ8Uqrmq8j8XFo9g==
+"@blossm/deploy-cli-template@^0.0.701":
+  version "0.0.701"
+  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.701.tgz#92529850513b4937226747ef9dcb1c2e7422117a"
+  integrity sha512-7+N7kMWvjTs6/9VzwIjuYeQ8cSk7eAHdIwpMopQO+hrU6ANsClS8TsoBiliATURoOvbEATNqDioCRqMxmRUt1w==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
-    "@blossm/merge-cli-template" "^0.0.663"
+    "@blossm/merge-cli-template" "^0.0.664"
     "@blossm/normalize-cli" "^0.0.23"
     "@blossm/robo-say" "^0.0.12"
     "@blossm/test-cli-template" "^0.0.24"
@@ -191,10 +191,10 @@
     fs-extra "^11.4.1"
     yaml "^2.9.1"
 
-"@blossm/forwarded-token@^0.0.2":
-  version "0.0.2"
-  resolved "https://registry.yarnpkg.com/@blossm/forwarded-token/-/forwarded-token-0.0.2.tgz#27e34cbcd6d2390976426f372cff3909a37a3049"
-  integrity sha512-CN4B5jChTL63hY1bQMQun/lnzwH1v01SBJnrFubIEX8lBL+nqME20p1gRZklOv8nwCOn48uU5KM4VjcSatY8nQ==
+"@blossm/forwarded-token@^0.0.3":
+  version "0.0.3"
+  resolved "https://registry.yarnpkg.com/@blossm/forwarded-token/-/forwarded-token-0.0.3.tgz#c8fa911c72148c8ef0db18634b530ab12a08d76f"
+  integrity sha512-vtmfqcbU9yiFWZoEe9LHSKHTKzDefsw5Zqz3On8YbiSXmYXXIs1l8FeqBZB0IExIDAt15UK9k8d8klO2U9iXtA==
 
 "@blossm/gcp-kms@^0.0.45":
   version "0.0.45"
@@ -283,13 +283,13 @@
   dependencies:
     "@blossm/gcp-log-transports" "^0.0.8"
 
-"@blossm/merge-cli-template@^0.0.663":
-  version "0.0.663"
-  resolved "https://registry.yarnpkg.com/@blossm/merge-cli-template/-/merge-cli-template-0.0.663.tgz#8fee674b9f2a3fb1e905a7e003dac6bdf3ebe488"
-  integrity sha512-GTADPq5GFdFjIWKTdC/ci8RT2d/aFzmuFI0qEDgFNn/P4zGEQXLlfmrxHmKQWeAGv8vLSfx9O0bUhbAwJex8ig==
+"@blossm/merge-cli-template@^0.0.664":
+  version "0.0.664"
+  resolved "https://registry.yarnpkg.com/@blossm/merge-cli-template/-/merge-cli-template-0.0.664.tgz#158cf1d6e0cc888f1ee7c26ed25c1fd2961ed619"
+  integrity sha512-peRy/tY764wsZemJ+0lOebQnyc9iukHnjfXeCBZLx2sjj4M+9LpWM61PmmmkSmrfGR9c4+nyJlDKtswVIXC6xA==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
-    "@blossm/node-external-token" "^0.0.207"
+    "@blossm/node-external-token" "^0.0.208"
     "@blossm/operation-hash" "^0.0.18"
     "@blossm/operation-short-name" "^0.0.2"
     "@blossm/robo-say" "^0.0.12"
@@ -308,12 +308,12 @@
   resolved "https://registry.npmjs.org/@blossm/network-url/-/network-url-0.0.8.tgz#67bab73a1345c43a8376ec2c4d3ae08b701e1c42"
   integrity sha512-XT2/KK/gJRlRMGEr+EMVGxd+WWi1vcIj4Vquj2kF7+i4jHP4YKSMKsb9o+wxeDas9U9XrvjZkO8GIhUGlZ9T5g==
 
-"@blossm/node-external-token@^0.0.207":
-  version "0.0.207"
-  resolved "https://registry.yarnpkg.com/@blossm/node-external-token/-/node-external-token-0.0.207.tgz#3587ef86b40b7599ec826f262ab769ed9f4cb1bc"
-  integrity sha512-/JsoBTR7jLg78jSvYdeSYvjeQPwwVciS2NAGaCWCYvHH6oEpehkCjg8nF5gYssoZnF1MMdpU0d2y/SONLU+JPg==
+"@blossm/node-external-token@^0.0.208":
+  version "0.0.208"
+  resolved "https://registry.yarnpkg.com/@blossm/node-external-token/-/node-external-token-0.0.208.tgz#1c47531858a40f0f24943033810aa54fed4f4d83"
+  integrity sha512-tw5/szZEKpKMXvSTWYi8AkKTyGAFWdISil0Cr7z7NWA5B9yFmyOYmcrxHOCxjh1NikMDk3u7Zje2xYjJ1rMArg==
   dependencies:
-    "@blossm/connection-token" "^0.0.242"
+    "@blossm/connection-token" "^0.0.243"
     "@blossm/gcp-secret" "^0.0.67"
 
 "@blossm/normalize-cli@^0.0.23":
@@ -427,14 +427,14 @@
     "@blossm/request" "^0.0.70"
     "@blossm/rpc-delivery-consts" "^0.0.2"
 
-"@blossm/rpc@^0.0.271":
-  version "0.0.271"
-  resolved "https://registry.yarnpkg.com/@blossm/rpc/-/rpc-0.0.271.tgz#df898fa9694e35b075d6377973acef9c09961599"
-  integrity sha512-1PuRqqkPh2DviTlsr/K3a4o/p+95yM/LtQoqdIW5S0PBC0rLdozF2whQgJfw4ad7cfA/Fg8z2ZxD5Pll8yiURQ==
+"@blossm/rpc@^0.0.272":
+  version "0.0.272"
+  resolved "https://registry.yarnpkg.com/@blossm/rpc/-/rpc-0.0.272.tgz#0a646ccb7ee2e251f4c4c36dc5c2e09218404795"
+  integrity sha512-4FRlJfoIlzJfciKBIGfWI/Qn7uUAjS21FRjcO9u6nBPgOLL9g0C6TECBFIJbwcywaWPXrBI8q/Duc/BdPfIcDg==
   dependencies:
     "@blossm/enqueue-operation" "^0.0.12"
     "@blossm/errors" "^0.0.41"
-    "@blossm/forwarded-token" "^0.0.2"
+    "@blossm/forwarded-token" "^0.0.3"
     "@blossm/logger" "^0.0.14"
     "@blossm/network-token" "^0.0.11"
     "@blossm/network-url" "^0.0.8"

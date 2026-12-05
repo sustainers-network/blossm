@@ -2,6 +2,12 @@ domain: scene
 service: core
 
 commands:
+  # For another network's service acting for its user: the request carries
+  # the user's token and that network's node token. The subject has to be on
+  # the caller's network, which the command's validation checks.
+  - name: register
+    privileges: none
+    vouched: true
   - name: delete
     privileges:
       - delete
