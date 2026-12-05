@@ -140,8 +140,6 @@ it is closed.
   that takes. The request is refused with a 401, which ends the session: the
   person starts a new one. Each such request costs one more read of the
   principal.
-- **`scene.register` still accepts a `role` and ignores it.** Services outside
-  this change send one.
 
 ## Token signing keys
 

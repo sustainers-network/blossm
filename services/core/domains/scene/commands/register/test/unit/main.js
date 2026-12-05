@@ -8,13 +8,11 @@ import deps from "../../deps.js";
 chai.use(sinonChai);
 const { expect } = chai;
 
-const role = "some-role";
 const subjectRoot = "some-subject-root";
 const subjectDomain = "some-subject-domain";
 const subjectService = "some-subject-service";
 const subjectNetwork = "some-subject-network";
 const payload = {
-  role,
   subject: {
     root: subjectRoot,
     domain: subjectDomain,
