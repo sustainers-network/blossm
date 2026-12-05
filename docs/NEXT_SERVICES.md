@@ -158,9 +158,9 @@ last three directories, for example `core/domains/group/roles.yaml`:
 cd services/core/domains/group && blossm roles upload -e development
 ```
 
-Roles files exist for `core.account`, `core.group`, `core.scene` and
-`system.node`. What a person may do in a scene is their role in its group.
-`core.group` defines the two rungs; `core.scene` and `system.node` each add
+Roles files exist for `core.account`, `core.group`, `core.scene`,
+`system.node` and `system.key`. What a person may do in a scene is their role
+in its group. `core.group` defines the two rungs; the other three each add
 what an admin may do there, and files that name the same role add up. The routes that
 require a privilege today, and so need the bucket, are `core.scene`
 `delete`, `system.node` `verify`, `system.key` `create` and `revoke`,
