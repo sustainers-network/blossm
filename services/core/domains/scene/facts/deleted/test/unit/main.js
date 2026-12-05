@@ -35,17 +35,36 @@ describe("Fact unit tests", () => {
     expect(aggregateFake).to.have.been.calledWith(sceneRoot);
     expect(result).to.deep.equal({ response: true });
   });
-  it("should return false successfully", async () => {
-    const aggregateFake = fake.returns({
-      state: {},
-    });
+  const principal = { root: "some-principal", service: "core", network: "n" };
+  const group = { root: "some-group-root" };
+  const aggregatesWith = (principals) =>
+    fake((root) =>
+      root == sceneRoot ? { state: { group } } : { state: { principals } }
+    );
+  it("should return false for a member of the scene's group", async () => {
+    const aggregateFake = aggregatesWith([principal]);
 
     const result = await main({
-      context: { scene },
+      context: { scene, principal },
       aggregateFn: aggregateFake,
     });
 
-    expect(aggregateFake).to.have.been.calledWith(sceneRoot);
+    expect(aggregateFake).to.have.been.calledWith(group.root, {
+      domain: "group",
+    });
     expect(result).to.deep.equal({ response: false });
+  });
+  it("should refuse a principal that is not in the scene's group", async () => {
+    for (const context of [
+      { scene, principal: { ...principal, root: "some-other-principal" } },
+      { scene },
+    ]) {
+      try {
+        await main({ context, aggregateFn: aggregatesWith([principal]) });
+        expect.fail("a non-member must be refused");
+      } catch (error) {
+        expect(error.statusCode).to.equal(401);
+      }
+    }
   });
 });
