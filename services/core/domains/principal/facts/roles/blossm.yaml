@@ -16,6 +16,10 @@ testing:
     - domain: principal
       procedure: event-store
       service: core
+    # Read to see whether a group lists the network that asks about it.
+    - domain: group
+      procedure: event-store
+      service: core
 
   steps:
     - pre:
@@ -56,6 +60,65 @@ testing:
         network: some.network
         principal:
           root: some-other-principal-root
+      response: []
+    # A token from another network names a group here that lists it, then
+    # one that doesn't.
+    - pre:
+        - domain: group
+          service: core
+          root: some-open-group-root
+          action: add-networks
+          payload:
+            networks:
+              - some.network
+        - domain: group
+          service: core
+          root: some-closed-group-root
+          action: add-networks
+          payload:
+            networks:
+              - local.network
+        - domain: principal
+          service: core
+          root: some-member-root
+          action: add-roles
+          payload:
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-open-group-root
+                  domain: group
+                  service: core
+                  network: local.network
+              - id: GroupMember
+                subject:
+                  root: some-closed-group-root
+                  domain: group
+                  service: core
+                  network: local.network
+      context:
+        network: some.network
+        principal:
+          root: some-member-root
+        group:
+          root: some-open-group-root
+          service: core
+          network: local.network
+      response:
+        - id: GroupMember
+          subject:
+            root: some-open-group-root
+            domain: group
+            service: core
+            network: local.network
+    - context:
+        network: some.network
+        principal:
+          root: some-member-root
+        group:
+          root: some-closed-group-root
+          service: core
+          network: local.network
       response: []
     - context:
         network: some.network

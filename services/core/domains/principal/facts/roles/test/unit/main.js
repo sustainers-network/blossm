@@ -242,4 +242,56 @@ describe("Fact unit tests", () => {
     expect(aggregateFake).to.have.been.calledWith(root);
     expect(result).to.deep.equal({ response: [] });
   });
+  describe("a group of this network asked for by another", () => {
+    const here = "core.network";
+    const there = "other.network";
+    const group = { root: "some-group-root", service: "core", network: here };
+    const inGroup = (id, subject = group) => ({
+      id,
+      subject: { ...subject, domain: "group" },
+    });
+    const held = [
+      inGroup("GroupMember"),
+      inGroup("GroupAdmin"),
+      inGroup("GroupAdmin", { ...group, root: "some-other-group-root" }),
+      { id: "AccountAdmin", subject: { ...group, domain: "account" } },
+      { id: "Local", subject: { root: "x", network: there } },
+    ];
+    const ask = (networks, subject = group) => {
+      process.env.NETWORK = here;
+      return main({
+        context: {
+          network: there,
+          principal: { root: "some-root" },
+          ...(subject && { group: subject }),
+        },
+        query: {},
+        aggregateFn: fake(async (_root, { domain } = {}) =>
+          domain == "group"
+            ? networks && { state: { networks } }
+            : { state: { roles: held } }
+        ),
+      });
+    };
+    it("should tell a listed network the caller's roles in that group only", async () => {
+      expect((await ask([here, there])).response).to.deep.equal([
+        inGroup("GroupMember"),
+        inGroup("GroupAdmin"),
+        held[4],
+      ]);
+    });
+    it("should tell a network the group doesn't list nothing of it", async () => {
+      for (const networks of [[here], [], undefined])
+        expect((await ask(networks)).response).to.deep.equal([held[4]]);
+    });
+    it("should answer for no group when the token names none", async () => {
+      expect((await ask([here, there], null)).response).to.deep.equal([held[4]]);
+    });
+    it("should not answer for a subject on another network", async () => {
+      expect(
+        (await ask([here, there], { ...group, network: "third.network" }))
+          .response
+      ).to.deep.equal([held[4]]);
+    });
+  });
 });
