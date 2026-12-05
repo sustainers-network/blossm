@@ -10,6 +10,18 @@ export default {
       difference(payload.admins, state.admins || [])
     ),
   }),
+  // The first gives its place to the second, if it has one to give. Decided
+  // here, in the group's own order, so a place lost a moment ago is not
+  // handed on.
+  "replace-admins": (state, { admins: [from, to] }) =>
+    (state.admins || []).includes(from)
+      ? {
+          ...state,
+          admins: [
+            ...new Set(state.admins.map((admin) => (admin == from ? to : admin))),
+          ],
+        }
+      : state,
   "remove-admins": (state, payload) => ({
     ...state,
     admins: difference(state.admins || [], payload.admins),

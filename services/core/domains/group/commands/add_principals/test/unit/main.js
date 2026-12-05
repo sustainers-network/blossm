@@ -110,17 +110,30 @@ describe("Command handler unit tests", () => {
       addAdmins([member.root]),
     ]);
   });
-  it("should list an admin whose role already landed, and nothing else", async () => {
+  it("should give the role again to a listed admin who doesn't hold it", async () => {
     const result = await main({
       payload: { principals: [{ ...member, roles: ["GroupAdmin"] }] },
       root,
       context,
-      aggregateFn: stores({
-        roles: { [member.root]: [role("GroupMember"), role("GroupAdmin")] },
-      }),
+      aggregateFn: stores({ admins: [admin.root, member.root] }),
     });
 
-    expect(result.events).to.deep.equal([addAdmins([member.root])]);
+    expect(result.events).to.deep.equal([addRoles(member, ["GroupAdmin"])]);
+  });
+  it("should wait for a demotion that hasn't landed before promoting again", async () => {
+    // Off the list, and the role is still on its way off.
+    const aggregateFn = stores({
+      roles: { [member.root]: [role("GroupMember"), role("GroupAdmin")] },
+      admins: [admin.root],
+    });
+    expect(
+      await statusCode({
+        payload: { principals: [{ ...member, roles: ["GroupAdmin"] }] },
+        root,
+        context,
+        aggregateFn,
+      })
+    ).to.equal(409);
   });
   it("should refuse an admin by role that the group no longer lists", async () => {
     // Stepped down or put out a moment ago: the role is still on its way off.

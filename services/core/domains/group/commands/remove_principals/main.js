@@ -54,8 +54,7 @@ export default async ({ context, payload, root, aggregateFn }) => {
     );
 
   // Each principal with the roles they are to lose: the admin role if named,
-  // or with none named both rungs, which puts them out of the group. Held or
-  // not: a promotion still on its way must not leave the role behind.
+  // or with none named both rungs, which puts them out of the group.
   const subject = {
     root,
     domain: "group",
@@ -67,9 +66,17 @@ export default async ({ context, payload, root, aggregateFn }) => {
     const held = await heldIn({ principal, root, aggregateFn });
     const listed = admins.includes(principal.root);
     if (!held.length && !listed) continue;
+    const holdsAdmin = held.some((role) => role.id == "GroupAdmin");
+    // On the list and not yet holding the role: the promotion is on its
+    // way. Changed now, the two could land in either order and leave the
+    // role behind.
+    if (listed && !holdsAdmin)
+      throw deps.conflictError.message(
+        "This principal's last change is still being written. Try again in a moment."
+      );
     const ids = !principal.roles
       ? ["GroupMember", "GroupAdmin"]
-      : listed || held.some((role) => role.id == "GroupAdmin")
+      : principal.roles.includes("GroupAdmin") && holdsAdmin
       ? ["GroupAdmin"]
       : [];
     if (ids.length)

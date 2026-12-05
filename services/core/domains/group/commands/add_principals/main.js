@@ -68,6 +68,17 @@ export default async ({ context, payload, root, aggregateFn }) => {
     for (const principal of payload.principals) {
       // A member only gains the roles they don't hold yet.
       const held = await heldIn({ principal, root, aggregateFn });
+      // Off the list and still holding the role: stepping down is on its
+      // way. Promoted now, the two could land in either order and leave the
+      // list and the role disagreeing.
+      if (
+        principal.roles.includes("GroupAdmin") &&
+        !admins.includes(principal.root) &&
+        held.includes("GroupAdmin")
+      )
+        throw deps.conflictError.message(
+          "This principal's last change is still being written. Try again in a moment."
+        );
       const roles = wanted(principal.roles).filter(
         (role) => !held.includes(role)
       );

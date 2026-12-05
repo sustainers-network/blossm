@@ -12,6 +12,9 @@ actions:
   - add-admins
   # Sent for everyone put out of the group, admin or not.
   - remove-admins
+  # Two roots: the first gives its place to the second, if it still has one.
+  # A session's principal hands over to its account's this way.
+  - replace-admins
   - add-networks
   - remove-networks
 
@@ -65,6 +68,43 @@ testing:
           result:
             admins:
               - some-root
+    - action: replace-admins
+      examples:
+        - state:
+            admins:
+              - some-root
+              - some-other-root
+          payload:
+            admins:
+              - some-root
+              - some-new-root
+          result:
+            admins:
+              - some-new-root
+              - some-other-root
+        # No place to give.
+        - state:
+            admins:
+              - some-other-root
+          payload:
+            admins:
+              - some-root
+              - some-new-root
+          result:
+            admins:
+              - some-other-root
+        # The second is already an admin.
+        - state:
+            admins:
+              - some-root
+              - some-other-root
+          payload:
+            admins:
+              - some-root
+              - some-other-root
+          result:
+            admins:
+              - some-other-root
     - action: remove-admins
       examples:
         - state:

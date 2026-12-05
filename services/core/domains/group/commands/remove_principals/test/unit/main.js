@@ -105,17 +105,21 @@ describe("Command handler unit tests", () => {
       await statusCode(otherAdmin, [admin], { admins: [admin.root] })
     ).to.equal(403);
   });
-  it("should take the role from an admin whose role hasn't landed yet", async () => {
-    const options = {
-      admins: [admin.root, member.root, outsider.root],
-    };
+  it("should wait for a promotion that hasn't landed before changing that admin", async () => {
+    // Listed, and the role is still on its way.
+    const options = { admins: [admin.root, member.root, outsider.root] };
+    for (const target of [{ ...member, roles: ["GroupAdmin"] }, member, outsider])
+      expect(await statusCode(admin, [target], options)).to.equal(409);
+  });
+  it("should take the role again from someone off the list who still holds it", async () => {
+    const options = { admins: [admin.root] };
     expect(
-      (await run(admin, [{ ...member, roles: ["GroupAdmin"] }], options)).events
-    ).to.deep.equal(removed(member, ["GroupAdmin"]));
-    // Promoted on joining, with neither role landed.
-    expect((await run(admin, [outsider], options)).events).to.deep.equal(
-      removed(outsider, ["GroupMember", "GroupAdmin"])
-    );
+      (await run(admin, [{ ...otherAdmin, roles: ["GroupAdmin"] }], options))
+        .events
+    ).to.deep.equal(removed(otherAdmin, ["GroupAdmin"]));
+  });
+  it("should change nothing when no role is named in a list of roles", async () => {
+    expect(await run(admin, [{ ...otherAdmin, roles: [] }])).to.be.undefined;
   });
   it("should let a member leave", async () => {
     expect((await run(member, [member])).events).to.deep.equal(

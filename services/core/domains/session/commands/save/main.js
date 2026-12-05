@@ -22,7 +22,8 @@ const getEventsForPermissionsMerge = async ({
     : [];
 
   // The groups the session principal runs. Each lists its admins, so the
-  // account's principal takes that place too.
+  // account's principal takes that place too. A role that has gone since
+  // changes the principal's number, which refuses the merge.
   const groupsRun = handedOver
     .filter(
       (role) => role.id == "GroupAdmin" && role.subject.domain == "group"
@@ -65,21 +66,16 @@ const getEventsForPermissionsMerge = async ({
             },
           ]
         : []),
-      // Listed before the session principal is taken off, so a group is not
-      // left with no admin between the two.
-      ...groupsRun.flatMap((group) =>
-        [
-          ["add-admins", principal.root],
-          ["remove-admins", sessionPrincipalAggregate.root],
-        ].map(([action, admin]) => ({
-          domain: "group",
-          service: group.service,
-          network: group.network,
-          action,
-          root: group.root,
-          payload: { admins: [admin] },
-        }))
-      ),
+      // The session principal gives its place to the account's. The group
+      // decides when the event lands whether there is still a place to give.
+      ...groupsRun.map((group) => ({
+        domain: "group",
+        service: group.service,
+        network: group.network,
+        action: "replace-admins",
+        root: group.root,
+        payload: { admins: [sessionPrincipalAggregate.root, principal.root] },
+      })),
     ],
     principal,
   };

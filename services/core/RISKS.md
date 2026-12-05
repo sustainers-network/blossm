@@ -106,15 +106,21 @@ it is closed.
   list, which changes in order with the group, so an admin put out or
   stepped down is refused at once and two admins can't remove each other.
   The acting admin can't remove or demote themselves, so one always remains.
-  Gateway permissions still come from the role on the principal. The two are
-  written by the same command, the list first; if a role's event were lost
-  after its retries, the list and the role would disagree until an admin
-  repeats the change. The list has no size limit and is meant to stay small.
+  Gateway permissions still come from the role on the principal.
+- **The list is written first and the role follows through a queue.** While
+  the two disagree about someone, changing that person's admin role the
+  other way is refused with a 409, so a promotion and a demotion can't cross.
+  If a role's event were lost after its retries they would keep disagreeing:
+  repeating the last change (promote again, or demote again) writes the role
+  again.
 - **Three writers change the list without the group's numbering:** creating a
-  scene, a session merging into an account, and revoking a key. A merge puts
-  the account's principal on before taking the session's off. Revoking a key
-  that was promoted to admin and is the only one listed leaves the group
-  with none.
+  scene, a session merging into an account, and revoking a key. On a merge
+  the account's principal gets the roles first and the session principal's
+  place on the list a moment later; an admin who demotes them in that moment
+  can leave them listed without the role, mended by demoting again. Revoking
+  a key that was promoted to admin and is the only one listed leaves the
+  group with none.
+- **The list has no size limit** and is meant to stay small.
 - **A change that crosses another on its way can be undone by it**: an
   addition queued just before a removal lands after it. Additions are not
   numbered.

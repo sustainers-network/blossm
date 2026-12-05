@@ -556,19 +556,17 @@ describe("Command handler unit tests", () => {
       queryAggregatesFn: stub().returns([account]),
     });
 
-    // Added before the session principal is taken off.
     expect(commandFnFake.lastCall.args[0].options.events.slice(2)).to.deep.equal(
       [
-        ["add-admins", principalRoot],
-        ["remove-admins", contextPrincipalRoot],
-      ].map(([action, admin]) => ({
-        domain: "group",
-        service,
-        network,
-        action,
-        root: principalGroupRoot,
-        payload: { admins: [admin] },
-      }))
+        {
+          domain: "group",
+          service,
+          network,
+          action: "replace-admins",
+          root: principalGroupRoot,
+          payload: { admins: [contextPrincipalRoot, principalRoot] },
+        },
+      ]
     );
   });
   it("should return successfully if account not found with no principal in the context", async () => {

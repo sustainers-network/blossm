@@ -129,11 +129,14 @@ export default async (world) => {
   });
 
   await step("the founder makes the deputy a member again, who can let no one in", async () => {
-    expect(
-      await group(founder, "remove-principals", [
-        { ...who.deputy, roles: ["GroupAdmin"] },
-      ]),
-      202
+    // Refused with a 409 until the deputy's promotion has landed.
+    await eventually(async () =>
+      expect(
+        await group(founder, "remove-principals", [
+          { ...who.deputy, roles: ["GroupAdmin"] },
+        ]),
+        202
+      )
     );
     // At once, with no waiting: the group's own list of admins decides.
     expect(
@@ -146,11 +149,14 @@ export default async (world) => {
       (await members(founder)).includes(who.deputy.root),
       "stepping down put the deputy out"
     );
-    expect(
-      await group(founder, "add-principals", [
-        { ...who.deputy, roles: ["GroupAdmin"] },
-      ]),
-      202
+    // Refused with a 409 until the deputy's role has come off.
+    await eventually(async () =>
+      expect(
+        await group(founder, "add-principals", [
+          { ...who.deputy, roles: ["GroupAdmin"] },
+        ]),
+        202
+      )
     );
   });
 
