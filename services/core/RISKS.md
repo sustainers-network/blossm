@@ -101,6 +101,14 @@ it is closed.
   commands and `scene.delete` read the group's own list of admins and are
   not late. Someone put out of the group altogether is refused at once: see
   below.
+- **Another network is told a caller's roles in one group here, if the group
+  lists that network.** A gateway there asks `principal.roles` for the group
+  named in the caller's signed token, and weighs those roles against its own
+  role file. It is told nothing of groups that don't list it, and nothing of
+  any other subject here. What a rung allows on that network is that
+  network's decision: its role file is in its own bucket. Nothing yet checks
+  that the group belongs to a scene of the domain the route is for; a command
+  there has to check that the group in the token is its own subject's.
 - **A group lists its admins as well as each admin holding the role.** The
   group's commands and `scene.delete` decide who may act from the group's
   list, which changes in order with the group, so an admin put out or
