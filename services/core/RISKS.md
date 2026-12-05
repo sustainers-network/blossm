@@ -10,9 +10,8 @@ it is closed.
 - **A scene's subject can add a key to a token.** `change-scene` writes the
   subject under its own domain name. It can never replace anything the token
   already holds, but a subject named for a key the session lacks (`account` on
-  a session with no account, say) would add it. Only a command inside this
-  network can register a scene, since `scene.register` is not on a gateway.
-  Putting it back on a gateway reopens this.
+  a session with no account, say) would add it. `scene.register` refuses the
+  names that matter today, see Scene below.
 
 - **An account merge that has gone stale costs the code.** The merge is
   worked out when `save` is called and written when the code is answered. If
@@ -39,9 +38,19 @@ it is closed.
 
 ## Scene
 
-- **Scenes can't be registered from outside.** `scene.register` is internal.
-  A client that needs a scene gets one through the command that owns its
-  subject, such as `node.register`.
+- **A person can't register a scene directly.** Inside this network a
+  client gets one through the command that owns its subject, such as
+  `node.register`. From outside, the gateway's `register` route takes only a
+  request that another network vouches for: beside the user's token it must
+  carry a token of a node of the user's network, and a node only has a key
+  once its network's DNS names it. The subject must be on that network. So
+  who may have a scene for a network's subjects is that network's decision:
+  its services can register for what they create, or it can pass any user's
+  request on. The founder is always the user in the token, never named by
+  the caller.
+- **A network that vouches can register a scene for any subject it names on
+  itself**, real or not, and its node's own token works as the user's. That
+  affects only that network's subjects.
 - **A subject has one scene, and whoever registers it first founds it.** The
   scene's root is worked out from its subject, so a second registration is
   refused. The founder asking again is answered with the scene that is
