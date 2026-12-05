@@ -87,6 +87,12 @@ it is closed.
 - **Two scene admins who remove each other at the same moment can leave a
   scene with no admin.** Each removal is checked against the state before the
   other lands. An admin can't remove their own role, which is the only guard.
+- **A scene token stops working when its principal leaves the scene's group,
+  a moment after the removal.** Every request made with a scene token asks the
+  scene's `deleted` fact, which now also reads the group. The removal is
+  written through a queue, so the token keeps working for the second or two
+  that takes. The request is refused with a 401, which ends the session: the
+  person starts a new one. Each such request costs one more read of the group.
 
 ## Token signing keys
 

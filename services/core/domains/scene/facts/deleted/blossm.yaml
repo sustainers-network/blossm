@@ -5,6 +5,9 @@ service: core
 contexts:
   - scene
 
+dependencies:
+  "@blossm/errors": "*"
+
 testing:
   normalize:
     - payload: {}
@@ -12,6 +15,9 @@ testing:
 
   dependencies:
     - domain: scene
+      procedure: event-store
+      service: core
+    - domain: group
       procedure: event-store
       service: core
 
@@ -32,11 +38,41 @@ testing:
           service: core
           root: some-other-scene-root
           action: register
-          payload: {}
+          payload:
+            group:
+              root: some-group-root
+              service: core
+              network: some.network
+        - domain: group
+          service: core
+          root: some-group-root
+          action: add-principals
+          payload:
+            principals:
+              - root: some-principal-root
+                service: core
+                network: some.network
       context:
         scene:
           root: some-other-scene-root
+        principal:
+          root: some-principal-root
+          service: core
+          network: some.network
       response: false
+    # A principal that was put out of the scene's group, or never was in it.
+    - context:
+        scene:
+          root: some-other-scene-root
+        principal:
+          root: some-removed-principal-root
+          service: core
+          network: some.network
+      code: 401
+    - context:
+        scene:
+          root: some-other-scene-root
+      code: 401
     - context:
         scene:
           root: some-missing-scene-root
