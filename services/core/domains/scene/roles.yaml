@@ -1,0 +1,5 @@
+# A scene has no roles of its own: its authority is its group's. This adds
+# what a group's admin may do to the scene. See core/domains/group/roles.yaml.
+GroupAdmin:
+  permissions:
+    - core:scene:delete
