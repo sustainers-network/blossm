@@ -14,6 +14,9 @@ payload:
 
 dependencies:
   "@blossm/uuid": "*"
+  "@blossm/errors": "*"
+  # The scene's numbered event is written before the others are queued.
+  "@blossm/command": ">=0.0.338"
 
 devDependencies:
   "mocha": "^11.6.0"
@@ -134,7 +137,7 @@ testing:
       code: 202
     - payload:
         subject:
-          root: some-root
+          root: some-second-root
           domain: some-domain
           service: some-service
           network: some.network
@@ -159,24 +162,17 @@ testing:
             service:
             network:
       code: 202
-    - pre:
-        - domain: session
-          service: core
-          root: some-other-session-root
-          action: start
-          payload:
-            device:
-              os: some-os
-      payload:
+    # The founder asks again and gets the same scene.
+    - payload:
         subject:
-          root: some-root
+          root: some-second-root
           domain: some-domain
           service: some-service
           network: some.network
       context:
         network: some.network
         session:
-          root: some-other-session-root
+          root: some-session-root
           service: some-session-service
           network: some.session-network
         principal:
@@ -193,7 +189,55 @@ testing:
             root:
             service:
             network:
+          group:
+            root:
+            service:
+            network:
+      # The founding entries are written again, in case one was lost.
       code: 202
+    # A subject has one scene: anyone else is refused.
+    - payload:
+        subject:
+          root: some-second-root
+          domain: some-domain
+          service: some-service
+          network: some.network
+      context:
+        network: some.network
+        session:
+          root: some-session-root
+          service: some-session-service
+          network: some.session-network
+        principal:
+          root: some-other-principal-root
+          service: core
+          network: some.other-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000
+      code: 409
+    - payload:
+        subject:
+          root: some-second-root
+          domain: key
+          service: some-service
+          network: some.network
+      context:
+        network: some.network
+        session:
+          root: some-session-root
+          service: some-session-service
+          network: some.session-network
+        principal:
+          root: some-principal-root
+          service: core
+          network: some.other-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000
+      code: 400
 
 #don't change
 procedure: command
