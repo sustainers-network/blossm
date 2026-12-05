@@ -109,9 +109,17 @@ it is closed.
   manage the members, and its nodes can list them. The network is not asked:
   what a role may do there is that network's role file, and its routes that
   weigh a group role name what the scene has to be of. An admin can't remove
-  the network they are acting through, so a group with one network keeps it.
-  Admins acting through two networks can each remove the other's, which
-  leaves the group in no network: nobody can manage it then.
+  the network they are acting through, and changes are numbered, so a group
+  always keeps at least one network.
+- **This network always counts a group's roles at its own gateways**, listed
+  or not: the roles are kept here. Listing or removing this network only
+  decides whether sessions that came through it can manage the members and
+  whether its nodes can list them.
+- **`add-networks` must not be used before every network runs gateways that
+  bind a group route to its subject** (`@blossm/cli` after 0.0.1983, with
+  `subject` on each `context: group` route). An older gateway on a network a
+  group lets in would count the group's roles at routes meant for another
+  kind of thing.
 - **A network shut out keeps its hold for up to five minutes** at its own
   gateways, where permissions are cached. The members list and member
   changes close at once.
