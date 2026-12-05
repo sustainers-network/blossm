@@ -7,11 +7,11 @@ it is closed.
 
 ## Session
 
-- **A scene's subject can add a key to a token.** `change-scene` writes the
-  subject under its own domain name. It can never replace anything the token
-  already holds, but a subject named for a key the session lacks (`account` on
-  a session with no account, say) would add it. `scene.register` refuses the
-  names that matter today, see Scene below.
+- **A scene's subject goes into the token under its own domain name**, and
+  gateways read it from there to tell what the scene is of. `change-scene`
+  refuses a scene whose subject's name the token already uses, so the entry
+  is always the scene's own. A name the token lacks is added: `scene.register`
+  refuses the ones that matter today, see Scene below.
 
 - **An account merge that has gone stale costs the code.** The merge is
   worked out when `save` is called and written when the code is answered. If
@@ -103,6 +103,12 @@ it is closed.
   Projections on other networks need this to know whom to push updates to.
   A group lets in the network its founder's session came through, and any
   its admins add. Sessions are answered only for groups they are in.
+- **A route weighed in a group names what the scene has to be of.** The
+  node and key routes name `node`, so a role in the group of any other kind
+  of thing does not count there. A gateway does not start with such a route
+  that names nothing. This needs `@blossm/command-gateway` 0.0.583 or later,
+  which a build takes as the newest published; an older one would ignore
+  `subject`.
 - **A group's admins choose which networks it lets in**, with
   `add-networks` and `remove-networks`. On a network it lets in, the group's
   roles count at that network's gateways, sessions that came through it can
@@ -116,8 +122,8 @@ it is closed.
   decides whether sessions that came through it can manage the members and
   whether its nodes can list them.
 - **`add-networks` must not be used before every network runs gateways that
-  bind a group route to its subject** (`@blossm/cli` after 0.0.1983, with
-  `subject` on each `context: group` route). An older gateway on a network a
+  bind a group route to its subject** (`@blossm/command-gateway` 0.0.583 or
+  later, with `subject` on each `context: group` route). An older gateway on a network a
   group lets in would count the group's roles at routes meant for another
   kind of thing.
 - **A network shut out keeps its hold for up to five minutes** at its own

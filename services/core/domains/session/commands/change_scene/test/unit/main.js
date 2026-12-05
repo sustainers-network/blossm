@@ -202,27 +202,31 @@ describe("Command handler unit tests", () => {
       expect(e.message).to.equal("some-error");
     }
   });
-  it("should never let a scene's subject replace part of the token", async () => {
+  it("should refuse a scene whose subject's name the token already uses", async () => {
     const held = { root: "some-held-root" };
-    for (const domain of ["principal", "session", "held", "scene", "group", "domain"]) {
-      const { createJwtFake } = signing();
-      await main({
-        payload,
-        context: { session, principal, held },
-        claims,
-        aggregateFn: stores({
-          scene: { subject: { domain, root: "some-chosen-root" } },
-        }),
-      });
-      expect(createJwtFake.firstCall.args[0].payload.context, domain).to.deep.equal({
+    for (const domain of ["principal", "session", "held", "network", "scene", "group", "domain"]) {
+      const e = await refused(
+        { scene: { subject: { domain, root: "some-chosen-root" } } },
+        { session, principal, held, network }
+      );
+      expect(e.statusCode, domain).to.equal(400);
+    }
+  });
+  it("should let a session move from one scene to another of the same kind", async () => {
+    const { createJwtFake } = signing();
+    await main({
+      payload,
+      context: {
         session,
         principal,
-        held,
-        scene: { root: payload.scene, service, network },
-        group,
-        domain,
-      });
-      restore();
-    }
+        domain: subject.domain,
+        [subject.domain]: { root: "some-old-root" },
+      },
+      claims,
+      aggregateFn: stores(),
+    });
+    expect(
+      createJwtFake.firstCall.args[0].payload.context[subject.domain].root
+    ).to.equal(subject.root);
   });
 });
