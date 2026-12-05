@@ -181,7 +181,7 @@ export default async (world) => {
     );
   });
 
-  await step("the owner puts the guest out, and the group closes to them", async () => {
+  await step("the owner puts the guest out, and the guest's token for the scene stops working", async () => {
     expect(
       await owner.command(
         "group.core",
@@ -191,17 +191,30 @@ export default async (world) => {
       ),
       202
     );
-    await eventually(async () =>
-      expect(
-        await guest.fact("group.core", "principals", { root: home.group.root }),
-        403
-      )
-    );
+    // Sent with the cookies as they were: the refusal ends the guest's session.
+    const before = asGuest();
+    await eventually(async () => {
+      const refused = expect(
+        await guest.fact("group.core", "principals", {
+          root: home.group.root,
+          ...before,
+        }),
+        401
+      );
+      check(
+        refused.message == "This scene isn't accessible.",
+        `refused with: ${refused.message}`
+      );
+    });
   });
 
-  await step("the guest's token for the scene stops working there", async () => {
-    await eventually(async () =>
-      expect(await guest.fact("scene.core", "deleted", asGuest()), 401, 403)
+  await step("the guest can end that session, and a new one finds the group closed", async () => {
+    expect(await guest.command("session.core", "terminate"), 200, 202, 204);
+    const fresh = actor("guest-again");
+    await start(world, fresh);
+    expect(
+      await fresh.fact("group.core", "principals", { root: home.group.root }),
+      403
     );
   });
 
