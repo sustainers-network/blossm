@@ -524,6 +524,53 @@ describe("Command handler unit tests", () => {
       "some-new-group-role-id",
     ]);
   });
+  it("should put the account's principal in the session principal's place on the admin list of a group it runs", async () => {
+    replace(deps, "secret", fake.returns(hmacSecret));
+    replace(deps, "hmacCreate", fake.returns(hmacEmail));
+
+    const subject = { root: principalGroupRoot, domain: "group", service, network };
+    const aggregateFake = stub()
+      .onFirstCall()
+      .returns({
+        ...sessionPrincipalAggregate,
+        state: {
+          roles: [
+            { id: "GroupMember", subject },
+            { id: "GroupAdmin", subject },
+          ],
+        },
+      })
+      .onSecondCall()
+      .returns(principalAggregate);
+
+    const commandFnFake = fake.returns({
+      body: { _tokens, receipt: { challenge } },
+      statusCode,
+    });
+
+    await main({
+      payload,
+      context,
+      commandFn: commandFnFake,
+      aggregateFn: aggregateFake,
+      queryAggregatesFn: stub().returns([account]),
+    });
+
+    // Added before the session principal is taken off.
+    expect(commandFnFake.lastCall.args[0].options.events.slice(2)).to.deep.equal(
+      [
+        ["add-admins", principalRoot],
+        ["remove-admins", contextPrincipalRoot],
+      ].map(([action, admin]) => ({
+        domain: "group",
+        service,
+        network,
+        action,
+        root: principalGroupRoot,
+        payload: { admins: [admin] },
+      }))
+    );
+  });
   it("should return successfully if account not found with no principal in the context", async () => {
     const queryAggregatesFnFake = fake.returns([]);
 

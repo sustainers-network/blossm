@@ -85,7 +85,7 @@ it is closed.
 ## Principal
 
 - **A group's members and roles live only on each principal.** A role in a
-  group is membership of it; the group keeps no list. Listing a group's
+  group is membership of it; the group keeps no list of members. Listing a group's
   members searches the principal store by the group's root, and the fact
   answers at most 100 at a time unless streamed. The whole search is held in
   memory first, streamed or not.
@@ -98,15 +98,23 @@ it is closed.
 - **A gateway learns of a changed role up to five minutes late.** Permission
   lookups are cached that long per principal and group. A demoted admin can
   still verify the node and make or revoke its keys until then. The group
-  commands and `scene.delete` read the principal directly and are not late.
-  Someone put out of the group altogether is refused at once: see below.
-- **Two admins who remove or demote each other within a second or two can
-  leave a group with no admin.** Each change is numbered on the group, so two
-  read from the same state can't both land. But the roles themselves are
-  written through a queue: until the first has landed, the admin it removed
-  still reads as one and can remove the other. An admin can't remove or
-  demote themselves, which is the only other guard. Closing this needs the
-  group to own its admin list.
+  commands and `scene.delete` read the group's own list of admins and are
+  not late. Someone put out of the group altogether is refused at once: see
+  below.
+- **A group lists its admins as well as each admin holding the role.** The
+  group's commands and `scene.delete` decide who may act from the group's
+  list, which changes in order with the group, so an admin put out or
+  stepped down is refused at once and two admins can't remove each other.
+  The acting admin can't remove or demote themselves, so one always remains.
+  Gateway permissions still come from the role on the principal. The two are
+  written by the same command, the list first; if a role's event were lost
+  after its retries, the list and the role would disagree until an admin
+  repeats the change. The list has no size limit and is meant to stay small.
+- **Three writers change the list without the group's numbering:** creating a
+  scene, a session merging into an account, and revoking a key. A merge puts
+  the account's principal on before taking the session's off. Revoking a key
+  that was promoted to admin and is the only one listed leaves the group
+  with none.
 - **A change that crosses another on its way can be undone by it**: an
   addition queued just before a removal lands after it. Additions are not
   numbered.

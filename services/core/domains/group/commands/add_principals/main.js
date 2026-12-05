@@ -46,6 +46,10 @@ export default async ({ context, payload, root, aggregateFn }) => {
   // Each principal with the roles they are to gain.
   const changes = [];
 
+  // The group's admins as they are, and its last event's number.
+  let admins = [];
+  let lastEventNumber;
+
   if (root) {
     const groupAggregate = await aggregateFn(root);
 
@@ -53,12 +57,12 @@ export default async ({ context, payload, root, aggregateFn }) => {
     if (!(groupAggregate.state.networks || []).includes(context.network))
       throw deps.forbiddenError.message("This group isn't accessible.");
 
-    // Only an admin of the group changes who is in it.
-    if (
-      !(
-        await heldIn({ principal: context.principal, root, aggregateFn })
-      ).includes("GroupAdmin")
-    )
+    // Only an admin of the group changes who is in it. Read from the group,
+    // not from the caller's roles: the group's list changes in order, so
+    // someone who has just stepped down or been put out is refused at once.
+    admins = groupAggregate.state.admins || [];
+    lastEventNumber = groupAggregate.lastEventNumber;
+    if (!admins.includes(context.principal.root))
       throw deps.forbiddenError.message("This group isn't accessible.");
 
     for (const principal of payload.principals) {
@@ -70,8 +74,6 @@ export default async ({ context, payload, root, aggregateFn }) => {
       if (roles.length) changes.push({ ...principal, roles });
     }
 
-    // If there is nothing to change, return.
-    if (!changes.length) return;
   } else {
     // A new group always starts with its creator as an admin, so it starts with one.
     const own = payload.principals.find((p) => same(p, context.principal));
@@ -87,6 +89,20 @@ export default async ({ context, payload, root, aggregateFn }) => {
         .map((p) => ({ ...p, roles: wanted(p.roles) }))
     );
   }
+
+  // Whoever becomes an admin joins the group's list.
+  const promoted = [
+    ...new Set(
+      changes
+        .concat(payload.principals)
+        .filter((p) => p.roles.includes("GroupAdmin"))
+        .map((p) => p.root)
+        .filter((admin) => !admins.includes(admin))
+    ),
+  ];
+
+  // If there is nothing to change, return.
+  if (!changes.length && !promoted.length) return;
 
   // Make a new root if needed.
   const groupRoot = root || deps.uuid();
@@ -112,6 +128,19 @@ export default async ({ context, payload, root, aggregateFn }) => {
           })),
         },
       })),
+      // Numbered in a group that exists: of two changes to its admins read
+      // from the same state only one is written, and the other writes
+      // nothing, roles included.
+      ...(promoted.length
+        ? [
+            {
+              action: "add-admins",
+              root: groupRoot,
+              ...(root && { correctNumber: lastEventNumber + 1 }),
+              payload: { admins: promoted },
+            },
+          ]
+        : []),
       // If making a new group, add the session context's network to the group.
       ...(groupRoot != root
         ? [

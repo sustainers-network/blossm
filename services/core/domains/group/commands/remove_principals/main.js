@@ -28,13 +28,19 @@ export default async ({ context, payload, root, aggregateFn }) => {
   if (!(groupAggregate.state.networks || []).includes(context.network))
     throw deps.forbiddenError.message("This group isn't accessible.");
 
-  const own = await heldIn({ principal: context.principal, root, aggregateFn });
+  // Who runs the group is read from the group, not from the caller's roles:
+  // the group's list changes in order, so an admin who has just been put out
+  // or stepped down is refused at once. The caller stays on the list (see
+  // below), so the group is never left without an admin.
+  const admins = groupAggregate.state.admins || [];
+  const isAdmin = admins.includes(context.principal.root);
 
   // Make sure the caller is in the group.
-  if (!own.length)
+  if (
+    !isAdmin &&
+    !(await heldIn({ principal: context.principal, root, aggregateFn })).length
+  )
     throw deps.forbiddenError.message("This group isn't accessible.");
-
-  const isAdmin = own.some((role) => role.id == "GroupAdmin");
 
   // A member can leave. Only an admin changes anyone else.
   if (!isAdmin && payload.principals.some((p) => !same(p, context.principal)))
@@ -47,21 +53,27 @@ export default async ({ context, payload, root, aggregateFn }) => {
       "Another admin has to remove you from this group."
     );
 
-  // Each principal with the roles they are to lose: the ones named, or with
-  // none named every role in the group, which puts them out of it.
+  // Each principal with the roles they are to lose: the admin role if named,
+  // or with none named both rungs, which puts them out of the group. Held or
+  // not: a promotion still on its way must not leave the role behind.
+  const subject = {
+    root,
+    domain: "group",
+    service: process.env.SERVICE,
+    network: process.env.NETWORK,
+  };
   const changes = [];
   for (const principal of payload.principals) {
     const held = await heldIn({ principal, root, aggregateFn });
-    if (!held.length) continue;
-    const roles = principal.roles
-      ? held.filter((role) => principal.roles.includes(role.id))
-      : // Both rungs, held or not: a promotion still on its way must not
-        // leave someone who was put out holding the admin role.
-        ["GroupMember", "GroupAdmin"].map((id) => ({
-          id,
-          subject: held[0].subject,
-        }));
-    if (roles.length) changes.push({ principal, roles });
+    const listed = admins.includes(principal.root);
+    if (!held.length && !listed) continue;
+    const ids = !principal.roles
+      ? ["GroupMember", "GroupAdmin"]
+      : listed || held.some((role) => role.id == "GroupAdmin")
+      ? ["GroupAdmin"]
+      : [];
+    if (ids.length)
+      changes.push({ principal, roles: ids.map((id) => ({ id, subject })) });
   }
 
   // If there is nothing to change, return.
@@ -79,16 +91,15 @@ export default async ({ context, payload, root, aggregateFn }) => {
         payload: { roles },
       })),
 
-      // Marks the change on the group, and carries nothing: who lost what is
-      // on each principal's event. It has to land on the group's next number,
-      // so of two changes read from the same state only one is written, and
-      // the other writes nothing, roles included. See RISKS.md for the
-      // window this leaves.
+      // Takes everyone changed off the group's list of admins, on it or not.
+      // It has to land on the group's next number, so of two changes read
+      // from the same state only one is written, and the other writes
+      // nothing, roles included.
       {
-        action: "remove-principals",
+        action: "remove-admins",
         root,
         correctNumber: groupAggregate.lastEventNumber + 1,
-        payload: {},
+        payload: { admins: changes.map(({ principal }) => principal.root) },
       },
     ],
   };

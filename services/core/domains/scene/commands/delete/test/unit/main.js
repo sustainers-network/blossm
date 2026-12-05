@@ -15,21 +15,17 @@ const principal = { root: "some-principal-root", service, network };
 const context = { principal };
 const scene = { root: "some-root", service, network };
 const group = { root: "some-group-root", service, network };
-const role = (id, root = group.root, domain = "group") => ({
-  id,
-  subject: { root, domain, service, network },
-});
 
-// The scene and the caller's principal.
-const stores = ({ roles, deleted } = {}) =>
+// The scene and its group.
+const stores = ({ admins, deleted } = {}) =>
   fake(async (_root, { domain } = {}) =>
-    domain == "principal"
-      ? roles && { state: { roles } }
+    domain == "group"
+      ? admins && { state: { admins } }
       : { state: { group, ...(deleted && { deleted }) } }
   );
-const statusCode = async (roles) => {
+const statusCode = async (admins) => {
   try {
-    await main({ context, payload: { scene }, aggregateFn: stores({ roles }) });
+    await main({ context, payload: { scene }, aggregateFn: stores({ admins }) });
   } catch (e) {
     return e.statusCode;
   }
@@ -44,9 +40,7 @@ describe("Command handler unit tests", () => {
     restore();
   });
   it("should let an admin of the scene's group delete it", async () => {
-    const aggregateFn = stores({
-      roles: [role("GroupMember"), role("GroupAdmin")],
-    });
+    const aggregateFn = stores({ admins: ["some-other-root", principal.root] });
 
     const result = await main({ context, payload: { scene }, aggregateFn });
 
@@ -60,8 +54,8 @@ describe("Command handler unit tests", () => {
       ],
     });
     expect(aggregateFn).to.have.been.calledWith(scene.root);
-    expect(aggregateFn).to.have.been.calledWith(principal.root, {
-      domain: "principal",
+    expect(aggregateFn).to.have.been.calledWith(group.root, {
+      domain: "group",
       notFoundThrows: false,
     });
   });
@@ -75,13 +69,8 @@ describe("Command handler unit tests", () => {
     ).to.be.undefined;
   });
   it("should refuse anyone who isn't an admin of the scene's group", async () => {
-    for (const roles of [
-      undefined,
-      [],
-      [role("GroupMember")],
-      [role("GroupAdmin", "some-other-group-root")],
-      [role("GroupAdmin", group.root, "account")],
-    ])
-      expect(await statusCode(roles)).to.equal(403);
+    // Whatever roles they hold: the group's own list decides.
+    for (const admins of [undefined, [], ["some-other-root"]])
+      expect(await statusCode(admins)).to.equal(403);
   });
 });

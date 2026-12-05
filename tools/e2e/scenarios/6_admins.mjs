@@ -135,13 +135,12 @@ export default async (world) => {
       ]),
       202
     );
-    await eventually(async () =>
-      expect(
-        await group(deputy, "add-principals", [
-          { ...who.newcomer, roles: ["GroupMember"] },
-        ]),
-        403
-      )
+    // At once, with no waiting: the group's own list of admins decides.
+    expect(
+      await group(deputy, "add-principals", [
+        { ...who.newcomer, roles: ["GroupMember"] },
+      ]),
+      403
     );
     check(
       (await members(founder)).includes(who.deputy.root),
@@ -156,9 +155,10 @@ export default async (world) => {
   });
 
   await step("one admin can put the other out", async () => {
-    await eventually(async () =>
-      expect(await group(deputy, "remove-principals", [who.founder]), 202)
-    );
+    expect(await group(deputy, "remove-principals", [who.founder]), 202);
+    // The founder cannot answer in kind, even before their role is gone:
+    // two admins can't remove each other and leave the group with none.
+    expect(await group(founder, "remove-principals", [who.deputy]), 403);
     await eventually(async () =>
       check(
         !(await members(deputy)).includes(who.founder.root),

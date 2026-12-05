@@ -56,6 +56,11 @@ testing:
     - domain: principal
       procedure: event-store
       service: core
+    # A session principal that runs a group hands its place on the group's
+    # list of admins to the account's principal.
+    - domain: group
+      procedure: event-store
+      service: core
 
   steps:
     - pre:

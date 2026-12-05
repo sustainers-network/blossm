@@ -21,6 +21,14 @@ const getEventsForPermissionsMerge = async ({
     ? sessionPrincipalAggregate.state.roles || []
     : [];
 
+  // The groups the session principal runs. Each lists its admins, so the
+  // account's principal takes that place too.
+  const groupsRun = handedOver
+    .filter(
+      (role) => role.id == "GroupAdmin" && role.subject.domain == "group"
+    )
+    .map((role) => role.subject);
+
   return {
     accountRoot,
     events: [
@@ -57,6 +65,21 @@ const getEventsForPermissionsMerge = async ({
             },
           ]
         : []),
+      // Listed before the session principal is taken off, so a group is not
+      // left with no admin between the two.
+      ...groupsRun.flatMap((group) =>
+        [
+          ["add-admins", principal.root],
+          ["remove-admins", sessionPrincipalAggregate.root],
+        ].map(([action, admin]) => ({
+          domain: "group",
+          service: group.service,
+          network: group.network,
+          action,
+          root: group.root,
+          payload: { admins: [admin] },
+        }))
+      ),
     ],
     principal,
   };

@@ -27,7 +27,11 @@ const otherRoles = [
   role("AccountAdmin", root, "account"),
 ];
 
-const stores = ({ networks = [network], roles = {} } = {}) => {
+const stores = ({
+  networks = [network],
+  roles = {},
+  admins = [admin.root, otherAdmin.root],
+} = {}) => {
   const held = {
     [admin.root]: [role("GroupMember"), role("GroupAdmin")],
     [otherAdmin.root]: [role("GroupMember"), role("GroupAdmin"), ...otherRoles],
@@ -37,7 +41,7 @@ const stores = ({ networks = [network], roles = {} } = {}) => {
   return fake(async (aggregateRoot, { domain } = {}) =>
     domain == "principal"
       ? held[aggregateRoot] && { state: { roles: held[aggregateRoot] } }
-      : { state: { networks }, lastEventNumber: 7 }
+      : { state: { networks, admins }, lastEventNumber: 7 }
   );
 };
 const run = (caller, principals, options) =>
@@ -63,12 +67,12 @@ const removed = (principal, ids) => [
     root: principal.root,
     payload: { roles: ids.map((id) => role(id)) },
   },
-  // On the group's next event number, so concurrent removals can't both land.
+  // On the group's next event number, so concurrent changes can't both land.
   {
-    action: "remove-principals",
+    action: "remove-admins",
     root,
     correctNumber: 8,
-    payload: {},
+    payload: { admins: [principal.root] },
   },
 ];
 
@@ -93,6 +97,25 @@ describe("Command handler unit tests", () => {
     // A member has no admin role to lose.
     expect(await run(admin, [{ ...member, roles: ["GroupAdmin"] }])).to.be
       .undefined;
+  });
+  it("should refuse an admin by role that the group no longer lists", async () => {
+    // Put out or stepped down a moment ago: the role is still on its way
+    // off. This is what stops two admins from removing each other.
+    expect(
+      await statusCode(otherAdmin, [admin], { admins: [admin.root] })
+    ).to.equal(403);
+  });
+  it("should take the role from an admin whose role hasn't landed yet", async () => {
+    const options = {
+      admins: [admin.root, member.root, outsider.root],
+    };
+    expect(
+      (await run(admin, [{ ...member, roles: ["GroupAdmin"] }], options)).events
+    ).to.deep.equal(removed(member, ["GroupAdmin"]));
+    // Promoted on joining, with neither role landed.
+    expect((await run(admin, [outsider], options)).events).to.deep.equal(
+      removed(outsider, ["GroupMember", "GroupAdmin"])
+    );
   });
   it("should let a member leave", async () => {
     expect((await run(member, [member])).events).to.deep.equal(

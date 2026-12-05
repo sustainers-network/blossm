@@ -4,16 +4,22 @@ service: core
 isPublic: true
 
 actions:
-  # Marks that someone was put out of the group or stepped down, and carries
-  # nothing. Members and their roles live on each principal; this event is
-  # numbered so that two such changes can't both be written from the same
-  # state.
-  - remove-principals
+  # Who runs the group. Members and their roles live on each principal; the
+  # admins are listed here as well, so that the group's commands decide who
+  # may change it from a record that changes in order. A command that changes
+  # an existing group's admins numbers its event, so two such changes can't
+  # both be written from the same state.
+  - add-admins
+  # Sent for everyone put out of the group, admin or not.
+  - remove-admins
   - add-networks
   - remove-networks
 
 schema:
   networks:
+    - String
+  # Principal roots.
+  admins:
     - String
 
 dependencies:
@@ -25,23 +31,59 @@ testing:
       payload:
         networks:
           - some.network
-    - action: remove-principals
-      payload: {}
+    - action: add-admins
+      payload:
+        admins:
+          - some-principal-root
     - action: remove-networks
       payload:
         networks:
           - some.network
 
   handlers:
-    - action: remove-principals
+    - action: add-admins
       examples:
         - state:
             networks:
               - some.network
-          payload: {}
+            admins:
+              - some-root
+          payload:
+            admins:
+              - some-root
+              - some-other-root
           result:
             networks:
               - some.network
+            admins:
+              - some-root
+              - some-other-root
+        - state: {}
+          payload:
+            admins:
+              - some-root
+          result:
+            admins:
+              - some-root
+    - action: remove-admins
+      examples:
+        - state:
+            admins:
+              - some-root
+              - some-other-root
+          payload:
+            admins:
+              - some-root
+              - some-member-root
+          result:
+            admins:
+              - some-other-root
+        - state: {}
+          payload:
+            admins:
+              - some-root
+          result:
+            admins: []
     - action: add-networks
       examples:
         - state:

@@ -1,29 +1,21 @@
 import deps from "./deps.js";
 
 export default async ({ payload, context, aggregateFn }) => {
-  // Get the scene and the principal's roles.
-  const [sceneAggregate, principalAggregate] = await Promise.all([
-    aggregateFn(payload.scene.root),
-    aggregateFn(context.principal.root, {
-      domain: "principal",
-      notFoundThrows: false,
-    }),
-  ]);
+  const sceneAggregate = await aggregateFn(payload.scene.root);
 
   // If the scene has already been deleted, return.
   if (sceneAggregate.state.deleted) return;
 
   // Only an admin of this scene's group deletes it. The gateway only checks
-  // that the caller administers some group.
-  const group = sceneAggregate.state.group;
+  // that the caller administers some group. Read from the group's own list,
+  // which changes in order, so an admin just put out is refused at once.
+  const groupAggregate = await aggregateFn(sceneAggregate.state.group.root, {
+    domain: "group",
+    notFoundThrows: false,
+  });
   if (
-    !((principalAggregate && principalAggregate.state.roles) || []).some(
-      (role) =>
-        role.id == "GroupAdmin" &&
-        role.subject.domain == "group" &&
-        role.subject.root == group.root &&
-        role.subject.service == group.service &&
-        role.subject.network == group.network
+    !((groupAggregate && groupAggregate.state.admins) || []).includes(
+      context.principal.root
     )
   )
     throw deps.forbiddenError.message("This scene isn't accessible.");

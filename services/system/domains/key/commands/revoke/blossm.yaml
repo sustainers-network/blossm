@@ -27,6 +27,10 @@ testing:
     - domain: principal
       service: core
       procedure: event-store
+    # A revoked key comes off its group's list of admins.
+    - domain: group
+      service: core
+      procedure: event-store
 
   steps:
     # 0. A node revokes one of its keys.

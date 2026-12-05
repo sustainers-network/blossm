@@ -42,11 +42,22 @@ export default async ({ root, context, aggregateFn }) => {
     },
   };
 
+  // An admin may have promoted the key, so it comes off the group's list of
+  // admins as well. Not numbered: a revocation must not wait on the group.
+  const removeAdmin = {
+    domain: "group",
+    service: context.group.service,
+    network: context.group.network,
+    action: "remove-admins",
+    root: context.group.root,
+    payload: { admins: [keyAggregate.state.principal.root] },
+  };
+
   // Already revoked. The role removal is sent again all the same: it is
   // queued after the revocation is written, so an earlier attempt can have
   // revoked the key and failed before the removal was queued. Removing a role
   // that is already gone changes nothing.
-  if (keyAggregate.state.revoked) return { events: [removeRole] };
+  if (keyAggregate.state.revoked) return { events: [removeRole, removeAdmin] };
 
   return {
     events: [
@@ -58,6 +69,7 @@ export default async ({ root, context, aggregateFn }) => {
         payload: { revoked: deps.stringDate() },
       },
       removeRole,
+      removeAdmin,
     ],
   };
 };

@@ -53,6 +53,16 @@ export default async ({ payload, context, commandFn }) => {
       groupsAdded: [group],
       correctNumber: 0,
     },
+    // List the founder as the group's admin. The group's own commands read
+    // this list to decide who may change the group.
+    {
+      domain: "group",
+      service: group.service,
+      network: group.network,
+      action: "add-admins",
+      root: group.root,
+      payload: { admins: [principal.root] },
+    },
     // Let the session's network reach the group.
     {
       domain: "group",

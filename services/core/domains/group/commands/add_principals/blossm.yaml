@@ -106,6 +106,13 @@ testing:
           payload:
             networks:
               - some.group-network
+        - domain: group
+          service: core
+          root: some-group-root
+          action: add-admins
+          payload:
+            admins:
+              - some-admin-root
         - domain: principal
           service: core
           root: some-admin-root

@@ -59,6 +59,14 @@ describe("Command handler unit tests", () => {
             ],
           },
         },
+        {
+          domain: "group",
+          service: group.service,
+          network: group.network,
+          action: "remove-admins",
+          root: group.root,
+          payload: { admins: [principal.root] },
+        },
       ],
     });
   });
@@ -67,7 +75,10 @@ describe("Command handler unit tests", () => {
     // removal was queued.
     const aggregateFn = fake.resolves(key({ revoked: "2020-01-01T00:00:00.000Z" }));
     const { events } = await main({ root, context, aggregateFn });
-    expect(events.map((event) => event.action)).to.deep.equal(["remove-roles"]);
+    expect(events.map((event) => event.action)).to.deep.equal([
+      "remove-roles",
+      "remove-admins",
+    ]);
     expect(events[0].payload.roles[0].id).to.equal("NodeNetwork");
     expect(events[0].correctNumber).to.be.undefined;
   });

@@ -44,44 +44,28 @@ testing:
           network: local.network
 
   dependencies:
-    - domain: principal
+    - domain: group
       service: core
       procedure: event-store
 
   steps:
     - pre:
         # The principal administers the group of the scene being deleted.
-        - domain: principal
+        - domain: group
           service: core
-          root: some-principal-root
-          action: add-roles
+          root: some-group-root
+          action: add-admins
           payload:
-            roles:
-              - id: GroupMember
-                subject:
-                  root: some-group-root
-                  domain: group
-                  service: core
-                  network: local.network
-              - id: GroupAdmin
-                subject:
-                  root: some-group-root
-                  domain: group
-                  service: core
-                  network: local.network
-        # And is only a member of another.
-        - domain: principal
+            admins:
+              - some-principal-root
+        # And is in another that someone else runs.
+        - domain: group
           service: core
-          root: some-principal-root
-          action: add-roles
+          root: some-member-group-root
+          action: add-admins
           payload:
-            roles:
-              - id: GroupMember
-                subject:
-                  root: some-member-group-root
-                  domain: group
-                  service: core
-                  network: local.network
+            admins:
+              - some-other-principal-root
         - domain: scene
           service: core
           root: cb00ed30-b743-4fda-a8a1-c27544374f2e

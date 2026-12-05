@@ -1,8 +1,19 @@
 import difference from "@blossm/array-difference";
 
 export default {
-  // A record only: who is in a group is kept on each principal.
-  "remove-principals": (state) => state,
+  // Who runs the group, by principal root. Everyone's roles, an admin's
+  // included, are kept on each principal; this list is what the group's own
+  // commands read, because it changes in order with the group.
+  "add-admins": (state, payload) => ({
+    ...state,
+    admins: (state.admins || []).concat(
+      difference(payload.admins, state.admins || [])
+    ),
+  }),
+  "remove-admins": (state, payload) => ({
+    ...state,
+    admins: difference(state.admins || [], payload.admins),
+  }),
   "add-networks": (state, payload) => {
     state.networks = state.networks || [];
     return {
