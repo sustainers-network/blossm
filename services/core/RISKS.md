@@ -149,11 +149,14 @@ it is closed.
   when one of its gateways is deployed (see below). A person needs a
   temporary grant to write there. Gateways need `@blossm/permissions-lookup`
   0.0.183 or later; an older one keeps one file's list and drops the rest.
-- **A network cannot define roles of its own at run time.** The roles are
-  the ones in the role files, deployed with the gateways. The `role` domain,
-  which stored roles as events and was read by nothing, was removed on
-  2026-12-06. If networks need their own roles, that is new work: a store, the
-  commands to change it, and a lookup the gateways trust.
+- **The `role` domain is used only by the framework, and has no commands.**
+  A gateway asks its `permissions` fact about any role a principal holds that
+  no role file names, and every gateway's build tests give their test
+  principal a role by writing to its store. No role handed out today is
+  missing from the role files, so no live request reaches it. It cannot be
+  removed from this repository alone: on 2026-12-06 that left every gateway
+  undeployable, and it was restored the same day. Removing it means changing
+  the Toolbox lookup and its test tokens first.
 - **A gateway learns of a changed role up to five minutes late.** Permission
   lookups are cached that long per principal and group. A demoted admin can
   still verify the node and make or revoke its keys until then. The group
