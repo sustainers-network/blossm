@@ -121,3 +121,20 @@ export const actor = (name, { network, dir, fetchFn = fetch } = {}) => {
 
 export const stateDir = (network) =>
   path.join(os.homedir(), ".blossm-e2e", network);
+
+// A fresh start. An account keeps its password for good, so the actor keeps
+// it too: without it the account could never be signed in to again.
+export const forget = (dir) => {
+  if (!fs.existsSync(dir)) return;
+  for (const name of fs.readdirSync(dir)) {
+    const file = path.join(dir, name);
+    const { password } = JSON.parse(fs.readFileSync(file, "utf8")).notes || {};
+    if (password)
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ cookies: {}, notes: { password } }),
+        { mode: 0o600 }
+      );
+    else fs.rmSync(file);
+  }
+};
