@@ -149,6 +149,11 @@ it is closed.
   when one of its gateways is deployed (see below). A person needs a
   temporary grant to write there. Gateways need `@blossm/permissions-lookup`
   0.0.183 or later; an older one keeps one file's list and drops the rest.
+- **A network cannot define roles of its own at run time.** The roles are
+  the ones in the role files, deployed with the gateways. The `role` domain,
+  which stored roles as events and was read by nothing, was removed on
+  2026-12-06. If networks need their own roles, that is new work: a store, the
+  commands to change it, and a lookup the gateways trust.
 - **A gateway learns of a changed role up to five minutes late.** Permission
   lookups are cached that long per principal and group. A demoted admin can
   still verify the node and make or revoke its keys until then. The group
