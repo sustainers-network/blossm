@@ -15,7 +15,8 @@ yarn e2e --email you@example.com --node-network example.com
 - `--node-network` is a domain you can publish a DNS record under, for the
   node scenario. Without it that scenario waits.
 - `--network` is the network to play, `development.blossm.network` by default.
-- `--fresh` forgets every actor first.
+- `--fresh` forgets every actor first, except a password an actor has set:
+  the account keeps it for good, so the run has to as well.
 - Name scenarios to run only those: `yarn e2e 1_visitor`.
 
 ## Who plays

@@ -8,7 +8,7 @@
 import readline from "node:readline/promises";
 import fs from "node:fs";
 
-import { actor, stateDir } from "./actor.mjs";
+import { actor, forget, stateDir } from "./actor.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -21,7 +21,7 @@ const nodeNetwork = flag("node-network", process.env.E2E_NODE_NETWORK);
 const fresh = args.includes("--fresh") && args.splice(args.indexOf("--fresh"), 1);
 
 const dir = stateDir(network);
-if (fresh) fs.rmSync(dir, { recursive: true, force: true });
+if (fresh) forget(dir);
 
 export class Waiting extends Error {}
 
