@@ -1057,7 +1057,9 @@ the caller sees for such an error is unknown.
   address, code, subject, message or answer of the mail server. Nothing is
   written before the mail is sent.
 - Timing: decrypt, check the mail server, send, then store `complete`. This
-  happens after `challenge.issue` has answered.
+  happens after the `issue` event is committed and apart from the answer of
+  `challenge.issue`: the mail can go out before or after the caller has the
+  202.
 - Idempotency: by the source event. A notice that arrives after `complete` is
   stored sends nothing.
 - Concurrency: two notices of one event that both arrive before `complete` is
@@ -1072,7 +1074,7 @@ the caller sees for such an error is unknown.
   `services/comms/domains/email/commands/send-auth-code/blossm.yaml`,
   `tools/e2e/scenarios/2_member.mjs`
 - Assumed: the subscription, its push identity, its retries and the dead
-  letters, which only a deployment shows. How long after the answer the mail
+  letters, which only a deployment shows. How long after the commit the mail
   arrives. What the mail server keeps of the recipient.
 - Risks: `services/core/RISKS.md` (Challenge)
 
@@ -1081,7 +1083,8 @@ the caller sees for such an error is unknown.
 - Procedure: `services/comms/domains/email/event_store`
 - Caller: `send-auth-code`, inside the deployment. On no gateway.
 - Input: action `complete`. State is `source`, the hash of the `issue` event
-  the mail was for, and `outcome`.
+  the mail was for, and `outcome`. Action `send-auth-code` is still taken and
+  changes nothing: no command writes it, and it stays for older events.
 - Result: the payload is merged over the state. The store keeps one
   `complete` per source event for the command.
 - Failure: a number already taken is 412. Nothing else reads this store.
