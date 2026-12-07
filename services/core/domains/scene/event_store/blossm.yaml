@@ -33,6 +33,10 @@ schema:
     root: String
     service: String
     network: String
+  # The founder's root, as scenes registered before `principal` hold it. Nothing
+  # writes it now. It stays listed because a block is refused when a state
+  # holds a field the schema lacks.
+  founder: String
   # The network the founder's session came through, which the group lets in.
   foundingNetwork: String
   # A hash of the session that registered the scene, so that this session can
@@ -116,6 +120,18 @@ testing:
               root: some-group-root
               service: some-group-service
               network: some.group-network
+        # A registration from before `principal`: its founder is kept.
+        - payload:
+            subject:
+              domain: some-domain
+              root: some-scene-root
+              service: some-service
+              network: some.network
+            group:
+              root: some-group-root
+              service: some-group-service
+              network: some.group-network
+            founder: some-principal-root
     - action: complete
       examples:
         # A completion over a registered scene: the registration is kept.

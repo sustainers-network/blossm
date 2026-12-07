@@ -44,7 +44,7 @@ re-checked since.
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1959` | Verified locally on 2026-11-20; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1990` | Verified locally on 2026-12-07; run the install in your checkout too |
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
@@ -660,6 +660,13 @@ signature: the `producer` key of each store, and `jwt/access`,
   by hand. Only `session.access` signs access tokens.
 
 ```bash
+# Take away the signing grant `session.upgrade` no longer uses.
+for ROLE in roles/cloudkms.signer roles/cloudkms.viewer; do
+  gcloud kms keys remove-iam-policy-binding access --keyring=jwt --location=global \
+    --member=serviceAccount:blossm-session-upgrade@blossm-network-development.iam.gserviceaccount.com \
+    --role="$ROLE" --project=blossm-network-development
+done
+
 # Rotate: add a version. It takes the key's default algorithm.
 gcloud kms keys versions create --key=access --keyring=jwt --location=global \
   --project=blossm-network-development --account="$OPERATOR"

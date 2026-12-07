@@ -127,9 +127,11 @@ it is closed.
   again, up to five times while the challenge token lasts.
 - **A session terminated between an accepted answer and its upgrade leaves
   that answer unfinished for good.** `session.upgrade` refuses a terminated
-  session with 400, so the answer never gets its `complete`. The request and
-  every repeat of the code are answered that 400, the notice is retried and
-  ends in the dead letters, and the user starts again with a new session and
+  session with 400, so the answer never gets its `complete`. The request is
+  answered that 400. So is each repeat of the code, which also uses one of
+  the five pickups; after five a repeat is answered 409 without reaching the
+  upgrade, and one that loses its number to another gets 412. The notice is
+  retried and ends in the dead letters, and the user starts again with a new session and
   a new code. Recording it as a finished outcome, as a stale merge is, would
   stop the retries.
 - **Someone who holds the challenge token of an accepted answer gets five
