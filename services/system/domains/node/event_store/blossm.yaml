@@ -1,12 +1,18 @@
 domain: node
 service: system
 
+# When the store builds a block, each event's payload and each state goes into
+# it as it is. `false` would encrypt them.
 isPublic: true
 
+# The actions an event in this store can have. The store refuses an event with
+# any other.
 actions:
   - register
   - verify
 
+# The fields a state can hold and the type of each. The store refuses an event
+# whose payload gives one of them a value of the wrong type.
 schema:
   network: String
   verified: Date
@@ -15,8 +21,20 @@ schema:
     service: String
     network: String
 
+# What the build runs against this store before deploying it.
 testing:
+  # Events the build writes to the running store. It writes the first to a new
+  # root, expects 204 (stored) and reads the state back holding that payload. It
+  # writes the second to the same root and expects 204. The same two feed its
+  # checks of streams, blocks, event numbers, repeated idempotency keys and
+  # unknown actions. It also walks the schema fields in order, sending a wrong
+  # value for each in the first example that has the field and expecting it
+  # refused, and it stops for good at the first field no example has. Here only
+  # `network` is checked. No example has `verified`, so the walk stops there:
+  # `verified` and `scene` are not checked.
   examples:
+    # A node registered. Stored, and the state must then hold its network and
+    # scene.
     - action: register
       payload:
         network: some.network
@@ -24,6 +42,7 @@ testing:
           root: some-scene
           service: some-scene-service
           network: some.scene-network
+    # A second registration to the same root. Must be stored.
     - action: register
       payload:
         network: some.network
@@ -32,9 +51,14 @@ testing:
           service: some-other-scene-service
           network: some.other-scene-network
 
+  # Unit cases for handlers.js. Each example calls the handler of its `action`
+  # with `state` (empty when left out) and `payload`. The answer must equal
+  # `result`, or the payload when no result is given.
   handlers:
     - action: register
       examples:
+        # A registration over an earlier one: the network and scene are
+        # replaced.
         - state:
             network: some.network
             scene:
@@ -55,6 +79,7 @@ testing:
               network: some.other-scene-network
     - action: verify
       examples:
+        # A verification: the time is added and the network is kept.
         - state:
             network: some.network
           payload:

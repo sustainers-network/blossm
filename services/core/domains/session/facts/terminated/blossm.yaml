@@ -2,21 +2,35 @@ name: terminated
 domain: session
 service: core
 
+# The fact refuses a request (403) whose context does not name a session.
 contexts:
   - session
 
+# What the build runs against this fact before deploying it.
 testing:
+  # Not run: the base test of a fact reads only `steps`.
   normalize:
+    # An empty payload stays empty. Not run, see above.
     - payload: {}
       normalized: {}
 
+  # Procedures the build starts beside this fact: the real event stores it
+  # reads.
   dependencies:
+    # The session store, the fact's own domain: read for the session.
     - domain: session
       procedure: event-store
       service: core
 
+  # Requests the build sends to the running fact, in order. `pre` first writes
+  # the listed events to their stores. `root` goes in the path and `query` and
+  # `context` in the query string. `response` expects 200 and a body holding at
+  # least what is listed; `code` alone expects that status. A context named
+  # under `contexts` is sent with a placeholder value unless the step gives it.
   steps:
+    # A session with a terminate event: the answer is true.
     - pre:
+        # A session with a terminate event.
         - domain: session
           service: core
           root: some-session-root
@@ -27,7 +41,9 @@ testing:
         session:
           root: some-session-root
       response: true
+    # A session that only started: the answer is false.
     - pre:
+        # A session that only started.
         - domain: session
           service: core
           root: some-other-session-root
@@ -37,6 +53,7 @@ testing:
         session:
           root: some-other-session-root
       response: false
+    # A session with no events: 404.
     - context:
         session:
           root: some-missing-session-root

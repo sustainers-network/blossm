@@ -19,7 +19,7 @@ const REPO = fileURLToPath(new URL("..", import.meta.url));
 export const DOC = "docs/CORE_AUTH_BEHAVIOUR.md";
 
 // Not part of the core auth network, so no rows are asked for these.
-const NOT_COVERED = [...OUT_OF_SCOPE, "services/comms/domains/sms/"];
+export const NOT_COVERED = [...OUT_OF_SCOPE, "services/comms/domains/sms/"];
 
 // Routes a gateway here serves by passing them to a procedure of another
 // network, which is that network's to describe. Keyed `<gateway>#<route>`,

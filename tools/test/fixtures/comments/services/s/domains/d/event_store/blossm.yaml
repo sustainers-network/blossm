@@ -1,0 +1,28 @@
+domain: d
+service: s
+# The actions.
+actions:
+  - a
+schema:
+  a: String
+# What the build runs.
+testing:
+  # Written to the store.
+  examples:
+    # The first.
+    - action: a
+      payload:
+        a: some
+    - action: a
+      payload:
+        a: other
+  # Unit cases.
+  handlers:
+    - action: a
+      examples:
+        # Commented.
+        - payload:
+            a: some
+        - payload:
+            a: other
+procedure: event-store

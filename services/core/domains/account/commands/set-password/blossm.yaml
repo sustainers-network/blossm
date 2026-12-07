@@ -7,6 +7,8 @@ service: core
 contexts:
   - account
 
+# The fields a payload may hold and the type of each. The command refuses a
+# payload that breaks this (409) before its handler runs.
 payload:
   # The new password to set
   password: string
@@ -22,29 +24,48 @@ devDependencies:
   "sinon-chai": "^4.0.0"
   "chai-datetime": "^1.8.1"
 
+# What the build runs against this command before deploying it.
 testing:
+  # Payloads for the validation made from `payload` above.
   validate:
+    # Each of these must pass validation.
     ok:
+      # A password that is a string.
       - password: some-password
     # Only the type is checked here. The length is checked by the handler,
     # see the steps below.
     bad:
+      # A password that is a number. The build lays each entry of `bad` over the
+      # first good payload and expects 409, from validation and from the running
+      # command.
       - password: 123
 
+  # Not run: this command has no normalize.js, and the base test skips these
+  # without one.
   normalize:
+    # A password is not changed. Not run, see above.
     - payload:
         password: SomePassword123
       normalized:
         password: SomePassword123
 
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
   dependencies:
+    # The account store, which the command reads and writes. It is the command's
+    # own, so it would be started unlisted too.
     - domain: account
       procedure: event-store
       service: core
 
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. `code` is the
+  # status expected. A `response` must be held in the body; a key with no value
+  # only has to be there.
   steps:
     # Should return 400 if account already has a password
     - pre:
+        # An account that has a password.
         - domain: account
           service: core
           root: some-account-root
@@ -67,6 +88,7 @@ testing:
 
     # Should return 400 for a password shorter than 8 bytes, on an account with none
     - pre:
+        # An account registered with no password.
         - domain: account
           service: core
           root: some-passwordless-account-root
@@ -88,6 +110,7 @@ testing:
 
     # Should return 400 for a password longer than 72 bytes, on an account with none
     - pre:
+        # The same passwordless account, registered again.
         - domain: account
           service: core
           root: some-passwordless-account-root
@@ -110,6 +133,7 @@ testing:
     # Should return successfully if account doesn't have a password. The steps
     # share one store, so this uses the account that still has none.
     - pre:
+        # The same passwordless account, registered again.
         - domain: account
           service: core
           root: some-passwordless-account-root

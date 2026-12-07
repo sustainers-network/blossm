@@ -5,17 +5,29 @@ service: core
 dependencies:
   "@blossm/errors": "*"
 
+# What the build runs against this fact before deploying it.
 testing:
+  # Procedures the build starts beside this fact: the real event stores it
+  # reads.
   dependencies:
+    # The group store, read for the networks the group lets in.
     - domain: group
       procedure: event-store
       service: core
+    # The principal store, searched for those holding a role in the group.
     - domain: principal
       procedure: event-store
       service: core
 
+  # Requests the build sends to the running fact, in order. `pre` first writes
+  # the listed events to their stores. `root` goes in the path and `query` and
+  # `context` in the query string. `response` expects 200 and a body holding at
+  # least what is listed; `code` alone expects that status.
   steps:
+    # A group that lets some.network in, with one member. The member asks and
+    # gets the list: itself, with its role in the group.
     - pre:
+        # A group that lets some.network in.
         - domain: group
           service: core
           root: some-group-root
@@ -23,6 +35,7 @@ testing:
           payload:
             networks:
               - some.network
+        # A principal with the member role in that group.
         - domain: principal
           service: core
           root: some-principal-root
@@ -69,6 +82,7 @@ testing:
           network: local.network
           roles:
             - GroupMember
+    # The same key under a network the group does not list: 403.
     - root: some-group-root
       context:
         network: some.other-network
@@ -77,6 +91,7 @@ testing:
           service: core
           network: local.network
       code: 403
+    # A group that does not exist, asked with no context: 404.
     - root: some-bogus-root
       code: 404
 

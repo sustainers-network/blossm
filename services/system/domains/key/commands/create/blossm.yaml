@@ -2,12 +2,17 @@ name: create
 domain: key
 service: system
 
+# The command refuses a request (403) whose context does not name both a node
+# and a group. The build first posts with an empty context and expects that 403.
 contexts:
   - node
   # The scene's group: a key is a member of it, so its tokens for the scene
   # work while it is one.
   - group
 
+# The fields a payload may hold and the type of each. The command refuses a
+# payload that breaks this (409) before its handler runs. `in` lists the only
+# values a role may have.
 payload:
   name: string
   roles:
@@ -28,21 +33,35 @@ devDependencies:
   "sinon-chai": "^4.0.0"
   "chai-datetime": "^1.8.1"
 
+# What the build runs against this command before deploying it.
 testing:
+  # Payloads for the validation made from `payload` above.
   validate:
+    # Each of these must pass validation.
     ok:
+      # A name and the one role a key may have.
       - name: Some-name
         roles:
           - NodeNetwork
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409. The first is also posted to the running command,
+    # which must answer 409.
     bad:
+      # A name that is a number.
       - name: 3
+      # Roles that are a string, not a list.
       - roles: bad
+      # A role that is not NodeNetwork.
       - roles:
           - bad
+      # A role that is an object, not a string.
       - roles:
           - id: 4
 
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
   normalize:
+    # A role named twice is kept once.
     - payload:
         name: Some-name
         roles:
@@ -55,22 +74,35 @@ testing:
           - some-id
           - some-other-id
 
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
   dependencies:
+    # The principal store, where the key's own principal gets its roles.
     - domain: principal
       service: core
       procedure: event-store
+    # The node store, read to see that the node is verified.
     - domain: node
       service: system
       procedure: event-store
 
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. A context
+  # named under `contexts` is sent with a placeholder unless the step gives it.
+  # `code` is the status expected. A `response` must be held in the body; a key
+  # with no value only has to be there.
   steps:
+    # A verified node makes a key: 202, with the key's root, its secret and a
+    # receipt naming the key.
     - pre:
+        # A registered node.
         - domain: node
           service: system
           root: some-node-root
           action: register
           payload:
             network: some.node-network
+        # Its verification.
         - domain: node
           service: system
           root: some-node-root
@@ -100,6 +132,7 @@ testing:
             service:
             network:
       code: 202
+    # A session whose scene is not of a node (`domain: bogus`): 403.
     - payload:
         name: some name
         roles:
@@ -109,6 +142,7 @@ testing:
       code: 403
     # A node that hasn't proven its network gets no key.
     - pre:
+        # A node that is registered and not verified.
         - domain: node
           service: system
           root: some-unverified-node-root

@@ -42,6 +42,10 @@ and count what they find without failing on it.
   [views](views/RISKS.md). `yarn check-behaviour` fails a pull request that
   adds a procedure or route without a row, or a risks section that no row
   names. It does not check that a row or a risk is true.
+- **Comments in `blossm.yaml`.** Each covered `blossm.yaml` says, in a comment
+  above it, what each setup block does and what each test case tests.
+  `yarn check-comments` fails a pull request that adds one with no comment on
+  the line above. It does not check that a comment is true.
 - **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.1987`.
   Install with Node 24.22.1, Yarn Classic 1.22.22 and
   `yarn install --frozen-lockfile`.

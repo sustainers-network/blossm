@@ -4,12 +4,15 @@ service: system
 
 # The root is the key being revoked.
 root: true
+# The command refuses a request (403) whose context does not name both a node
+# and a group. The build first posts with an empty context and expects that 403.
 contexts:
   - node
   # The scene's group: a key is a member of it, so its tokens for the scene
   # work while it is one.
   - group
 
+# The command takes no payload fields.
 payload: {}
 
 dependencies:
@@ -22,8 +25,12 @@ devDependencies:
   "sinon": "^21.0.0"
   "sinon-chai": "^4.0.0"
 
+# What the build runs against this command before deploying it.
 testing:
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
   dependencies:
+    # The principal store, where the key's principal loses its roles.
     - domain: principal
       service: core
       procedure: event-store
@@ -32,9 +39,15 @@ testing:
       service: core
       procedure: event-store
 
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. A context
+  # named under `contexts` is sent with a placeholder unless the step gives it.
+  # `root` is the key acted on. `code` is the status expected. A `response` must
+  # be held in the body; a key with no value only has to be there.
   steps:
     # 0. A node revokes one of its keys.
     - pre:
+        # A key of some-node-root, with a principal of its own.
         - domain: key
           service: system
           root: some-key-root

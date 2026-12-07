@@ -1,0 +1,6 @@
+name: pay
+domain: w
+service: wallet
+payload:
+  a: string
+procedure: command

@@ -23,6 +23,11 @@ context: session
 # accessible by anyone on the internet, but if a valid token is used, then
 # the request context should be parsed from it and passed along to the fact.
 #
+#
+# What the build does: it asks GET / for each view's channel and reads GET
+# /<name> with a token it makes. Both must come back 200, or 403 when that token
+# names no session. GET / with no context must come back 403. A read with no
+# token, and one with a made-up token, must come back 401.
 views:
   # - name: some-name
   #   procedure: view-store

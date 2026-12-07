@@ -1,0 +1,12 @@
+domain: d
+service: s
+# The routes.
+commands:
+  # Any valid token.
+  - name: ok
+    privileges: none
+  - name: bare
+    privileges: none
+# Written on one line: the comment serves `facts` and no entry of it.
+facts: [{ name: one }, { name: two }]
+procedure: command-gateway

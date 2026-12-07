@@ -61,6 +61,12 @@ testing:
   #
   # Add examples for testing query, index, and stream functionality.
   #
+  #
+  # What the build does: it writes these rows to the running store.
+  # The first is written to one id and a read of the store must return it
+  # holding its `get`. The second is written over the same id and a read of that
+  # id must hold its `get`. The row is then deleted. A wrong type sent for the
+  # first schema field must be refused.
   examples:
     #
     # Test the query capability of the view-store.
@@ -74,6 +80,8 @@ testing:
     # The 'second' object works the same way as 'first', but should contain
     # different values in order to test overwritting.
     #
+    #
+    # A session on one device. Written, then read back as the only row.
     - update:
         device:
           ip: some-ip
@@ -87,6 +95,8 @@ testing:
             type: mobile
             platform: ios
             agent: some-agent
+    # A session on another device, written over the first: the row then holds
+    # the new device.
     - update:
         device:
           ip: some-other-ip

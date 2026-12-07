@@ -2,6 +2,8 @@
 # its groups, which the scene's register event adds.
 name: scenes
 
+# The events this projection is told about: registers and deletes of core
+# scenes. Each one runs the handler in handlers.js.
 events:
   - domain: scene
     service: core
@@ -9,12 +11,19 @@ events:
       - register
       - delete
 
+# What the build runs against this projection before deploying it.
 testing:
+  # Unit cases for handlers.js. Each example calls the handler of its `event`
+  # with the aggregate's `state`, its root as `id` and the `action`. The answer
+  # must equal `result`: the row's `id`, and either an `update` to write or
+  # `del` to remove it.
   handlers:
     - event:
         domain: scene
         service: core
       examples:
+        # A registered scene: the row gets the scene's root as its id and holds
+        # only the subject. The group and founder are not written to the row.
         - action: register
           id: some-scene-root
           state:
@@ -36,6 +45,7 @@ testing:
                 domain: node
                 service: system
                 network: local.network
+        # A deleted scene: the row is removed.
         - action: delete
           id: some-scene-root
           state:
@@ -48,8 +58,14 @@ testing:
           result:
             id: some-scene-root
             del: true
+  # Run against the running projection, with the real event stores and view
+  # store beside it. Each step writes the event (`root`, `payload`,
+  # `groupsAdded`) to its store, tells the projection about it and expects 204.
+  # It then reads the view store with `result.query` and expects exactly as many
+  # rows as `result.values`, each holding at least what is listed.
   steps:
     # The group is the one the suite's stand-in says the reader is in.
+    # A register event: one row with the scene's subject can be read.
     - event:
         action: register
         domain: scene
@@ -79,6 +95,7 @@ testing:
                 domain: node
                 service: system
                 network: local.network
+    # A delete event for the same scene: no row is left.
     - event:
         action: delete
         domain: scene

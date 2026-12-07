@@ -27,39 +27,66 @@ devDependencies:
   "sinon-chai": "^4.0.0"
   "chai-datetime": "^1.8.1"
 
+# What the build runs against this command before deploying it.
 testing:
+  # Payloads for the validation made from `payload` above.
   validate:
+    # Each of these must pass validation.
     ok:
+      # An email and a password.
       - email: some@email.com
         password: some-password
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409. The first is also posted to the running command,
+    # which must answer 409.
     bad:
+      # An email that is not an email address.
       - email: bad
+      # A password that is a number.
       - password: 919
 
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
   normalize:
+    # The email is lowercased and the password kept as it is.
     - payload:
         email: Some@email.com
         password: some-password
       normalized:
         email: some@email.com
         password: some-password
+    # With no password, none is added.
     - payload:
         email: Some@email.com
       normalized:
         email: some@email.com
 
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
   dependencies:
+    # The account store, searched for the account with the email.
     - domain: account
       procedure: event-store
       service: core
+    # The challenge store, the command's own: the challenge and the count of
+    # requests are written to it.
     - domain: challenge
       procedure: event-store
       service: core
+    # The real email command, which issue calls with the code.
     - name: send-auth-code
       domain: email
       procedure: command
       service: comms
 
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. A `pre` value
+  # that starts with `#` is stored as the hash of the rest, and one with `type:
+  # hmac` as the HMAC of its `message` under the named secret. `options` is
+  # passed to the command beside the payload. `tokens` only asks that the body
+  # has `_tokens`; what is listed under it is not compared. `code` is the status
+  # expected. A `response` must be held in the body; a key with no value only
+  # has to be there.
   steps:
     # 0. Should return 409 if the email isn't found.
     - payload:
@@ -95,6 +122,8 @@ testing:
     # 2. Should return 400 if the context principal is
     # different from the principal in the account.
     - pre:
+        # An account for some@email.com, with a password, whose principal is not
+        # the caller's.
         - domain: account
           service: core
           root: some-account-root
@@ -118,6 +147,7 @@ testing:
       code: 400
     # 3. Should return successfully if challenging an existing account correctly, without a password.
     - pre:
+        # An account for some@otheremail.com with no password.
         - domain: account
           service: core
           root: some-other-account-root
@@ -148,6 +178,7 @@ testing:
       code: 202
     # 4. Should return successfully if challenging an existing account correctly, with a password.
     - pre:
+        # The same account registered again, now with a password.
         - domain: account
           service: core
           root: some-other-account-root
@@ -179,6 +210,7 @@ testing:
       code: 202
     # 5. Should return 400 if the password is not correct.
     - pre:
+        # An account for yet@anotheremail.com whose password is some-password.
         - domain: account
           service: core
           root: yet-another-account-root
@@ -204,11 +236,13 @@ testing:
         password: "some-password"
         email: some@otheremail.com
       code: 202
+    # 7. Its fourth request.
     - context: {}
       payload:
         password: "some-password"
         email: some@otheremail.com
       code: 202
+    # 8. Its fifth request, the last one let through.
     - context: {}
       payload:
         password: "some-password"
@@ -222,6 +256,7 @@ testing:
       code: 409
     # 10. Should return 400, not 500, if the account has a password and none is sent.
     - pre:
+        # An account for passworded@email.com that has a password.
         - domain: account
           service: core
           root: a-passworded-account-root

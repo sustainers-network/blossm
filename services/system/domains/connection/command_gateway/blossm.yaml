@@ -1,7 +1,17 @@
 domain: connection
 service: system
 
+# The commands this gateway serves, each at POST /<name>. `basic: true` also
+# takes a key's root and secret as HTTP Basic credentials in place of a token.
+# `context: node` weighs the caller's roles within the node the token names. The
+# list under `privileges` names what those roles must grant on this gateway's
+# service and domain: here, create on system connection. The build calls each
+# route three times: with an access token it makes for the route, with no token
+# and with a made-up token. The first must not come back 401 (unauthenticated)
+# or 500 and up; the other two must come back 401.
 commands:
+  # POST /open: a key's Basic credentials or a valid access token, with roles in
+  # the token's node that grant create on system connection.
   - name: open
     basic: true
     context: node
@@ -11,6 +21,7 @@ commands:
 # The build's test signs in with this node: a route scoped to a node refuses
 # a token that names none.
 testing:
+  # The context the build puts in the token it makes for each route.
   context:
     node:
       root: some-node-root

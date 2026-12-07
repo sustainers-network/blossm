@@ -2,11 +2,19 @@ name: remove-principals
 domain: group
 service: core
 
+# The command acts on a root the caller names. Before validating, it refuses a
+# request without one (400), and the build posts one to see that.
 root: true
 
+# The command refuses a request (403) whose context does not name a principal.
+# The build first posts with an empty context and expects that 403.
 contexts:
   - principal
 
+# The fields a payload may hold and the type of each. The command refuses a
+# payload that breaks this (409) before its handler runs. `in` lists the only
+# values a role may have, `domain` is a domain name such as some.network, and
+# `optional` lets a field be left out.
 payload:
   principals:
     - root: string
@@ -34,37 +42,55 @@ devDependencies:
   "sinon": "^21.0.0"
   "sinon-chai": "^4.0.0"
 
+# What the build runs against this command before deploying it.
 testing:
+  # Payloads for the validation made from `payload` above.
   validate:
+    # Each of these must pass validation.
     ok:
+      # A principal with no roles named.
       - principals:
           - root: some-root
             service: some-service
             network: some.network
+      # A principal with the admin role named.
       - principals:
           - root: some-root
             service: some-service
             network: some.network
             roles:
               - GroupAdmin
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409. The first is also posted to the running command,
+    # which must answer 409.
     bad:
+      # Principals that are a number, not a list.
       - principals: 3
+      # A named role other than GroupAdmin.
       - principals:
           - root: some-root
             service: some-service
             network: some.network
             roles:
               - GroupMember
+      # A root that is a number.
       - principals:
           - root: 3
+      # A service that is a number.
       - principals:
           - service: 3
+      # A network that is a number.
       - principals:
           - network: 3
+      # A network that is not a domain name.
       - principals:
           - network: some-bad-network
 
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
   normalize:
+    # The same principal listed twice becomes one entry, and a field that is not
+    # in `payload` is dropped.
     - payload:
         principals:
           - root: some-root
@@ -112,14 +138,22 @@ testing:
             service: some-service
             network: some.network
 
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
   dependencies:
+    # The principal store, where each member's roles in the group are removed.
     - domain: principal
       service: core
       procedure: event-store
 
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. `root` is the
+  # group acted on. `code` is the status expected. A `response` must be held in
+  # the body; a key with no value only has to be there.
   steps:
     # 0. An admin removes a member.
     - pre:
+        # A group that lets one network in.
         - domain: group
           service: core
           root: some-group-root
@@ -127,6 +161,7 @@ testing:
           payload:
             networks:
               - some.group-network
+        # Its two admins, on the group's own list.
         - domain: group
           service: core
           root: some-group-root
@@ -135,6 +170,7 @@ testing:
             admins:
               - some-admin-root
               - some-deputy-root
+        # The first admin's member and admin roles.
         - domain: principal
           service: core
           root: some-admin-root
@@ -153,6 +189,7 @@ testing:
                   domain: group
                   service: core
                   network: local.network
+        # A plain member, removed in step 0.
         - domain: principal
           service: core
           root: some-principal-root
@@ -165,6 +202,7 @@ testing:
                   domain: group
                   service: core
                   network: local.network
+        # A plain member, who leaves in step 5.
         - domain: principal
           service: core
           root: some-leaver-root
@@ -177,6 +215,7 @@ testing:
                   domain: group
                   service: core
                   network: local.network
+        # The second admin's member and admin roles.
         - domain: principal
           service: core
           root: some-deputy-root
@@ -310,6 +349,7 @@ testing:
       code: 403
     # 8. A group that isn't in the caller's network is refused.
     - pre:
+        # A second group, which lets no network in.
         - domain: group
           service: core
           root: some-other-group-root

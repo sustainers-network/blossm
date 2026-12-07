@@ -2,6 +2,9 @@ name: send-auth-code
 domain: email
 service: comms
 
+# The fields a payload may hold and the type of each. The command refuses a
+# payload that breaks this (409) before its handler runs. `default` fills a
+# field that is left out. `title` is the name used for the field in an error.
 payload:
   from:
     type: string
@@ -23,25 +26,41 @@ devDependencies:
   "sinon": "^21.0.0"
   "sinon-chai": "^4.0.0"
 
+# What the build runs against this command before deploying it.
 testing:
+  # Payloads for the validation made from `payload` above.
   validate:
+    # Each of these must pass validation.
     ok:
+      # Every field given.
       - subject: some subject
         message: some message
         from: from
         to: to@email.com
+      # No `from`: it has a default.
       - subject: some subject
         message: some message
         to: to@email.com
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409. The first is also posted to the running command,
+    # which must answer 409.
     bad:
+      # A message that is not a string.
       - message:
           a: 1
+      # A subject that is not a string.
       - subject:
           a: 1
+      # A `from` that is a number.
       - from: 1
+      # A `to` that is not an email address.
       - to: bad
 
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
   normalize:
+    # The four fields are kept as they are and a field that is not in `payload`
+    # is dropped.
     - payload:
         from: some
         to: some@email.com
@@ -54,7 +73,12 @@ testing:
         message: some message
         subject: some subject
 
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `code` is the status expected. A `response` must be held in the
+  # body; a key with no value only has to be there.
   steps:
+    # A send from the auth address: 202 (accepted) with a receipt that names the
+    # email's root.
     - payload:
         from: auth
         to: some@email.com

@@ -5,7 +5,13 @@
 # view store returns a row only to a principal in one of the row's groups.
 # The gateway's own GET / names a view's update channel and needs no token;
 # it shows no rows, and subscribing to a channel needs a token of its own.
+#
+# The build asks GET / for the view's channel and reads GET /scenes with a token
+# it makes, expecting 200 from both. It asks GET / again with no context,
+# expecting 200, and reads GET /scenes with no token and with a made-up token,
+# expecting 401 from both.
 views:
+  # GET /scenes, served by the scenes view store: any valid access token.
   - name: scenes
     procedure: view-store
     privileges: none

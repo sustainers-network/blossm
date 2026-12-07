@@ -1,0 +1,64 @@
+name: ok
+domain: d
+service: s
+
+# Asks for a principal.
+contexts:
+  - principal
+
+# One field.
+payload:
+  a: string
+
+dependencies:
+  "some-package": "*"
+
+devDependencies:
+  "mocha": "*"
+
+# What the build runs.
+testing:
+  # Payloads for validation.
+  validate:
+    # Each must pass.
+    ok:
+      # A string.
+      - a: some
+    # Each must fail.
+    bad:
+      # A number.
+      - a: 3
+  # Each must come out as given.
+  normalize:
+    # Kept.
+    - payload:
+        a: some
+      normalized:
+        a: some
+  # Started beside the command.
+  dependencies:
+    # The store it reads.
+    - domain: d
+      service: s
+      procedure: event-store
+    # Its answers are made up.
+    - procedure: http
+      host: some-host
+      mocks: []
+  # Posts, in order.
+  steps:
+    # Accepted.
+    - pre:
+        # A first event.
+        - domain: d
+          service: s
+          action: a
+        # A second.
+        - domain: d
+          service: s
+          action: b
+      payload:
+        a: some
+      code: 202
+
+procedure: command

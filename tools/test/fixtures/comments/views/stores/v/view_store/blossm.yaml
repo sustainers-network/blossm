@@ -1,0 +1,27 @@
+name: v
+# One field.
+schema:
+  a: String
+# One order.
+indexes:
+  - - a: 1
+# What the build runs.
+testing:
+  # Rows written to the store.
+  examples:
+    # The first.
+    - update:
+        a: some
+    # The second.
+    - update:
+        a: other
+  # Orders the build reads the rows in.
+  sorts:
+    # By a.
+    - index: 0
+      order: [1, 0]
+    - index: 0
+      order: [0, 1]
+    - index: 0
+      order: [1, 0]
+procedure: view-store
