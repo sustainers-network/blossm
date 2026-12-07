@@ -65,11 +65,12 @@ export default async (world) => {
     expect(await who.view(undefined, "scenes"), 200).content.some(
       (row) => row.headers.id == home.scene.root
     );
-  const membership = (command) =>
+  // Let in with a role; put out with none named, which takes every role.
+  const membership = (command, roles) =>
     owner.command(
       "group.core",
       command,
-      { principals: [{ ...visiting, roles: ["GroupMember"] }] },
+      { principals: [{ ...visiting, ...(roles && { roles }) }] },
       { root: home.group.root }
     );
 
@@ -101,7 +102,7 @@ export default async (world) => {
   await step(
     "is shown to a guest once they are let into the group",
     async () => {
-      expect(await membership("add-principals"), 202);
+      expect(await membership("add-principals", ["GroupMember"]), 202);
       await eventually(async () =>
         check(await sees(guest), "the guest does not see the scene yet")
       );
