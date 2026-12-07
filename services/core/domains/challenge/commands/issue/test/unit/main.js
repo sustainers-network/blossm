@@ -47,6 +47,21 @@ const code = 123;
 const hashedCode = "some-hashed-code";
 const project = "some-projectl";
 const region = "some-region";
+const delivery = "some-encrypted-delivery";
+// What the email command is to send, as it is encrypted into the challenge.
+const envelope = {
+  message: JSON.stringify({
+    from: "authenticator",
+    to: email,
+    subject: "Auth code",
+    message: `${code} is your verification code.`,
+  }),
+  key: "address",
+  ring: "email",
+  location: "global",
+  project,
+  format: "base64",
+};
 const claims = {
   iss: "some-iss",
 };
@@ -78,7 +93,8 @@ describe("Command handler unit tests", () => {
     restore();
   });
   it("should return successfully", async () => {
-    const commandFnFake = fake();
+    const encryptFake = fake.resolves(delivery);
+    replace(deps, "encrypt", encryptFake);
 
     const generateRootFnFake = fake.returns(root);
 
@@ -115,7 +131,6 @@ describe("Command handler unit tests", () => {
       payload,
       context,
       claims,
-      commandFn: commandFnFake,
       queryAggregatesFn: queryAggregatesFnFake,
       generateRootFn: generateRootFnFake,
     });
@@ -128,6 +143,7 @@ describe("Command handler unit tests", () => {
           root,
           payload: {
             code: hashedCode,
+            delivery,
             claims,
             issued: new Date().toISOString(),
             expires: deps.moment().add(180, "s").toDate().toISOString(),
@@ -188,21 +204,11 @@ describe("Command handler unit tests", () => {
       message: email
     });
 
-    expect(commandFnFake).to.have.been.calledWith({
-      name: "send-auth-code",
-      domain: "email",
-      service: "comms",
-      payload: {
-        from: "authenticator",
-        to: email,
-        subject: "Auth code",
-        message: `${code} is your verification code.`,
-      },
-      async: true,
-    });
+    expect(encryptFake).to.have.been.calledOnceWith(envelope);
   });
   it("should return successfully without account in context, with a principal and network in context", async () => {
-    const commandFnFake = fake();
+    const encryptFake = fake.resolves(delivery);
+    replace(deps, "encrypt", encryptFake);
 
     const generateRootFnFake = fake.returns(root);
 
@@ -244,7 +250,6 @@ describe("Command handler unit tests", () => {
       payload,
       context,
       claims,
-      commandFn: commandFnFake,
       queryAggregatesFn: queryAggregatesFnFake,
       generateRootFn: generateRootFnFake,
     });
@@ -257,6 +262,7 @@ describe("Command handler unit tests", () => {
           root,
           payload: {
             code: hashedCode,
+            delivery,
             upgrade: {
               account: {
                 root: accountRoot,
@@ -324,21 +330,11 @@ describe("Command handler unit tests", () => {
       message: email
     });
     
-    expect(commandFnFake).to.have.been.calledWith({
-      name: "send-auth-code",
-      domain: "email",
-      service: "comms",
-      payload: {
-        from: "authenticator",
-        to: email,
-        subject: "Auth code",
-        message: `${code} is your verification code.`,
-      },
-      async: true,
-    });
+    expect(encryptFake).to.have.been.calledOnceWith(envelope);
   });
   it("should return successfully without account or principal in context, with events in options", async () => {
-    const commandFnFake = fake();
+    const encryptFake = fake.resolves(delivery);
+    replace(deps, "encrypt", encryptFake);
 
     const generateRootFake = fake.returns(root);
 
@@ -379,7 +375,6 @@ describe("Command handler unit tests", () => {
       context,
       claims,
       options: { events },
-      commandFn: commandFnFake,
       queryAggregatesFn: queryAggregatesFnFake,
       generateRootFn: generateRootFake,
     });
@@ -392,6 +387,7 @@ describe("Command handler unit tests", () => {
           root,
           payload: {
             code: hashedCode,
+            delivery,
             upgrade: {
               account: {
                 root: accountRoot,
@@ -465,21 +461,11 @@ describe("Command handler unit tests", () => {
       message: email
     });
 
-    expect(commandFnFake).to.have.been.calledWith({
-      name: "send-auth-code",
-      domain: "email",
-      service: "comms",
-      payload: {
-        from: "authenticator",
-        to: email,
-        subject: "Auth code",
-        message: `${code} is your verification code.`,
-      },
-      async: true,
-    });
+    expect(encryptFake).to.have.been.calledOnceWith(envelope);
   });
   it("should return successfully if an upgrade option is passed", async () => {
-    const commandFnFake = fake();
+    const encryptFake = fake.resolves(delivery);
+    replace(deps, "encrypt", encryptFake);
 
     const generateRootFake = fake.returns(root);
 
@@ -516,7 +502,6 @@ describe("Command handler unit tests", () => {
       context,
       claims,
       options: { upgrade },
-      commandFn: commandFnFake,
       // A new account is being registered, so there is no password to check.
       queryAggregatesFn: fake.returns([]),
       generateRootFn: generateRootFake,
@@ -531,6 +516,7 @@ describe("Command handler unit tests", () => {
           root,
           payload: {
             code: hashedCode,
+            delivery,
             upgrade,
             claims,
             issued: new Date().toISOString(),
@@ -703,6 +689,39 @@ describe("Command handler unit tests", () => {
     }
   });
 
+  it("saves what to mail, encrypted, and mails nothing itself", async () => {
+    replace(deps, "compare", fake.returns(true));
+    replace(deps, "signer", fake.resolves({}));
+    replace(deps, "createJwt", fake.returns(token));
+    replace(deps, "randomIntOfLength", fake.returns(code));
+    replace(deps, "hash", fake.returns(hashedCode));
+    replace(deps, "secret", fake.returns(hmacSecret));
+    replace(deps, "hmacCreate", fake.returns(hmacEmail));
+    const encryptFake = fake.resolves(delivery);
+    replace(deps, "encrypt", encryptFake);
+    const commandFnFake = fake();
+
+    const result = await main({
+      ...noRequestsYet,
+      payload,
+      context,
+      claims,
+      commandFn: commandFnFake,
+      queryAggregatesFn: fake.returns([account]),
+    });
+
+    // No other command is called, so no mail can go out before the `issue`
+    // event this returns is saved.
+    expect(commandFnFake).to.not.have.been.called;
+    expect(result.afterCommit).to.be.undefined;
+    expect(result.thenFn).to.be.undefined;
+    expect(encryptFake).to.have.been.calledOnceWith(envelope);
+    // What is saved and answered holds neither the address nor the code.
+    const stored = JSON.stringify(result);
+    expect(stored).to.not.include(email);
+    expect(stored).to.not.include("is your verification code");
+    expect(result.events[0].payload.delivery).to.equal(delivery);
+  });
   describe("request limit", () => {
     const upgrade = { some: "upgrade" };
     const run = async ({
@@ -724,7 +743,9 @@ describe("Command handler unit tests", () => {
       const aggregateFn = aggregates
         ? fake((requested) => aggregates[requested])
         : fake.returns(aggregate);
-      const commandFn = fake();
+      // Stands for a code being made: nothing is mailed by this command.
+      const encrypt = fake.resolves(delivery);
+      replace(deps, "encrypt", encrypt);
       let error;
       try {
         await main({
@@ -733,7 +754,6 @@ describe("Command handler unit tests", () => {
           claims,
           ...(ip && { ip }),
           options: { upgrade },
-          commandFn,
           aggregateFn,
           logEventsFn,
           queryAggregatesFn: fake.returns(accounts),
@@ -742,7 +762,7 @@ describe("Command handler unit tests", () => {
       } catch (e) {
         error = e;
       }
-      return { error, aggregateFn, logEventsFn, commandFn, compare };
+      return { error, aggregateFn, logEventsFn, encrypt, compare };
     };
     const requestEvent = (correctNumber) => [
       {
@@ -753,15 +773,15 @@ describe("Command handler unit tests", () => {
       },
     ];
 
-    it("counts an email's first request before sending the code", async () => {
-      const { error, aggregateFn, logEventsFn, commandFn } = await run();
+    it("counts an email's first request before making a code", async () => {
+      const { error, aggregateFn, logEventsFn, encrypt } = await run();
       expect(error).to.be.undefined;
       expect(aggregateFn).to.have.been.calledWith(requestRoot, {
         notFoundThrows: false,
       });
       expect(logEventsFn).to.have.been.calledOnceWith(requestEvent(0));
-      expect(commandFn).to.have.been.calledOnce;
-      expect(logEventsFn).to.have.been.calledBefore(commandFn);
+      expect(encrypt).to.have.been.calledOnce;
+      expect(logEventsFn).to.have.been.calledBefore(encrypt);
     });
     it("counts a later request on the email's next event number", async () => {
       const { error, logEventsFn } = await run({
@@ -773,8 +793,8 @@ describe("Command handler unit tests", () => {
       expect(error).to.be.undefined;
       expect(logEventsFn).to.have.been.calledOnceWith(requestEvent(7));
     });
-    it("refuses a sixth request within fifteen minutes and sends nothing", async () => {
-      const { error, logEventsFn, commandFn } = await run({
+    it("refuses a sixth request within fifteen minutes and makes no code", async () => {
+      const { error, logEventsFn, encrypt } = await run({
         aggregate: {
           state: { requests: [14, 5, 4, 3, 2].map(minutesAgo) },
           lastEventNumber: 4,
@@ -783,10 +803,10 @@ describe("Command handler unit tests", () => {
       expect(error.statusCode).to.equal(409);
       expect(error.info()).to.deep.equal({ reason: "requests" });
       expect(logEventsFn).to.not.have.been.called;
-      expect(commandFn).to.not.have.been.called;
+      expect(encrypt).to.not.have.been.called;
     });
     it("doesn't count requests older than fifteen minutes", async () => {
-      const { error, commandFn } = await run({
+      const { error, encrypt } = await run({
         // Dates, as the event store returns them.
         aggregate: {
           state: {
@@ -798,48 +818,48 @@ describe("Command handler unit tests", () => {
         },
       });
       expect(error).to.be.undefined;
-      expect(commandFn).to.have.been.calledOnce;
+      expect(encrypt).to.have.been.calledOnce;
     });
-    it("sends nothing when the request can't be counted", async () => {
+    it("makes no code when the request can't be counted", async () => {
       const conflict = new Error("wrong event number");
-      const { error, commandFn } = await run({
+      const { error, encrypt } = await run({
         logEventsFn: fake.rejects(conflict),
       });
       expect(error).to.equal(conflict);
-      expect(commandFn).to.not.have.been.called;
+      expect(encrypt).to.not.have.been.called;
     });
     describe("with the caller's address", () => {
       const ip = "203.0.113.5";
       const callerRoot = `${requestRoot}-from-${Buffer.from(ip).toString("hex")}`;
       const five = { requests: [14, 5, 4, 3, 2].map(minutesAgo) };
       it("counts on the caller and then on the email", async () => {
-        const { error, logEventsFn, commandFn } = await run({ ip });
+        const { error, logEventsFn, encrypt } = await run({ ip });
         expect(error).to.be.undefined;
         // One write for both counts, so neither is spent without the other.
         expect(logEventsFn).to.have.been.calledOnce;
         expect(
           logEventsFn.firstCall.args[0].map((event) => event.root)
         ).to.deep.equal([callerRoot, requestRoot]);
-        expect(logEventsFn).to.have.been.calledBefore(commandFn);
+        expect(logEventsFn).to.have.been.calledBefore(encrypt);
       });
       it("refuses a caller's sixth request for an email without touching the email's count", async () => {
-        const { error, logEventsFn, commandFn } = await run({
+        const { error, logEventsFn, encrypt } = await run({
           ip,
           aggregates: { [callerRoot]: { state: five, lastEventNumber: 4 } },
         });
         expect(error.statusCode).to.equal(409);
         expect(error.info()).to.deep.equal({ reason: "requests" });
         expect(logEventsFn).to.not.have.been.called;
-        expect(commandFn).to.not.have.been.called;
+        expect(encrypt).to.not.have.been.called;
       });
       it("lets the owner in after another caller has used five requests", async () => {
         // The email has five recent requests, none from this address.
-        const { error, commandFn } = await run({
+        const { error, encrypt } = await run({
           ip,
           aggregates: { [requestRoot]: { state: five, lastEventNumber: 4 } },
         });
         expect(error).to.be.undefined;
-        expect(commandFn).to.have.been.calledOnce;
+        expect(encrypt).to.have.been.calledOnce;
       });
       it("writes nothing for the caller when the email is refused", async () => {
         const twenty = {
@@ -856,12 +876,12 @@ describe("Command handler unit tests", () => {
         const nineteen = {
           requests: Array.from({ length: 19 }, (_, i) => minutesAgo(i / 2)),
         };
-        const { error, commandFn } = await run({
+        const { error, encrypt } = await run({
           ip,
           aggregates: { [requestRoot]: { state: nineteen, lastEventNumber: 18 } },
         });
         expect(error).to.be.undefined;
-        expect(commandFn).to.have.been.calledOnce;
+        expect(encrypt).to.have.been.calledOnce;
       });
       it("counts every address of one IPv6 network as one caller", async () => {
         const rootFor = async (address) => {
@@ -912,22 +932,22 @@ describe("Command handler unit tests", () => {
         const twenty = {
           requests: Array.from({ length: 20 }, (_, i) => minutesAgo(i / 2)),
         };
-        const { error, commandFn } = await run({
+        const { error, encrypt } = await run({
           ip,
           aggregates: { [requestRoot]: { state: twenty, lastEventNumber: 19 } },
         });
         expect(error.statusCode).to.equal(409);
-        expect(commandFn).to.not.have.been.called;
+        expect(encrypt).to.not.have.been.called;
       });
     });
     it("checks the account's password even when the upgrade is passed in", async () => {
-      const { error, logEventsFn, commandFn, compare } = await run({
+      const { error, logEventsFn, encrypt, compare } = await run({
         accounts: [account],
       });
       expect(error.message).to.equal("This password is incorrect.");
       expect(compare).to.have.been.calledWith(payloadPassword, password);
       expect(logEventsFn).to.have.been.calledBefore(compare);
-      expect(commandFn).to.not.have.been.called;
+      expect(encrypt).to.not.have.been.called;
     });
     it("treats a missing password as a wrong one, without comparing", async () => {
       replace(deps, "secret", fake.returns(hmacSecret));

@@ -69,15 +69,11 @@ testing:
       procedure: event-store
       service: core
     # The challenge store, the command's own: the challenge and the count of
-    # requests are written to it.
+    # requests are written to it. Nothing is mailed here: the email command
+    # runs on the saved `issue` event, and has its own build.
     - domain: challenge
       procedure: event-store
       service: core
-    # The real email command, which issue calls with the code.
-    - name: send-auth-code
-      domain: email
-      procedure: command
-      service: comms
 
   # Posts the build sends to the running command, in order and against the same
   # stores. `pre` first writes the listed events to their stores. A `pre` value
@@ -288,6 +284,9 @@ keys:
   - ring: jwt
     name: challenge
     use: sign
+  - ring: email
+    name: address
+    use: encrypt
   - ring: secrets-bucket
     name: email-hmac-key
     use: decrypt

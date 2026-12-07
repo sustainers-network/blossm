@@ -8,13 +8,14 @@ isPublic: false
 # The actions an event in this store can have. The store refuses an event with
 # any other.
 actions:
-  - send-auth-code
+  - complete
 
 # The fields a state can hold and the type of each. The store refuses an event
 # whose payload gives one of them a value of the wrong type.
 schema:
-  from: String
-  to: String
+  # The hash of the event the mail was sent for.
+  source: String
+  outcome: String
 
 # What the build runs against this store before deploying it.
 testing:
@@ -28,33 +29,29 @@ testing:
   # value, in the first example that has the field or else in the first example,
   # and must be refused.
   examples:
-    # An auth code sent. Stored, and the state must then hold its from and to.
-    - action: send-auth-code
+    # A mail's work finished. Stored, and the state must then hold the source
+    # event's hash and the outcome.
+    - action: complete
       payload:
-        from: some-from
-        to: some-to
-    # A second send to the same root. The state must hold its from and to.
-    - action: send-auth-code
+        source: some-event-hash
+        outcome: accepted
+    # A second one on the same root. The state must hold its source and
+    # outcome.
+    - action: complete
       payload:
-        from: some-from
-        to: some-to
+        source: some-other-event-hash
+        outcome: accepted
 
   # Unit cases for handlers.js. Each example calls the handler of its `action`
   # with `state` (empty when left out) and `payload`. The answer must equal
   # `result`, or the payload when no result is given.
   handlers:
-    - action: send-auth-code
+    - action: complete
       examples:
-        # A send over an earlier send: the new from and to replace the old ones.
-        - state:
-            from: some-from
-            to: some-to
-          payload:
-            from: some-other-from
-            to: some-other-to
-          result:
-            from: some-other-from
-            to: some-other-to
+        # With no state before it: the state is the payload.
+        - payload:
+            source: some-event-hash
+            outcome: accepted
 
 #don't change
 procedure: event-store

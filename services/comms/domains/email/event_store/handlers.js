@@ -1,5 +1,5 @@
 export default {
-  "send-auth-code": (state, payload) => ({
+  complete: (state, payload) => ({
     ...state,
     ...payload,
   }),

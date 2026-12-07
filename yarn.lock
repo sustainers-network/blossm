@@ -65,6 +65,19 @@
     inquirer "^14.3.0"
     yaml "^2.9.1"
 
+"@blossm/command-event@^0.0.2":
+  version "0.0.2"
+  resolved "https://registry.yarnpkg.com/@blossm/command-event/-/command-event-0.0.2.tgz#3921cfcc6b7ccc98916a09881f8d616be4a19552"
+  integrity sha512-/o0+uEUFefhxjw0TjLBjbFugsFWI2mi/Di+V7EooiMmHHmT9+RUrlmk4KyQAsHpPMidVVD8sBbYKj5mwpUDwpA==
+  dependencies:
+    "@blossm/create-event" "^0.0.57"
+    "@blossm/datetime" "^0.0.19"
+    "@blossm/errors" "^0.0.41"
+    "@blossm/event-outcome-consts" "^0.0.2"
+    "@blossm/logger" "^0.0.14"
+    "@blossm/step-key" "^0.0.2"
+    "@blossm/uuid" "^0.0.11"
+
 "@blossm/command-post@>=0.0.312":
   version "0.0.312"
   resolved "https://registry.yarnpkg.com/@blossm/command-post/-/command-post-0.0.312.tgz#da4ac95faf274638dc08b8bfcc1e5ae9694c4427"
@@ -111,6 +124,15 @@
     "@blossm/cononical-string" "^0.0.10"
     "@blossm/datetime" "^0.0.19"
     "@blossm/uuid" "^0.0.10"
+
+"@blossm/create-event@^0.0.57":
+  version "0.0.57"
+  resolved "https://registry.yarnpkg.com/@blossm/create-event/-/create-event-0.0.57.tgz#d8189187b06584f4fa0936c44038ffe4b0c26e24"
+  integrity sha512-CjKVeJw6G6U1xZEuHQDYdEufl3zrHZEDXAP6nKNCtmSbQUGOmUmtlZODPs38ceoMikP8lVlkqv3eDIeCOhSvLw==
+  dependencies:
+    "@blossm/cononical-string" "^0.0.10"
+    "@blossm/datetime" "^0.0.19"
+    "@blossm/uuid" "^0.0.11"
 
 "@blossm/crypt@^0.0.10":
   version "0.0.10"
@@ -449,6 +471,11 @@
   version "0.0.6"
   resolved "https://registry.npmjs.org/@blossm/service-name-consts/-/service-name-consts-0.0.6.tgz#d3ed59c244a5a20553ea6a9d51d0cd102ca09703"
   integrity sha512-5Pm+b+7v91gjwu+A6+h3xVD59YOhMlgaI0x/5s1REKM/RpTyddzPg9E+c4UBZnPxAteLqzQKRBJYjuxwr8Sqcg==
+
+"@blossm/step-key@^0.0.2":
+  version "0.0.2"
+  resolved "https://registry.yarnpkg.com/@blossm/step-key/-/step-key-0.0.2.tgz#6220c8ac31e977a5521ef1b7015013ee91791a87"
+  integrity sha512-hf9LjGMq9wk3paQZOYDUpLCHnfy/gginXCDFRXvZjkh36sUJfb1wtxI3QyqnS6oYekO46kfWbJbV61oCLbnDBQ==
 
 "@blossm/test-cli-template@^0.0.24":
   version "0.0.24"
