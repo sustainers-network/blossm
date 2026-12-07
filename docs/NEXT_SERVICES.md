@@ -1,16 +1,15 @@
-# Before deploying another service
+# What a service needs from the environment
 
-Only the session start path is deployed. This page lists what the rest of the
-tree still needs from the environment, measured against the setup in the
+As of 2026-12-07 every procedure of the core auth network is deployed in
+`development`, see the [README](../README.md#status). This page lists what a
+procedure needs from the environment, measured against the setup in the
 inherited [Toolbox README](https://github.com/blossm-network/toolbox#setup-deployment-infrastructure),
 and where this project deliberately differs from it. Read it before the first
-deploy of any procedure not named in
-[SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md).
+deploy of a new procedure, or of any procedure into a new environment.
 
-**The operator runs every gcloud and `blossm` command here.** Done on
-2026-12-04: the `secrets-bucket` and `email` key rings, the `email/address`
-key and both buckets exist, and `config.yaml` names the buckets. No secret is
-stored, no roles file is uploaded and no bucket read grant is made yet.
+**The operator runs every gcloud command here.** In `development` the
+`secrets-bucket` and `email` key rings, the `email/address` key and both
+buckets exist, and `config.yaml` names the buckets.
 
 `yarn deploy-all --plan` lists every procedure in the order it has to be
 deployed, with what on this page still blocks each one. It reads only this
@@ -22,9 +21,9 @@ and for a gateway an answer on `/_check-in`. `--from <directory>` resumes.
 | Topic | Inherited README | This project | Still to do |
 | --- | --- | --- | --- |
 | Runtime identity | Every service runs as the project's default compute account, which holds invoker, storage and KMS roles for the whole project | One service account per service, named in the procedure's `blossm.yaml` | The build identity's one-time leave to grant a store its database, see below |
-| Secrets | A `secrets-bucket` key ring and a storage bucket, named in `config.yaml` | Ring and bucket created and named, empty | Store the secrets, grant each reader |
-| Roles | A storage bucket for `roles.yaml` files, named in `config.yaml` | Bucket created and named, empty | Upload the roles, grant each gateway |
-| Dependencies | Each procedure lists its packages in `blossm.yaml` | Same | Some procedures import packages they do not list |
+| Secrets | A `secrets-bucket` key ring and a storage bucket, named in `config.yaml` | Ring and bucket created and named | Store a new secret before the first deploy of what reads it. The deployment grants each reader |
+| Roles | A storage bucket for `roles.yaml` files, named in `config.yaml` | Bucket created and named | Nothing by hand: a gateway's deployment uploads its domain's file and grants itself read |
+| Dependencies | Each procedure lists its packages in `blossm.yaml` | Same | Nothing: `yarn check-wiring` fails an import that is not listed |
 
 ## 1. Runtime identity
 
@@ -182,10 +181,9 @@ No known case remains.
 
 ## 5. Session gateway routes
 
-The session command gateway's source routes `start`, `save`, `terminate` and
-`change-scene`. Only `start` is deployed. Redeploy the gateway once the other
-three commands and what they call are deployed, see
-[SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md).
+The session command gateway routes `start`, `save`, `terminate` and
+`change-scene`, and all four are deployed. What each does is in
+[CORE_AUTH_BEHAVIOUR.md](CORE_AUTH_BEHAVIOUR.md).
 
 ## 6. Environments
 
@@ -195,10 +193,13 @@ until those environments get a project, registry and identities.
 
 ## 7. Views
 
-No PostgreSQL view-store adapter exists, and `config.yaml` has no
-`vendors.viewStore`, so view stores, projections and the view gateway cannot
-be generated yet. The view gateway is scoped to the `session` context: a view
-with another scope needs its own gateway.
+Views are kept in PostgreSQL (`@blossm/postgres-view-store`,
+`vendors.viewStore` in `config.yaml`), in a database of their own: see "Views"
+in [DEVELOPMENT_SETUP.md](DEVELOPMENT_SETUP.md) for the one-time setup. Two
+are deployed, each with its projection: `sessions`, behind the view gateway
+scoped to the `session` context, and `scenes`, shown by group, behind the root
+view gateway. A view with another context needs its own gateway. What they
+leave open is in [views/RISKS.md](../views/RISKS.md).
 
 ## 8. Rate limiting
 
@@ -213,4 +214,5 @@ codes are limited per caller only behind it, see `services/core/RISKS.md`.
 ## 9. Known risks
 
 Each service lists what it knowingly leaves open in its own `RISKS.md`:
-[core](../services/core/RISKS.md), [system](../services/system/RISKS.md).
+[core](../services/core/RISKS.md), [system](../services/system/RISKS.md),
+[views](../views/RISKS.md).

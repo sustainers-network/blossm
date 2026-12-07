@@ -1,0 +1,8 @@
+commands:
+  - name: ok
+  - name: twice
+  - name: unlisted
+  # Served by another network: not this repository's to describe.
+  - name: elsewhere
+    network: other.network
+procedure: command-gateway

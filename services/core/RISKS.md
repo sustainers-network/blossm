@@ -33,8 +33,6 @@ it is closed.
   are routed with `protection: context` so that a session in a deleted scene
   can still leave it and log out. Each refuses a terminated session itself; a
   command added to that gateway the same way must do so too.
-- **The session gateway's source routes more than is deployed.** Do not
-  redeploy it before everything in `docs/SESSION_START_DEPLOYMENT.md` exists.
 
 ## Scene
 

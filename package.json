@@ -21,6 +21,7 @@
     "format": "eslint --fix .",
     "check-wiring": "node tools/check_wiring.mjs",
     "check-imports": "node tools/check_imports.mjs",
+    "check-behaviour": "node tools/check_behaviour.mjs",
     "test-units": "node tools/test_units.mjs",
     "deploy-all": "node tools/deploy_all.mjs",
     "e2e": "node tools/e2e/run.mjs",
