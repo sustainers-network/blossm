@@ -40,15 +40,6 @@ testing:
       # command.
       - password: 123
 
-  # Not run: this command has no normalize.js, and the base test skips these
-  # without one.
-  normalize:
-    # A password is not changed. Not run, see above.
-    - payload:
-        password: SomePassword123
-      normalized:
-        password: SomePassword123
-
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:

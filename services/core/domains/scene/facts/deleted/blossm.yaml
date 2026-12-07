@@ -11,12 +11,6 @@ dependencies:
 
 # What the build runs against this fact before deploying it.
 testing:
-  # Not run: the base test of a fact reads only `steps`.
-  normalize:
-    # An empty payload stays empty. Not run, see above.
-    - payload: {}
-      normalized: {}
-
   # Procedures the build starts beside this fact: the real event stores it
   # reads.
   dependencies:

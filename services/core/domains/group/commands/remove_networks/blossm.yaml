@@ -48,19 +48,6 @@ testing:
       - networks:
           - 3
 
-  # Not run: this command has no normalize.js, and the base test skips these
-  # without one.
-  normalize:
-    # The networks are kept and a field that is not in `payload` is dropped. Not
-    # run, see above.
-    - payload:
-        networks:
-          - some.network
-        bogus: some-bogus
-      normalized:
-        networks:
-          - some.network
-
   # Posts the build sends to the running command, in order and against the same
   # stores. `pre` first writes the listed events to their stores. `root` is the
   # group acted on. `code` is the status expected. A `response` must be held in

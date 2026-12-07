@@ -29,14 +29,16 @@ schema:
 
 # What the build runs against this store before deploying it.
 testing:
-  # Events the build writes to the running store. It writes the first to a new
-  # root, expects 204 (stored) and reads the state back holding that payload. It
-  # writes the second to the same root and expects 204. The same two feed its
-  # checks of streams, blocks, event numbers, repeated idempotency keys and
-  # unknown actions. It also walks the schema fields in order, sending a wrong
-  # value for each in the first example that has the field and expecting it
-  # refused, and it stops for good at the first field no example has. Here that
-  # is `deleted`, the first field, so no wrong value is sent for any field.
+  # Events the build writes to the running store, as it does from the release
+  # that includes Toolbox #242. It writes the first to a new root, expects 204
+  # (stored) and reads the state back. It writes the second to the same root and
+  # reads the state back again. On a fresh root it then writes every example in
+  # order, reading the state after each. Each time the state must hold the
+  # example's `result`, or its payload when it has no result. The first two also
+  # feed its checks of streams, blocks, event numbers, repeated idempotency keys
+  # and unknown actions. Every schema field is sent a wrong value, in the first
+  # example that has the field or else in the first example, and must be
+  # refused.
   examples:
     # A scene registered. Stored, and the state must then hold its subject and
     # group.
@@ -51,7 +53,8 @@ testing:
           root: some-group-root
           service: some-group-service
           network: some.group-network
-    # A second registration to the same root. Must be stored.
+    # A second registration to the same root. The state must hold its subject
+    # and group.
     - action: register
       payload:
         subject:

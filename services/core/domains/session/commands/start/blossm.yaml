@@ -104,10 +104,10 @@ testing:
           agent: some-agent
 
   # Posts the build sends to the running command, in order and against the same
-  # stores. `ip` is sent as the address the request came from. `tokens` only
-  # asks that the body has `_tokens`; what is listed under it is not compared.
-  # `code` is the status expected. A `response` must be held in the body; a key
-  # with no value only has to be there.
+  # stores. `ip` is sent as the address the request came from. From the release
+  # that includes Toolbox #242, `tokens` is held against the body's `_tokens` as
+  # `response` is against the body. `code` is the status expected. A `response`
+  # must be held in the body; a key with no value only has to be there.
   steps:
     # A start with no context: 202, with a receipt naming the session and a
     # context that holds the session, a network and the device with the caller's
