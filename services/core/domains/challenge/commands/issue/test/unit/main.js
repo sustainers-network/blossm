@@ -722,6 +722,27 @@ describe("Command handler unit tests", () => {
     expect(stored).to.not.include("is your verification code");
     expect(result.events[0].payload.delivery).to.equal(delivery);
   });
+  it("doesn't put the address in the error for an unknown email", async () => {
+    replace(deps, "secret", fake.returns(hmacSecret));
+    replace(deps, "hmacCreate", fake.returns(hmacEmail));
+    let error;
+    try {
+      await main({
+        ...noRequestsYet,
+        payload,
+        claims,
+        context,
+        queryAggregatesFn: fake.returns([]),
+      });
+    } catch (e) {
+      error = e;
+    }
+    expect(error.statusCode).to.equal(409);
+    expect(error.message).to.equal("This email isn't recognized.");
+    expect(error.info()).to.deep.equal({ reason: "unknown-account" });
+    expect(JSON.stringify(error)).to.not.include(email);
+  });
+
   describe("request limit", () => {
     const upgrade = { some: "upgrade" };
     const run = async ({

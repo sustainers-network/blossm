@@ -105,7 +105,8 @@ const determineUpgrade = (account, payload, context) => {
   // Make sure the email is recognized.
   if (!account)
     throw deps.invalidArgumentError.message("This email isn't recognized.", {
-      info: { email: payload.email },
+      // Never the address: an error's info is logged.
+      info: { reason: "unknown-account" },
     });
 
   // If the context already has a principal, don't allow another principal to be challenged.
