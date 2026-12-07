@@ -9,6 +9,9 @@ isPublic: false
 # any other.
 actions:
   - complete
+  # Nothing writes this one any more. It stays, with its handler, for the older
+  # events the development store holds: see handlers.js for when it can go.
+  - send-auth-code
 
 # The fields a state can hold and the type of each. The store refuses an event
 # whose payload gives one of them a value of the wrong type.
