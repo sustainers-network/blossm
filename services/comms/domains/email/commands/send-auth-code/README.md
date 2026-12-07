@@ -2,6 +2,13 @@
 
 This command sends emails using nodemailer with Mailgun for reliable transactional email delivery.
 
+It takes no request. It runs because the challenge store saved an `issue` event:
+`challenge.issue` encrypts what to mail into that event with the `email/address`
+key, and this command decrypts it, sends it, and records one `complete` event
+in the email store. A notice delivered again after that sends nothing. A run
+that stops after the mail server took the mail and before `complete` is stored
+sends the same code again; see `services/core/RISKS.md` (Challenge).
+
 ## Configuration
 
 ### For Production (Mailgun)
@@ -69,14 +76,14 @@ If you're getting authentication errors:
 
 ## Testing
 
-The command includes comprehensive tests that validate:
-- Payload validation
-- Email sending functionality
-- Error handling
+The unit tests stand in for the mail server and never send mail. They cover the
+send, the stored completion, a notice delivered again, a completion that was
+not stored, and what an error may carry. The build also saves an `issue` event
+and pushes its notice to the running command; that mail goes to Ethereal.
 
-Run tests with:
+Run them with:
 ```bash
-npm test
+yarn test-units
 ```
 
 ## Security Notes

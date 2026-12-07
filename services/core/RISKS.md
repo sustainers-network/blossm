@@ -103,6 +103,26 @@ it is closed.
   address**, and so one caller count.
 - **Request counts are never removed.** There is one small aggregate per
   email and per email and address pair.
+- **A sign-in code can be mailed more than once.** The mail is sent because
+  the challenge was saved, and the record that it was sent is written after
+  the mail server takes it: written before, a run that stopped in between
+  would leave a code that is never sent. So a run that stops after the mail
+  server took the mail and before the record is stored, or two deliveries of
+  the same notice at one moment, send the mail again. Every copy holds the
+  same code, still valid for what is left of its three minutes. Nothing
+  short of the mail server recognising a repeat closes it.
+- **A mail that cannot be sent is retried about 20 times and then set
+  aside**, in the project's dead letters, where nothing alerts anyone yet. The
+  person is answered 202 either way and has to ask for a new code.
+- **The code stays in the stored challenge after it has expired.** The
+  `issue` event keeps what was mailed, the address and the message with the
+  code, encrypted with the `email/address` key. Whoever can read the challenge
+  store and decrypt with that key can read old codes and who they were sent
+  to. `challenge.issue` and `session.save` can only encrypt with the key; the
+  email command is the one procedure granted decryption. It is granted
+  encryption too, which it does not use: its build encrypts a test delivery
+  as the build identity, and a key's use cannot be declared for the build
+  alone.
 
 ## Account
 

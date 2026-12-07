@@ -1,6 +1,7 @@
 import * as chai from "chai";
 import sinonChai from "sinon-chai";
 import { restore, replace, fake } from "sinon";
+import { run } from "@blossm/command-event";
 
 import main from "../../main.js";
 import deps from "../../deps.js";
@@ -8,32 +9,92 @@ import deps from "../../deps.js";
 chai.use(sinonChai);
 const { expect } = chai;
 
-const root = "some-root";
 const from = "some-from";
-const to = "some-to";
-const encryptedTo = "some-encrypted-to";
+const to = "some-to@some-address.com";
 const subject = "some-subject";
-const message = "some-message";
-const payload = {
-  from,
-  to,
-  subject,
-  message,
-};
+const message = "123456 is some-message";
+const delivery = "some-encrypted-delivery";
+const envelope = JSON.stringify({ from, to, subject, message });
 
-const service = "some-service";
-const network = "some-network";
 const secret = "some-secret";
 const project = "some-project";
 
-process.env.SERVICE = service;
-process.env.NETWORK = network;
+process.env.NAME = "send-auth-code";
+process.env.DOMAIN = "email";
+process.env.SERVICE = "comms";
+process.env.NETWORK = "some-network";
 process.env.GCP_PROJECT = project;
 
 const contextNetwork = "some-context-network";
 const context = {
   network: contextNetwork,
 };
+
+// The saved `issue` event the command runs for, and its hash.
+const id = "some-issue-event-hash";
+const source = {
+  hash: id,
+  headers: {
+    root: "some-challenge-root",
+    action: "issue",
+    domain: "challenge",
+    service: "core",
+  },
+  payload: { code: "some-hashed-code", delivery },
+  context,
+};
+const rule = "issue.challenge.core";
+const operation = { id, rule, source };
+
+const complete = {
+  events: [
+    {
+      action: "complete",
+      root: id,
+      correctNumber: 0,
+      payload: { source: id, outcome: "accepted" },
+    },
+  ],
+};
+
+// A mail server that takes the mail, and the decrypted delivery.
+const stub = ({
+  verify = fake.resolves(true),
+  sendMail = fake.resolves("some-info"),
+  decrypted = envelope,
+} = {}) => {
+  const decrypt = fake.resolves(decrypted);
+  replace(deps, "decrypt", decrypt);
+  const secretFake = fake.resolves(secret);
+  replace(deps, "secret", secretFake);
+  const createTransport = fake.returns({ verify, sendMail });
+  const createTestAccount = fake.resolves({
+    smtp: { host: "some-host", port: "some-port", secure: "some-secure" },
+    user: "some-user",
+    pass: "some-pass",
+  });
+  replace(deps, "nodemailer", { createTransport, createTestAccount });
+  return { decrypt, secretFake, createTransport, verify, sendMail };
+};
+
+const thrownBy = async (fn) => {
+  try {
+    await fn();
+  } catch (e) {
+    return e;
+  }
+};
+
+// Everything an error carries, as a logger that prints all of it would see.
+const everything = (error) =>
+  JSON.stringify(
+    Object.fromEntries(
+      [...Object.getOwnPropertyNames(error), "name"].map((key) => [
+        key,
+        `${error[key]}`,
+      ])
+    )
+  );
 
 describe("Command handler unit tests", () => {
   beforeEach(() => {
@@ -42,59 +103,27 @@ describe("Command handler unit tests", () => {
   afterEach(() => {
     restore();
   });
-  it("should return successfully", async () => {
-    const secretFake = fake.resolves(secret);
-    replace(deps, "secret", secretFake);
+  it("sends the mail saved in the issue event and answers one completion", async () => {
+    const { decrypt, secretFake, createTransport, verify, sendMail } = stub();
 
-    const info = "some-info";
-    const sendMailFake = fake.resolves(info);
-    const verifyFake = fake.resolves(true);
-    const createTransportFake = fake.returns({
-      verify: verifyFake,
-      sendMail: sendMailFake,
-    });
-    replace(deps, "nodemailer", {
-      createTransport: createTransportFake,
-    });
+    const result = await main({ operation, context });
 
-    const generateRootFake = fake.returns(root);
+    expect(result).to.deep.equal(complete);
+    // The completion holds no address, code or answer of the mail server.
+    for (const text of [to, message, "some-info"])
+      expect(JSON.stringify(result)).to.not.include(text);
 
-    const encryptFake = fake.resolves(encryptedTo);
-    replace(deps, "encrypt", encryptFake);
-
-    const result = await main({
-      payload,
-      context,
-      generateRootFn: generateRootFake,
-    });
-
-    // The stored event has the sender and the encrypted recipient only.
-    expect(result).to.deep.equal({
-      events: [
-        {
-          action: "send-auth-code",
-          root,
-          payload: {
-            from,
-            to: encryptedTo,
-          },
-        },
-      ],
-      response: {
-        info,
-        receipt: {
-          email: {
-            root,
-            service,
-            network,
-          },
-        },
-      },
+    expect(decrypt).to.have.been.calledOnceWith({
+      message: delivery,
+      key: "address",
+      ring: "email",
+      location: "global",
+      project,
     });
     expect(secretFake).to.have.been.calledWith(
       "railgun-authenticator-password"
     );
-    expect(createTransportFake).to.have.been.calledWith({
+    expect(createTransport).to.have.been.calledWith({
       host: "smtp.mailgun.org",
       port: 465,
       secure: true,
@@ -103,129 +132,213 @@ describe("Command handler unit tests", () => {
         pass: secret,
       },
     });
-    expect(verifyFake).to.have.been.calledOnce;
-    expect(sendMailFake).to.have.been.calledWith({
+    expect(verify).to.have.been.calledOnce;
+    expect(sendMail).to.have.been.calledOnceWith({
       from: `"${contextNetwork}" <${from}@blossm.network>`,
       to,
       subject,
       text: message,
     });
-
-    expect(encryptFake).to.have.been.calledWith({
-      message: to,
-      key: "address",
-      ring: "email",
-      location: "global",
-      project: project,
-      format: "base64",
-    });
   });
-  it("should return successfully in local env", async () => {
-    const info = "some-info";
-    const sendMailFake = fake.resolves(info);
-    const createTransportFake = fake.returns({
-      verify: fake.resolves(true),
-      sendMail: sendMailFake,
-    });
-    const user = "some-user";
-    const pass = "some-pass";
-    const host = "some-host";
-    const port = "some-port";
-    const secure = "some-secure";
-    const createTestAccountFake = fake.resolves({
-      smtp: {
-        host,
-        port,
-        secure,
-      },
-      user,
-      pass,
-    });
-    replace(deps, "nodemailer", {
-      createTransport: createTransportFake,
-      createTestAccount: createTestAccountFake,
-    });
-
-    const generateRootFake = fake.returns(root);
-
-    const encryptFake = fake.resolves(encryptedTo);
-    replace(deps, "encrypt", encryptFake);
+  it("sends through a test account in local env", async () => {
+    const { createTransport, sendMail } = stub();
 
     process.env.NODE_ENV = "local";
-    const result = await main({
-      payload,
-      context,
-      generateRootFn: generateRootFake,
-    });
+    const result = await main({ operation, context });
 
-    expect(result).to.deep.equal({
-      events: [
-        {
-          action: "send-auth-code",
-          root,
-          payload: {
-            from,
-            to: encryptedTo,
-          },
-        },
-      ],
-      response: {
-        info,
-        receipt: {
-          email: {
-            root,
-            service,
-            network,
-          },
-        },
-      },
-    });
-    expect(createTransportFake).to.have.been.calledWith({
-      host,
-      port,
-      secure,
+    expect(result).to.deep.equal(complete);
+    expect(createTransport).to.have.been.calledWith({
+      host: "some-host",
+      port: "some-port",
+      secure: "some-secure",
       auth: {
-        user,
-        pass,
+        user: "some-user",
+        pass: "some-pass",
       },
     });
-    expect(sendMailFake).to.have.been.calledWith({
+    expect(sendMail).to.have.been.calledOnceWith({
       from: `"${contextNetwork}" <${from}@${contextNetwork}>`,
       to,
       subject,
       text: message,
     });
-    expect(encryptFake).to.have.been.calledWith({
-      message: to,
-      key: "address",
-      ring: "email",
-      location: "global",
-      project: project,
-      format: "base64",
-    });
   });
-  it("should fail before sending if the transport can't be verified", async () => {
-    replace(deps, "secret", fake.resolves(secret));
+  it("sends nothing for a request, which names no saved issue event", async () => {
+    const { decrypt, sendMail } = stub();
 
-    const sendMailFake = fake.resolves("some-info");
-    replace(deps, "nodemailer", {
-      createTransport: fake.returns({
-        verify: fake.rejects(
-          Object.assign(new Error("some-error"), { code: "EAUTH" })
-        ),
-        sendMail: sendMailFake,
-      }),
+    const error = await thrownBy(() =>
+      main({ payload: { from, to, subject, message }, context })
+    );
+
+    expect(error.statusCode).to.equal(400);
+    expect(decrypt).to.not.have.been.called;
+    expect(sendMail).to.not.have.been.called;
+  });
+  it("fails before sending if the transport can't be verified, with the mail server's code only", async () => {
+    const { sendMail } = stub({
+      verify: fake.rejects(
+        Object.assign(new Error("some-error"), { code: "EAUTH" })
+      ),
     });
-    replace(deps, "encrypt", fake.resolves(encryptedTo));
 
-    let error;
-    try {
-      await main({ payload, context, generateRootFn: fake.returns(root) });
-    } catch (e) {
-      error = e;
-    }
-    expect(error.message).to.equal("Email configuration error: some-error");
-    expect(error.cause.code).to.equal("EAUTH");
-    expect(sendMailFake).to.not.have.been.called;
+    const error = await thrownBy(() => main({ operation, context }));
+
+    expect(error.message).to.equal("The mail was not sent.");
+    expect(error.code).to.equal("EAUTH");
+    expect(error.cause).to.be.undefined;
+    expect(sendMail).to.not.have.been.called;
+  });
+  it("keeps the address, the code and the mail server's answer out of a failed send's error", async () => {
+    stub({
+      // As nodemailer rejects a refused recipient.
+      sendMail: fake.rejects(
+        Object.assign(
+          new Error(`Can't send mail - all recipients were rejected: 550 <${to}>`),
+          {
+            code: "EENVELOPE",
+            response: `550 5.1.1 <${to}>: Recipient address rejected`,
+            rejected: [to],
+            command: "RCPT TO",
+          }
+        )
+      ),
+    });
+
+    const error = await thrownBy(() => main({ operation, context }));
+
+    expect(error.message).to.equal("The mail was not sent.");
+    expect(error.code).to.equal("EENVELOPE");
+    for (const text of [to, message, "550", "RCPT"])
+      expect(everything(error)).to.not.include(text);
+  });
+  it("keeps a delivery that can't be read out of the error", async () => {
+    const { sendMail } = stub({ decrypted: `${to} is not JSON` });
+
+    const error = await thrownBy(() => main({ operation, context }));
+
+    expect(error.message).to.equal("The mail was not sent.");
+    expect(everything(error)).to.not.include(to);
+    expect(sendMail).to.not.have.been.called;
+  });
+
+  // The command as the runtime runs it for a notice: @blossm/command-event
+  // looks for the stored completion first, and stores the returned event as
+  // the step `complete`.
+  describe("run for a notice", () => {
+    // An event store that keeps a step once.
+    const store = ({ commitStepFn } = {}) => {
+      const steps = new Map();
+      const commit = fake(async ({ step, eventData }) => {
+        if (!steps.has(step))
+          steps.set(
+            step,
+            eventData.map(({ event }) => ({ ...event, hash: "some-hash" }))
+          );
+        return { events: steps.get(step) };
+      });
+      const none = () => () => undefined;
+      return {
+        commit,
+        runEvent: run({
+          mainFn: main,
+          rules: [{ id: rule, ...source.headers }],
+          readStepFn: async ({ step }) => steps.get(step) || [],
+          commitStepFn: commitStepFn ? commitStepFn(commit) : commit,
+          aggregateFn: none,
+          queryAggregatesFn: none,
+          readFactFn: none,
+          streamFactFn: none,
+          countFn: none,
+          commandFn: none,
+        }),
+      };
+    };
+
+    it("stores the completion in comms.email, with nothing of the mail in it", async () => {
+      const { sendMail } = stub();
+      const { runEvent, commit } = store();
+
+      const completion = await runEvent({ rule, event: source });
+
+      expect(sendMail).to.have.been.calledOnce;
+      expect(commit).to.have.been.calledOnce;
+      const { domain, service, step, operation, eventData } =
+        commit.firstCall.args[0];
+      expect({ domain, service, step, operation }).to.deep.equal({
+        domain: "email",
+        service: "comms",
+        step: "complete",
+        operation: id,
+      });
+      expect(eventData[0].number).to.equal(0);
+      expect(completion.headers.root).to.equal(id);
+      expect(completion.payload).to.deep.equal({
+        source: id,
+        outcome: "accepted",
+      });
+      for (const text of [to, message, delivery, "some-info"])
+        expect(JSON.stringify(commit.firstCall.args[0].eventData)).to.not.include(
+          text
+        );
+    });
+    it("doesn't send again for a notice whose completion is stored", async () => {
+      const { sendMail, decrypt } = stub();
+      const { runEvent } = store();
+
+      const first = await runEvent({ rule, event: source });
+      const [second, third] = await Promise.all([
+        runEvent({ rule, event: source }),
+        runEvent({ rule, event: source }),
+      ]);
+
+      expect(second).to.deep.equal(first);
+      expect(third).to.deep.equal(first);
+      expect(sendMail).to.have.been.calledOnce;
+      expect(decrypt).to.have.been.calledOnce;
+    });
+    // The known limit, see services/core/RISKS.md (Challenge): the mail server
+    // took the mail and the run stopped before the completion was stored.
+    it("sends the same mail again when the completion was not stored", async () => {
+      const { sendMail } = stub();
+      let lost = false;
+      const { runEvent } = store({
+        commitStepFn: (commit) => async (step) => {
+          if (!lost) {
+            lost = true;
+            throw new Error("the store was not reached");
+          }
+          return commit(step);
+        },
+      });
+
+      const error = await thrownBy(() => runEvent({ rule, event: source }));
+      expect(error.message).to.equal("the store was not reached");
+      expect(sendMail).to.have.been.calledOnce;
+
+      const completion = await runEvent({ rule, event: source });
+
+      expect(completion.payload).to.deep.equal({
+        source: id,
+        outcome: "accepted",
+      });
+      expect(sendMail).to.have.been.calledTwice;
+      // Both copies are the same mail, with the same code.
+      expect(sendMail.secondCall.args).to.deep.equal(sendMail.firstCall.args);
+    });
+    it("is sent the notice again when the mail server fails, having stored nothing", async () => {
+      stub({
+        sendMail: fake.rejects(
+          Object.assign(new Error(`rejected <${to}>`), { code: "ECONNECTION" })
+        ),
+      });
+      const { runEvent, commit } = store();
+
+      const error = await thrownBy(() => runEvent({ rule, event: source }));
+
+      // No 400 or 409, so the route answers 503 and Pub/Sub sends it again.
+      expect(error.statusCode).to.be.undefined;
+      expect(error.code).to.equal("ECONNECTION");
+      expect(commit).to.not.have.been.called;
+    });
   });
 });

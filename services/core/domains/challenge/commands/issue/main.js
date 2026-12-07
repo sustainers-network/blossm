@@ -105,7 +105,8 @@ const determineUpgrade = (account, payload, context) => {
   // Make sure the email is recognized.
   if (!account)
     throw deps.invalidArgumentError.message("This email isn't recognized.", {
-      info: { email: payload.email },
+      // Never the address: an error's info is logged.
+      info: { reason: "unknown-account" },
     });
 
   // If the context already has a principal, don't allow another principal to be challenged.
@@ -141,7 +142,6 @@ export default async ({
   // `upgrade` is an object of properties to add to the context of the
   // access token returned by answering this issued challenge.
   options: { events, upgrade } = {},
-  commandFn,
   aggregateFn,
   logEventsFn,
   queryAggregatesFn,
@@ -221,21 +221,25 @@ export default async ({
   // Create a challenge code.
   const code = deps.randomIntOfLength(CODE_LENGTH);
 
-  // Send the code.
-  const [hashedCode] = await Promise.all([
+  // The mail is not sent here. What to send is saved in the challenge, readable
+  // only with the `email/address` key, and the email command sends it because
+  // the challenge was saved. So no code is mailed for a challenge that isn't
+  // stored.
+  const [hashedCode, delivery] = await Promise.all([
     deps.hash(code.toString()),
-    commandFn({
-      name: "send-auth-code",
-      domain: "email",
-      service: "comms",
-      payload: {
+    deps.encrypt({
+      message: JSON.stringify({
         from: "authenticator",
         to: payload.email,
         subject: "Auth code",
         message: `${code} is your verification code.`,
-      },
-      async: true,
-    })
+      }),
+      key: "address",
+      ring: "email",
+      location: "global",
+      project: process.env.GCP_PROJECT,
+      format: "base64",
+    }),
   ]);
 
   return {
@@ -245,6 +249,7 @@ export default async ({
         action: "issue",
         payload: {
           code: hashedCode,
+          delivery,
           ...(upgrade && { upgrade }),
           ...(claims && { claims }),
           issued: deps.stringDate(),

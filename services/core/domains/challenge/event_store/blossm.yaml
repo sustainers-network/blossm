@@ -17,6 +17,9 @@ actions:
 # whose payload gives one of them a value of the wrong type.
 schema:
   code: String
+  # What to mail for an `issue`: the sender, recipient, subject and message with
+  # the code, as one JSON text encrypted with the `email/address` key.
+  delivery: String
   upgrade: Object
   issued: Date
   answered: String
@@ -60,6 +63,7 @@ testing:
     # A challenge issued. Stored, and the state must then hold every field.
     - action: issue
       payload:
+        delivery: some-encrypted-delivery
         issued: 2020-01-03T00:02:12.000Z
         upgrade:
           principal:
@@ -104,6 +108,7 @@ testing:
       examples:
         # An issue with no state before it: the state is the payload.
         - payload:
+            delivery: some-encrypted-delivery
             issued: 2020-01-03T00:02:12.000Z
             upgrade:
               principal:

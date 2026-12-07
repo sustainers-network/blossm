@@ -27,7 +27,7 @@ export default async (world) => {
     });
 
     await step("signs in with the code mailed to them", async () => {
-      const code = await ask(`Code mailed to ${emailFor("alice")}:`);
+      const code = await ask("Code mailed to Alice's configured test address:");
       const { context } = expect(
         await alice.command("challenge.core", "answer", { code }),
         202

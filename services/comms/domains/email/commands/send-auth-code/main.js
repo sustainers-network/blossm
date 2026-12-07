@@ -1,93 +1,97 @@
 import deps from "./deps.js";
 
-export default async ({ payload, context, generateRootFn }) => {
-  const root = generateRootFn();
+// Runs because a challenge's `issue` event was saved, never for a request.
+// `operation.source` is that stored event and `operation.id` its hash.
+//
+// The mail is sent before anything is written, and the one event returned
+// records that the work is done. The runtime keeps that event once and does not
+// call this again for the same `issue` after it is stored. Nothing is written
+// before the send on purpose: a mark left by a run that stopped before the mail
+// server was reached would keep the only retry from sending. So a run that
+// stops after the mail server took the mail and before the event is stored, or
+// two deliveries at the same moment, mail the same code twice.
+export default async ({ operation, context }) => {
+  if (!operation)
+    throw deps.badRequestError.message(
+      "This command only runs for a saved challenge."
+    );
 
-  let options;
-  // Mail is sent from the domain verified with Mailgun, whatever the caller's
-  // network: mail from any other domain fails the receiver's sender checks.
-  let domain = context.network;
+  // What to send was encrypted into the event by `challenge.issue`.
+  const envelope = await deps.decrypt({
+    message: operation.source.payload.delivery,
+    key: "address",
+    ring: "email",
+    location: "global",
+    project: process.env.GCP_PROJECT,
+  });
 
-  if (process.env.NODE_ENV != "local") {
-    domain = "blossm.network";
-    // For production, use Mailgun
-    const mailgunApiKey = await deps.secret("railgun-authenticator-password");
-    
-    options = {
-      host: "smtp.mailgun.org",
-      port: 465,
-      secure: true,
-      auth: {
-        user: `authenticator@${domain}`,
-        pass: mailgunApiKey,
-      },
-    };
-  } else {
-    // For local development, use Ethereal test account
-    const testAccount = await deps.nodemailer.createTestAccount();
-
-    options = {
-      host: testAccount.smtp.host,
-      port: testAccount.smtp.port,
-      secure: testAccount.smtp.secure,
-      auth: {
-        user: testAccount.user,
-        pass: testAccount.pass,
-      },
-    };
-  }
-
-  const transporter = deps.nodemailer.createTransport(options);
-
-  // Verify connection configuration
   try {
+    const { from, to, subject, message } = JSON.parse(envelope);
+
+    let options;
+    // Mail is sent from the domain verified with Mailgun, whatever the caller's
+    // network: mail from any other domain fails the receiver's sender checks.
+    let domain = context.network;
+
+    if (process.env.NODE_ENV != "local") {
+      domain = "blossm.network";
+      // For production, use Mailgun
+      const mailgunApiKey = await deps.secret("railgun-authenticator-password");
+
+      options = {
+        host: "smtp.mailgun.org",
+        port: 465,
+        secure: true,
+        auth: {
+          user: `authenticator@${domain}`,
+          pass: mailgunApiKey,
+        },
+      };
+    } else {
+      // For local development, use Ethereal test account
+      const testAccount = await deps.nodemailer.createTestAccount();
+
+      options = {
+        host: testAccount.smtp.host,
+        port: testAccount.smtp.port,
+        secure: testAccount.smtp.secure,
+        auth: {
+          user: testAccount.user,
+          pass: testAccount.pass,
+        },
+      };
+    }
+
+    const transporter = deps.nodemailer.createTransport(options);
+
+    // Verify connection configuration before sending.
     await transporter.verify();
+
+    await transporter.sendMail({
+      from: `"${context.network}" <${from}@${domain}>`,
+      to,
+      subject,
+      text: message,
+    });
   } catch (error) {
-    // The cause carries the mail server's own code into the log.
-    throw new Error(`Email configuration error: ${error.message}`, {
-      cause: error,
+    // A mail server's error can quote the recipient, and a parsing error the
+    // text it could not read. Only the error's code goes on, which the runtime
+    // logs: never its message or anything else it holds.
+    throw Object.assign(new Error("The mail was not sent."), {
+      code: error.code,
     });
   }
-
-  const [info, encryptedTo] = await Promise.all([
-    transporter.sendMail({
-      from: `"${context.network}" <${payload.from}@${domain}>`,
-      to: payload.to,
-      subject: payload.subject,
-      text: payload.message,
-    }),
-    deps.encrypt({
-      message: payload.to,
-      key: "address",
-      ring: "email",
-      location: "global",
-      project: process.env.GCP_PROJECT,
-      format: "base64",
-    })
-  ]);
 
   return {
     events: [
       {
-        action: "send-auth-code",
-        // Only what is needed to audit that a mail was sent. The subject and
-        // message carry the login code and must not be stored.
-        payload: {
-          from: payload.from,
-          to: encryptedTo,
-        },
-        root,
+        action: "complete",
+        root: operation.id,
+        correctNumber: 0,
+        // No address, code or answer of the mail server: only which event the
+        // mail was for.
+        payload: { source: operation.id, outcome: "accepted" },
       },
     ],
-    response: {
-      info,
-      receipt: {
-        email: {
-          root,
-          service: process.env.SERVICE,
-          network: process.env.NETWORK,
-        },
-      },
-    },
   };
 };

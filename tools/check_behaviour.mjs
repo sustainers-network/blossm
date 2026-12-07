@@ -37,7 +37,7 @@ const isTestOf = (dir, named) =>
   (named.startsWith(`${dir}/test/`) && /\.m?js$/.test(named));
 
 // The members of a blossm.yaml's `testing` that the build of each kind of
-// procedure runs as cases, read from the base tests of @blossm/cli 0.0.1988
+// procedure runs as cases, read from the base tests of @blossm/cli 0.0.1989
 // (src/<kind>/deploy/src/base_test). One of them has to hold a case.
 const CASES = {
   command: ["steps", "normalize", "validate.ok", "validate.bad"],

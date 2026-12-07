@@ -206,10 +206,12 @@ test("leaves out a named procedure and whatever calls it", () => {
   // Nothing calls the SMS command.
   const sms = "services/comms/domains/sms/commands/send";
   assert.deepEqual(dirs(leftOut(procedures, [sms])), [sms]);
-  // The challenge command sends its code through the email command.
+  // The email command runs on events of the challenge store, and reads them
+  // from it. The challenge command no longer calls the email command.
   const email = "services/comms/domains/email/commands/send-auth-code";
-  const out = dirs(leftOut(procedures, [email]));
-  assert.ok(out.includes("services/core/domains/challenge/commands/issue"));
+  assert.deepEqual(dirs(leftOut(procedures, [email])), [email]);
+  const out = dirs(leftOut(procedures, ["services/core/domains/challenge/event_store"]));
+  assert.ok(out.includes(email));
   assert.deepEqual(dirs(leftOut(procedures, [])), []);
 });
 

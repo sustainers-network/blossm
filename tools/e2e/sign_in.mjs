@@ -26,7 +26,7 @@ export const save = async ({ expect, emailFor, wait }, person) => {
   });
   if (reply.status == 400 && /password/.test(reply.body?.message))
     wait(
-      `another address: ${email} has a password this run does not hold. ` +
+      `another address: ${person.name}'s configured test address has a password this run does not hold. ` +
         "Pass --email with a new tag, as in you+2@example.com"
     );
   return expect(reply, 202);
@@ -37,7 +37,7 @@ export const signIn = async (world, person) => {
   await start(world, person);
   await save(world, person);
   const code = await world.ask(
-    `Code mailed to ${world.emailFor(person.name)}:`
+    `Code mailed to ${person.name}'s configured test address:`
   );
   world.expect(
     await person.command("challenge.core", "answer", { code }),
