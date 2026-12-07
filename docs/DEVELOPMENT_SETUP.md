@@ -619,6 +619,16 @@ The identity holds no role of its own. The build's grant on it is what
 making a push subscription that delivers as it requires. The Pub/Sub agent
 needed no token grant: the first delivery arrived without one.
 
+A command that runs on events is pushed its notices as the same identity,
+from `@blossm/cli` `0.0.1989`. `comms.email.send-auth-code` is the first: it
+runs on each `issue` event of the challenge store. Its deployment lets the
+identity call it, makes its subscription, and makes the project's one
+`event-dead-letters` topic and pull subscription if they are not there, with
+the grants Pub/Sub's own account needs to move a notice to them. How to look
+at a dead letter and send it again is under "Dead letters" in the
+[Toolbox README](https://github.com/blossm-network/toolbox#event-subscriptions).
+Not yet deployed or proven here.
+
 ## Signing keys
 
 Every signing key is ML-DSA-65 (`pq-sign-ml-dsa-65`), the NIST post-quantum

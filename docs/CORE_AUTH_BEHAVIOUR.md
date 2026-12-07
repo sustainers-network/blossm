@@ -85,7 +85,22 @@ timestamp on each call is not made idempotent by the header: each row says.
 **After an event is written.** Its store publishes it, at least once, and may
 publish it twice. A projection reads the whole aggregate again on each notice,
 so the two views converge on the current state. ASSUMED: no test delivers a
-notice twice, late or out of order.
+notice twice, late or out of order to a projection.
+
+**A command that runs on an event.** A command that lists `events` in its
+`blossm.yaml`, as a projection does, is also run for each such event that is
+saved: Pub/Sub pushes the event's notice to the command, which reads that
+exact event from its store. Notices come at least once and in no order. The
+command finishes by returning one event of its own, which the runtime stores
+as the step `complete` for that source event and keeps once; a notice that
+arrives after it is stored is answered 204 without the command's code running.
+A notice is answered 204 only once `complete` is stored. Until then it is sent
+again, after 10 to 600 seconds, and after about 20 failed attempts it is moved
+to the `event-dead-letters` topic, where nothing alerts anyone. A failure is
+logged with the rule, the event's hash, the status and the error's type and
+code, never its message. The build of such a command saves the event of each
+`event` step, pushes its notice four times, two of them at once, and then runs
+the work again with the completion hidden.
 
 **Limits that hold everywhere.** A view read returns 50 rows unless asked,
 10,000 at most. The size of a JSON body is whatever the framework's parser
@@ -293,25 +308,31 @@ the caller sees for such an error is unknown.
   account, or 400.
 - Result: 202. Body: `receipt.challenge`. Cookie `challenge`: a token good for
   one hour, signed with `jwt/challenge`, that carries the session's context.
-  The code is six digits, kept as a hash, and expires after three minutes.
+  The code is six digits, kept as a hash, and expires after three minutes. An
+  unknown email's 409 carries `reason: unknown-account` and never the address.
 - Events: `request` on the count for the email and on the count for the email
   and address, numbered, written first. `issue` on a new challenge root,
-  numbered 0, with the hashed code, the upgrade, the caller's claims and the
-  carried events. All in core.challenge.
-- Timing: the counts are written before anything else. The mail is handed to
-  the `comms.email.send-auth-code` queue before the `issue` event is written.
+  numbered 0, with the hashed code, the upgrade, the caller's claims, the
+  carried events, and `delivery`: the sender, recipient, subject and message
+  with the code, as one text encrypted with the `email/address` key. All in
+  core.challenge.
+- Timing: the counts are written before anything else. The `issue` event is
+  written before the answer. This command mails nothing and calls no other
+  command: `comms.email.send-auth-code` sends the mail because the event was
+  saved, so the answer does not wait for the mail and does not say it was
+  sent.
 - Idempotency: none. Every call counts, makes a new root and a new code.
 - Concurrency: requests at once compete for one count: the rest are answered
-  412, with no mail sent and no password checked.
+  412, with no code made and no password checked.
 - Failure: a refused request counts nowhere. A failure after the counts are
-  written leaves them counted. If the `issue` event is not written after the
-  mail is queued, a code is mailed for a challenge that does not exist.
+  written leaves them counted. If the `issue` event is not written, no mail
+  is sent. If its notice is not published, the store publishes it later.
 - Tests: `services/core/domains/challenge/commands/issue/test/unit/main.js`,
   `tools/e2e/scenarios/2_member.mjs`
 - Assumed: the route itself (e2e reaches this command through `session.save`
-  only). A caller that is not a session. The `issue` event failing after the
-  mail is queued. The limits at the gateway, where the address is the one
-  Google saw.
+  only). A caller that is not a session. The store publishing a notice it
+  failed to publish at first. The limits at the gateway, where the address is
+  the one Google saw.
 - Risks: `services/core/RISKS.md` (Challenge, Retries)
 
 ### C.core.challenge.answer
@@ -358,11 +379,15 @@ the caller sees for such an error is unknown.
 - Input: actions `issue`, `answer`, `fail`, `request`. A root is a challenge,
   or a request count named after the email's HMAC, alone or with the caller's
   address.
-- Result: `issue` and `answer` merge their payload. `fail` adds one to
-  `attempts`. `request` keeps the last 20 request times.
+- Result: `issue` and `answer` merge their payload, so a challenge's state
+  keeps the encrypted `delivery`. `fail` adds one to `attempts`. `request`
+  keeps the last 20 request times. Each saved `issue` is published to the
+  topic `issue.challenge.core`, which `comms.email.send-auth-code` is
+  subscribed to, and that command reads the event back from this store.
 - Failure: a number already taken is 412.
 - Tests: `services/core/domains/challenge/event_store/blossm.yaml`
-- Assumed: growth. Counts and challenges are never removed.
+- Assumed: growth. Counts and challenges are never removed. Publication to
+  the email command: no test in this repository publishes.
 - Risks: `services/core/RISKS.md` (Challenge)
 
 ## Account
@@ -1015,38 +1040,53 @@ the caller sees for such an error is unknown.
 ### C.comms.email.send-auth-code
 
 - Procedure: `services/comms/domains/email/commands/send-auth-code`
-- Caller: internal only, no gateway route. Queued by `challenge.issue`.
-- Input: `to` (an email), `subject`, `message`, `from` (string, `mail` unless
-  given).
+- Caller: Pub/Sub, with the notice of each `issue` event of core.challenge.
+  No gateway route, and no command calls it. A request that is not a notice
+  is refused with 400 and sends nothing.
+- Input: the stored `issue` event the notice names. Its `delivery` is
+  decrypted with the `email/address` key into `from`, `to`, `subject` and
+  `message`.
 - Preconditions: the mail server accepts the connection, or an error before
   anything is sent.
-- Result: 202. Body: the mail server's `info` and `receipt.email`. The mail is
-  sent from `<from>@blossm.network` whatever the caller's network.
-- Events: `send-auth-code` on a new root in comms.email, with `from` and the
-  recipient encrypted. Not the subject or the message, which hold the code.
-  Not numbered.
-- Timing: the mail is sent and the recipient encrypted at once, both before
-  the event is queued.
-- Idempotency: none. A task the queue delivers twice sends the mail twice.
-- Concurrency: does not arise, the root is new.
-- Failure: if encryption or the event fails after the mail server accepted
-  the mail, the mail is sent with no record, and the queue's retry sends it
-  again.
+- Result: 204 to Pub/Sub once the mail server took the mail and `complete` is
+  stored. The mail is sent from `<from>@blossm.network` whatever the caller's
+  network. Nothing is answered to `challenge.issue` or to the person signing
+  in.
+- Events: `complete` in comms.email, on a root that is the `issue` event's
+  hash, numbered 0, with `source` (that hash) and `outcome: accepted`. No
+  address, code, subject, message or answer of the mail server. Nothing is
+  written before the mail is sent.
+- Timing: decrypt, check the mail server, send, then store `complete`. This
+  happens after `challenge.issue` has answered.
+- Idempotency: by the source event. A notice that arrives after `complete` is
+  stored sends nothing.
+- Concurrency: two notices of one event that both arrive before `complete` is
+  stored both send the mail, with the same code.
+- Failure: any failure before `complete` is stored is answered 503 and the
+  notice is sent again, see "A command that runs on an event". If the mail
+  server took the mail and `complete` was not stored, the next notice sends
+  the same mail again. An error carries the mail server's error code and
+  nothing else of what it said. A mail that keeps failing ends in the dead
+  letters and is never sent: the person asks for a new code.
 - Tests: `services/comms/domains/email/commands/send-auth-code/test/unit/main.js`,
+  `services/comms/domains/email/commands/send-auth-code/blossm.yaml`,
   `tools/e2e/scenarios/2_member.mjs`
-- Assumed: a failure after the mail is accepted. How many times and for how
-  long the queue retries: unknown, it is set by the deployment's defaults.
+- Assumed: the subscription, its push identity, its retries and the dead
+  letters, which only a deployment shows. How long after the answer the mail
+  arrives. What the mail server keeps of the recipient.
 - Risks: `services/core/RISKS.md` (Challenge)
 
 ### S.comms.email
 
 - Procedure: `services/comms/domains/email/event_store`
 - Caller: `send-auth-code`, inside the deployment. On no gateway.
-- Input: action `send-auth-code`. State is `from` and the encrypted `to`.
-- Result: the payload is merged over the state.
-- Failure: the event is queued. Nothing reads this store.
+- Input: action `complete`. State is `source`, the hash of the `issue` event
+  the mail was for, and `outcome`.
+- Result: the payload is merged over the state. The store keeps one
+  `complete` per source event for the command.
+- Failure: a number already taken is 412. Nothing else reads this store.
 - Tests: `services/comms/domains/email/event_store/blossm.yaml`
-- Assumed: none noted.
+- Assumed: growth. One root per challenge issued, never removed.
 - Risks: none recorded
 
 ## Token keys
