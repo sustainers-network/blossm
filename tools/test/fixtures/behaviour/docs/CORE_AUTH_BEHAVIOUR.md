@@ -99,7 +99,7 @@
 - Result: 202,
   on a second line.
 - Failure: none.
-- Tests: none yet
+- Tests: `services/s/domains/d/commands/here/blossm.yaml`
 - Assumed: everything.
 - Risks: none recorded
 
@@ -117,7 +117,7 @@
 - Result: 202,
   on a second line.
 - Failure: none.
-- Tests: ASSUMED
+- Tests: none yet
 - Assumed: everything.
 - Risks: none recorded
 

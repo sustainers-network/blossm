@@ -2,3 +2,9 @@ name: here
 domain: d
 service: s
 procedure: command
+# Stand-ins only: nothing here is a case to run.
+testing:
+  dependencies:
+    - domain: d
+      service: s
+      procedure: event-store

@@ -36,6 +36,17 @@ const isTestOf = (dir, named) =>
   named == `${dir}/blossm.yaml` ||
   (named.startsWith(`${dir}/test/`) && /\.m?js$/.test(named));
 
+// The members of a blossm.yaml's `testing` that the build of each kind of
+// procedure runs as cases, read from the base tests of @blossm/cli 0.0.1987
+// (src/<kind>/deploy/src/base_test). One of them has to hold a case.
+const CASES = {
+  command: ["steps", "normalize", "validate.ok", "validate.bad"],
+  fact: ["steps"],
+  "event-store": ["examples", "handlers"],
+  projection: ["handlers", "steps"],
+  "view-store": ["examples"],
+};
+
 // A gateway has no row of its own: each of its routes is named by the row of
 // the procedure behind it. Per gateway kind: its list of routes and the kinds
 // of procedure a route can be to.
@@ -198,20 +209,18 @@ export const check = (
     );
   };
   // A blossm.yaml is a test only for the cases its `testing` holds, which the
-  // procedure's build runs.
+  // procedure's build runs. The rest of `testing`, such as the stand-ins it
+  // lists under `dependencies`, runs nothing.
   const hasTests = (named) => {
     if (path.basename(named) != "blossm.yaml") return true;
-    const procedure = all.find(
-      (p) => p.dir == (path.dirname(named) || ".")
-    );
-    const testing = procedure && procedure.config.testing;
-    return Boolean(
-      testing &&
-        typeof testing == "object" &&
-        Object.values(testing).some(
-          (cases) => cases && typeof cases == "object" && Object.keys(cases).length
-        )
-    );
+    const procedure = all.find((p) => p.dir == (path.dirname(named) || "."));
+    const { testing, procedure: kind } = (procedure && procedure.config) || {};
+    return (CASES[kind] || []).some((member) => {
+      const cases = member
+        .split(".")
+        .reduce((held, step) => (held ? held[step] : undefined), testing);
+      return Array.isArray(cases) && cases.length > 0;
+    });
   };
 
   const file = path.join(root, doc);

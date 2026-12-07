@@ -47,9 +47,11 @@ test("reports one finding per mismatch in the fixture tree", () => {
     "row-missing-part C.s.d.thinn Timing",
     `row-without-procedure C.s.d.ghost ${d}/commands/ghost`,
     `row-without-route C.s.d.ghost ${d}/command_gateway#ghost`,
-    // A blossm.yaml with no case in its `testing` is no test.
+    // A blossm.yaml is no test when its `testing` lists only stand-ins, or
+    // holds a list of cases that is empty.
+    `test-without-cases C.s.d.here ${d}/commands/here/blossm.yaml`,
     `test-without-cases S.s.d ${d}/event_store/blossm.yaml`,
-    "tests-not-named C.s.d.here",
+    "tests-not-named C.s.d.ghost",
   ]);
   // The wallet and SMS procedures and the wallet's risks have no rows and
   // are not asked for any.
@@ -57,7 +59,7 @@ test("reports one finding per mismatch in the fixture tree", () => {
     notes.join("\n"),
     /^9 rows for 8 procedures and 6 gateway routes$/m
   );
-  assert.match(notes.join("\n"), /^4 rows have no test at all/m);
+  assert.match(notes.join("\n"), /^3 rows have no test at all/m);
 });
 
 test("a route to another network passes only while it is listed", () => {
