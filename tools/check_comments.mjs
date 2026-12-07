@@ -100,9 +100,14 @@ export const check = (root) => {
     const lines = text.split("\n");
     const lineCounter = new LineCounter();
     const doc = parseDocument(text, { lineCounter });
+    // One comment serves one place: entries written on one line, as in
+    // `[{ a: 1 }, { b: 2 }]`, would otherwise all pass on the list's comment.
+    const taken = new Set();
     for (const [where, node] of places(doc)) {
       const { line } = lineCounter.linePos(node.range[0]);
-      if ((lines[line - 2] || "").trim().startsWith("#")) commented++;
+      const own = !taken.has(line);
+      taken.add(line);
+      if (own && (lines[line - 2] || "").trim().startsWith("#")) commented++;
       else
         findings.push({
           key: `no-comment ${file} ${where}`,

@@ -29,6 +29,8 @@ test("reports each place in the fixture tree with no comment above it", () => {
     `${bare} testing.dependencies[1]`,
     `${bare} testing.steps[0].pre[1]`,
     `no-comment ${d}/command_gateway/blossm.yaml commands[1]`,
+    `no-comment ${d}/command_gateway/blossm.yaml facts[0]`,
+    `no-comment ${d}/command_gateway/blossm.yaml facts[1]`,
     "no-comment views/stores/v/view_store/blossm.yaml testing.sorts[1]",
     "no-comment views/stores/v/view_store/blossm.yaml testing.sorts[2]",
     `${store} schema`,
