@@ -177,7 +177,7 @@ describe("Command handler unit tests", () => {
       ],
     });
   });
-  it("should point at the stored answer, and write nothing, when the challenge is already answered", async () => {
+  it("should count a pickup, then point at the stored answer, when the challenge is already answered", async () => {
     const aggregateFake = fake.returns({
       lastEventNumber: 4,
       state: {
@@ -185,17 +185,20 @@ describe("Command handler unit tests", () => {
         answered: "2020-01-03T00:02:13.000Z",
         answerNumber: 3,
         attempts: 5,
+        pickupAttempts: 4,
         expires: deps.moment().subtract(1, "h").toDate().toISOString(),
       },
     });
-    replace(deps, "compare", fake.returns(true));
-    const logEventsFnFake = fake();
+    const order = [];
+    replace(deps, "compare", fake(async () => order.push("compare")));
+    const logEventsFnFake = fake(async () => order.push("pickup"));
 
     const { thenFn, ...result } = await main({
       payload,
       context,
       aggregateFn: aggregateFake,
       logEventsFn: logEventsFnFake,
+      generateRootFn: fake.returns("some-attempt-id"),
     });
 
     expect(thenFn).to.be.a("function");
@@ -207,7 +210,39 @@ describe("Command handler unit tests", () => {
       statusCode: 202,
       revoke: [{ type: "challenge", network }],
     });
-    expect(logEventsFnFake).not.to.have.been.called;
+    // Counted before the code is compared.
+    expect(order).to.deep.equal(["pickup", "compare"]);
+    expect(logEventsFnFake).to.have.been.calledOnceWith([
+      {
+        root: contextChallenge,
+        action: "pickup",
+        correctNumber: 5,
+        payload: { attemptId: "some-attempt-id" },
+      },
+    ]);
+  });
+  it("should not compare the code of an answered challenge when its pickup can't be counted", async () => {
+    const compareFake = fake.returns(true);
+    replace(deps, "compare", compareFake);
+    const failure = new Error("Event number incorrect.");
+
+    try {
+      await main({
+        payload,
+        context,
+        aggregateFn: fake.returns({
+          lastEventNumber: 2,
+          state: { ...challenge, answered: "some-time", answerNumber: 1 },
+        }),
+        logEventsFn: fake.rejects(failure),
+        generateRootFn: fake.returns("some-attempt-id"),
+      });
+      //shouldn't get called
+      expect(2).to.equal(3);
+    } catch (e) {
+      expect(e).to.equal(failure);
+      expect(compareFake).to.not.have.been.called;
+    }
   });
   it("should throw correctly", async () => {
     const errorMessage = "some-error";

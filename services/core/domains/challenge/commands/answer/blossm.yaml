@@ -259,8 +259,8 @@ testing:
         code: "11111"
       code: 409
     # The same code again for the first challenge, as from a caller that never
-    # got its answer: 202 with a context and tokens again, and nothing new is
-    # written.
+    # got its answer: 202 with a context and tokens again. Only a `pickup` is
+    # written, the first of five.
     - payload:
         code: "123456"
       context:
@@ -282,7 +282,8 @@ testing:
         - type: challenge
           network:
       code: 202
-    # A wrong code for that answered challenge: 409.
+    # A wrong code for that answered challenge: 409, and a second pickup is
+    # used.
     - payload:
         code: "11111"
       context:

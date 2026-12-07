@@ -1,6 +1,7 @@
 import deps from "./deps.js";
 
-// Wrong codes allowed before a challenge stops accepting answers.
+// Wrong codes allowed before a challenge stops accepting answers. An accepted
+// answer can be asked for again as many times.
 const maxFailedAttempts = 5;
 
 const rule = "answer.challenge.core";
@@ -27,7 +28,8 @@ const complete = async ({
       {
         action: "complete",
         root: source.headers.root,
-        correctNumber: source.headers.number + 1,
+        // Not numbered: a pickup can be written to the challenge while this
+        // work runs. The step keeps it once all the same.
         // References only.
         payload: { source: id, outcome, ...given },
       },
@@ -139,10 +141,35 @@ export default async ({
 
   // An answer that was already accepted is picked up where it is: by a caller
   // that never got its answer, or whose request failed partway. The code is
-  // compared again, and the expiry and the count of wrong codes no longer
-  // matter. Nothing is written to an answered challenge but its `complete`,
-  // which takes the number after the answer.
+  // compared again, and its expiry and the count of wrong codes before the
+  // answer no longer matter.
   if (state.answered) {
+    // An accepted answer is asked for again a few times at most, right code
+    // or wrong, so its code can't be found by trying them all.
+    if ((state.pickupAttempts || 0) >= maxFailedAttempts)
+      throw deps.invalidArgumentError.message(
+        "This sign-in could not be recovered. Ask for a new code.",
+        {
+          info: { reason: "pickup-attempts" },
+        }
+      );
+
+    // Count this try before the code is compared. The event is numbered, so
+    // tries at the same moment compete for one slot, and one that doesn't get
+    // it fails on the event number without a comparison.
+    await logEventsFn([
+      {
+        root,
+        action: "pickup",
+        correctNumber: challengeAggregate.lastEventNumber + 1,
+        payload: {
+          // Distinct tries must reach the event-number check even when the
+          // caller reuses an idempotency key.
+          attemptId: generateRootFn(),
+        },
+      },
+    ]);
+
     if (!(await deps.compare(payload.code, state.code)))
       throw deps.invalidArgumentError.message("This code is wrong.", {
         info: { reason: "wrong" },

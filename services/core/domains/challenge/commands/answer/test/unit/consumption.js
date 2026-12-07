@@ -16,6 +16,10 @@ const handlers = {
   answer: merge,
   complete: merge,
   fail: (state) => ({ ...state, attempts: (state.attempts || 0) + 1 }),
+  pickup: (state) => ({
+    ...state,
+    pickupAttempts: (state.pickupAttempts || 0) + 1,
+  }),
 };
 
 const rule = "answer.challenge.core";
@@ -260,6 +264,7 @@ describe("Challenge consumption through the command runtime", () => {
 
     const reply = await f.request();
 
+    // No pickup: the first answer costs none of them.
     assert.deepEqual(f.order, ["answer", ...steps, "access", "answered"]);
 
     const answer = f.answer();
@@ -332,9 +337,21 @@ describe("Challenge consumption through the command runtime", () => {
       f.fail.step = undefined;
       const reply = await f.request();
 
-      // No second answer, each step once, and the token in this response.
-      assert.deepEqual(f.order, ["answer", ...steps, "access", "answered"]);
-      assert.equal(f.events("core.challenge").length, 3);
+      // No second answer, one pickup, each step once, and the token in this
+      // response.
+      const at = steps.indexOf(step);
+      assert.deepEqual(f.order, [
+        "answer",
+        ...steps.slice(0, at),
+        "pickup",
+        ...steps.slice(at),
+        "access",
+        "answered",
+      ]);
+      assert.deepEqual(
+        f.events("core.challenge").map((e) => e.headers.action),
+        ["issue", "answer", "pickup", "complete"]
+      );
       assert.equal(f.upgrades.size, 1);
       assert.equal(reply.status, 202);
       assert.deepEqual(reply.body.context, { ...context, principal, account });
@@ -357,20 +374,62 @@ describe("Challenge consumption through the command runtime", () => {
     f.fail.step = undefined;
     const reply = await f.request();
 
-    assert.deepEqual(f.order, ["answer", ...steps, "access", "answered"]);
+    assert.deepEqual(f.order, ["answer", ...steps, "pickup", "access", "answered"]);
     assert.equal(reply.status, 202);
     assert.equal(reply.body._tokens[0].value, "signed-token-1");
     assert.equal(reply.body._revoke[0].type, "challenge");
   });
 
-  it("signs again for a caller whose answer was lost, and writes nothing more", async () => {
+  it("can be asked again through four failed signings, and not a sixth time", async () => {
+    const f = fixture();
+    f.fail.step = "access";
+    f.fail.error = new Error("the signing key was not reached");
+
+    // The first answer, then four tries at picking it up.
+    for (let i = 0; i < 5; i++) assert.equal(await thrownBy(f.request), f.fail.error);
+
+    f.fail.step = undefined;
+    const reply = await f.request();
+    assert.equal(reply.status, 202);
+    assert.equal(reply.body._tokens[0].value, "signed-token-1");
+
+    // Five pickups are used. The next is refused before the code is compared
+    // or anything is signed or written, right code or not.
+    const compared = deps.compare.callCount;
+    const before = await f.counts();
+    for (const sent of [code, "000000"]) {
+      const error = await thrownBy(() => f.request(sent));
+      assert.equal(error.statusCode, 409);
+      assert.equal(error.info().reason, "pickup-attempts");
+      assert.equal(
+        error.message,
+        "This sign-in could not be recovered. Ask for a new code."
+      );
+    }
+    assert.equal(deps.compare.callCount, compared);
+    assert.deepEqual(await f.counts(), before);
+    assert.equal(f.signed.length, 1);
+    assert.equal(
+      f.events("core.challenge").filter((e) => e.headers.action == "pickup").length,
+      5
+    );
+  });
+
+  it("signs again for a caller whose answer was lost, and writes one pickup and nothing more", async () => {
     const f = fixture();
 
     await f.request();
     const before = await f.counts();
     const reply = await f.request();
 
-    assert.deepEqual(await f.counts(), before);
+    assert.deepEqual(await f.counts(), {
+      ...before,
+      "core.challenge": before["core.challenge"] + 1,
+    });
+    const pickup = f.events("core.challenge").at(-1);
+    assert.equal(pickup.headers.action, "pickup");
+    assert.equal(pickup.headers.number, 3);
+    assert.deepEqual(Object.keys(pickup.payload), ["attemptId"]);
     assert.equal(reply.status, 202);
     assert.deepEqual(reply.body.context, { ...context, principal, account });
     assert.equal(reply.body._tokens[0].value, "signed-token-2");
@@ -393,7 +452,7 @@ describe("Challenge consumption through the command runtime", () => {
     assert.equal(reply.body._tokens[0].value, "signed-token-1");
   });
 
-  it("refuses a wrong code for an accepted answer and writes nothing", async () => {
+  it("refuses a wrong code for an accepted answer, at the cost of a pickup", async () => {
     const f = fixture();
     await f.request();
     const before = await f.counts();
@@ -402,7 +461,63 @@ describe("Challenge consumption through the command runtime", () => {
 
     assert.equal(error.statusCode, 409);
     assert.equal(error.info().reason, "wrong");
-    assert.deepEqual(await f.counts(), before);
+    assert.deepEqual(await f.counts(), {
+      ...before,
+      "core.challenge": before["core.challenge"] + 1,
+    });
+    assert.equal(f.order.at(-1), "pickup");
+    assert.equal(f.signed.length, 1);
+  });
+
+  it("compares one code for each pickup when several are tried at the same moment", async () => {
+    const f = fixture();
+    await f.request();
+    const compared = deps.compare.callCount;
+
+    const results = await Promise.allSettled([
+      f.request("000001"),
+      f.request("000002"),
+      f.request("000003"),
+    ]);
+
+    // One got the number and was compared. The others learned nothing.
+    assert.equal(deps.compare.callCount, compared + 1);
+    assert.equal(results.filter((r) => r.reason.statusCode === 412).length, 2);
+    assert.equal(
+      results.find((r) => r.reason.statusCode !== 412).reason.info().reason,
+      "wrong"
+    );
+    assert.equal(
+      f.events("core.challenge").filter((e) => e.headers.action == "pickup").length,
+      1
+    );
+  });
+
+  it("stores one completion when pickups, the first request's work and the notice run at the same moment", async () => {
+    const f = fixture();
+    f.fail.step = "carried:core.principal";
+    f.fail.error = new Error("the store was not reached");
+    await thrownBy(f.request);
+    f.fail.step = undefined;
+
+    const [first, second, completion] = await Promise.allSettled([
+      f.request(),
+      f.request(),
+      f.runEvent({ rule, event: f.answer() }),
+    ]);
+
+    // One pickup got the number and its token; the other lost it.
+    assert.deepEqual(
+      [first.status, second.status].sort(),
+      ["fulfilled", "rejected"]
+    );
+    assert.equal(completion.status, "fulfilled");
+    assert.deepEqual(f.order.filter((entry) => steps.includes(entry)), steps);
+    assert.deepEqual(
+      f.events("core.challenge").map((e) => e.headers.action).sort(),
+      ["answer", "complete", "issue", "pickup"]
+    );
+    assert.equal(f.upgrades.size, 1);
     assert.equal(f.signed.length, 1);
   });
 
@@ -422,7 +537,7 @@ describe("Challenge consumption through the command runtime", () => {
 
     const reply = await f.request();
 
-    assert.deepEqual(f.order, ["answer", ...steps, "access", "answered"]);
+    assert.deepEqual(f.order, ["answer", ...steps, "pickup", "access", "answered"]);
     assert.equal(reply.status, 202);
     assert.equal(reply.body._tokens[0].value, "signed-token-1");
   });
@@ -509,7 +624,7 @@ describe("Challenge consumption through the command runtime", () => {
       assert.deepEqual(f.signed, []);
     });
 
-    it("answers the same 409 every time it is asked again, and writes nothing more", async () => {
+    it("answers the same 409 when it is asked again, and writes only the pickup", async () => {
       const f = staleFixture();
       await thrownBy(f.request);
       const before = await f.counts();
@@ -518,7 +633,10 @@ describe("Challenge consumption through the command runtime", () => {
 
       assert.equal(error.statusCode, 409);
       assert.equal(error.info().reason, "stale-merge");
-      assert.deepEqual(await f.counts(), before);
+      assert.deepEqual(await f.counts(), {
+        ...before,
+        "core.challenge": before["core.challenge"] + 1,
+      });
       assert.deepEqual(f.signed, []);
     });
 
