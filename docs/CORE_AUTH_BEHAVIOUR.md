@@ -376,9 +376,11 @@ the caller sees for such an error is unknown.
 - Preconditions: for a challenge not yet answered, in this order, each refused
   with 409 and a `reason`. Not past its expiry (`expired`). Fewer than five
   wrong codes so far (`attempts`). The code matches (`wrong`). For a challenge
-  whose answer was already accepted, only that the code matches (`wrong`):
-  its expiry and its count of wrong codes no longer matter, and the challenge
-  token still has to be valid.
+  whose answer was already accepted: fewer than five tries at picking it up
+  so far (`pickup-attempts`, "This sign-in could not be recovered. Ask for a
+  new code."), then the code matches (`wrong`). Its expiry and its count of
+  wrong codes before the answer no longer matter, and the challenge token
+  still has to be valid.
 - Result: 202, for the first right code and for the same code sent again.
   The `challenge` cookie is cleared. When the challenge carries an upgrade:
   body `context`, and cookie `access` from `session.access`, for the session
@@ -390,12 +392,15 @@ the caller sees for such an error is unknown.
   the time, its own number, the events the challenge carries, the upgrade and
   the claims kept from the token the challenge was issued for. Never the
   code. A wrong code for an unanswered challenge writes a numbered `fail`
-  there before it is refused. Then, as steps: `carried:<service>.<domain>`
+  there before it is refused. Every request for a challenge already answered
+  writes a numbered `pickup` there, with only a random `attemptId`, before
+  its code is compared. Then, as steps: `carried:<service>.<domain>`
   for each store the challenge carries events for (core.principal first on a
   merge, where the session principal's `remove-roles` is numbered, then
   core.account and core.group), all of one store's events written together.
   `session-upgrade`, a call to `session.upgrade`. Last `complete` on the
-  challenge root, numbered one after the answer, with `source` (the hash of
+  challenge root, not numbered so that a pickup cannot take its place and
+  kept once by its step, with `source` (the hash of
   the `answer` event), `outcome` (`completed` or `stale-merge`), the
   `session`, and the `principal` and `account` it was given. No code, token
   or address is in any event or step.
@@ -404,23 +409,27 @@ the caller sees for such an error is unknown.
   for it, and by the event's notice from Pub/Sub. Whichever is second finds
   the work done. Only after `complete` is stored does the request call
   `session.access` and answer. A notice signs nothing.
-- Idempotency: the same code sent again writes no second answer: it finds
-  the stored one by its number, finishes whatever work is left, and is
-  answered with a newly signed token for the same session and expiry. Each
-  step is kept once by its store.
+- Idempotency: the same code sent again writes no second answer: it uses
+  one pickup, finds the stored answer by its number, finishes whatever work
+  is left, and is answered with a newly signed token for the same session
+  and expiry. Each step is kept once by its store. After five pickups, right
+  or wrong, the sign-in cannot be picked up and a new code is needed.
 - Concurrency: of several first answers at once, right or wrong, one is
   written and the rest are answered 412; a right one that lost can be sent
   again. Wrong guesses at once use one attempt between them and only one is
-  told it was wrong. The request and the notice of one answer write the same
-  steps.
+  told it was wrong. Of several requests at once for an answered challenge,
+  one gets the next pickup number and has its code compared; the rest are
+  answered 412 with nothing compared. The request and the notice of one
+  answer write the same steps.
 - Failure: if the answer or the failed attempt cannot be written, nothing else
   happens and the caller is not told whether the code was right. If anything
   after the answer fails, the request fails with nothing answered and the
   cookie kept; the notice is sent again until `complete` is stored, or until
   about 20 failed tries move it to the dead letters, and the same code sent
-  again also carries on from where it stopped. If signing fails, everything
-  is written, the request fails, the cookie is kept, and the same code gets
-  the token. A stale merge writes nothing but `complete` with
+  again also carries on from where it stopped, at the cost of a pickup. If
+  signing fails, everything is written, the request fails, the cookie is
+  kept, and the same code gets the token. If the pickup cannot be written,
+  the code is not compared. A stale merge writes nothing but `complete` with
   `outcome: stale-merge`.
 - Tests: `services/core/domains/challenge/commands/answer/test/unit/consumption.js`,
   `services/core/domains/challenge/commands/answer/test/unit/main.js`,
@@ -431,21 +440,24 @@ the caller sees for such an error is unknown.
   moment against real stores (the unit test runs them over a model). Expiry
   at the exact moment (the unit test covers at and past it with a fixed
   clock). A session terminated between the answer and its upgrade: the
-  upgrade is refused with 400, so that answer's work can never finish.
+  upgrade is refused with 400, that answer's work never finishes, and its
+  notice ends in the dead letters.
 - Risks: `services/core/RISKS.md` (Session, Challenge)
 
 ### S.core.challenge
 
 - Procedure: `services/core/domains/challenge/event_store`
 - Caller: the challenge commands, inside the deployment. On no gateway.
-- Input: actions `issue`, `answer`, `complete`, `fail`, `request`. A root is a
+- Input: actions `issue`, `answer`, `complete`, `fail`, `pickup`,
+  `request`. A root is a
   challenge, or a request count named after the email's HMAC, alone or with
   the caller's address.
 - Result: `issue`, `answer` and `complete` merge their payload, so a
   challenge's state keeps the encrypted `delivery`, and after `answer` its
   `answered` time and `answerNumber`, and after `complete` its `source` (the
   hash of the `answer` event), `outcome`, `session`, `principal` and
-  `account`. `fail` adds one to `attempts`. `request` keeps the last 20
+  `account`. `fail` adds one to `attempts`, and `pickup` one to
+  `pickupAttempts`. `request` keeps the last 20
   request times. Each saved `issue` is published to the topic
   `issue.challenge.core`, which `comms.email.send-auth-code` is subscribed
   to, and each saved `answer` to `answer.challenge.core`, which
@@ -817,9 +829,7 @@ the caller sees for such an error is unknown.
 - Assumed: the route itself. No second network exists to vouch, so e2e
   reaches this command through `node.register` only. Pub/Sub delivering the
   notice to the deployed command, and a notice that ends in the dead letters.
-  A caller that passes `completeOnly`: none exists yet. A scene deleted
-  between its group's first entries and its `complete`, which would take the
-  completion's number.
+  A caller that passes `completeOnly`: none exists yet.
 - Risks: `services/core/RISKS.md` (Scene)
 
 ### C.core.scene.delete
@@ -830,7 +840,12 @@ the caller sees for such an error is unknown.
   `privileges: delete`, which the gateway weighs over every role the caller
   holds anywhere. Needs `principal` in the token.
 - Input: `scene` (`root` a uuid, `service`, `network`).
-- Preconditions: none. A scene already deleted answers 204.
+- Preconditions: the scene's registration is finished, or 409 with
+  `reason: registering`, checked before the group is read: a scene that
+  names its founding `principal` and has no `complete` yet. A delete there
+  would take the number its `complete` is written at. A scene stored with
+  the older `founder` shape is not held back. A scene already deleted
+  answers 204.
 - Result: 202, answered only once the delete is written. From then every
   token for the scene is refused with 401 on strict routes. `terminate` and
   `change-scene` still work.

@@ -124,18 +124,23 @@ it is closed.
   up, fails every try: after about 20 the notice is set aside in the
   project's dead letters, where nothing alerts anyone yet, until an operator
   mends the fault and sends it again. The same code sent again also tries
-  again, for as long as the challenge token lasts.
-- **The code of an accepted answer can be guessed without a limit, for the
-  rest of the challenge token's hour.** Once an answer is accepted, a wrong
-  code is refused and not counted, so that a right one can always pick the
-  sign-in up: a counted attempt would take the number the completion is
-  written at. Someone who holds the challenge token of an accepted answer,
-  and not the code, can therefore try all million codes and be signed the
-  session's token. Before acceptance five wrong codes still close the
-  challenge. The challenge cookie is cleared with the answer, so this needs a
-  token taken before then or one whose answer was lost. A limit at the edge,
-  or counting attempts somewhere other than the challenge's own events,
-  closes it.
+  again, up to five times while the challenge token lasts.
+- **A session terminated between an accepted answer and its upgrade leaves
+  that answer unfinished for good.** `session.upgrade` refuses a terminated
+  session with 400, so the answer never gets its `complete`. The request and
+  every repeat of the code are answered that 400, the notice is retried and
+  ends in the dead letters, and the user starts again with a new session and
+  a new code. Recording it as a finished outcome, as a stale merge is, would
+  stop the retries.
+- **Someone who holds the challenge token of an accepted answer gets five
+  guesses at its six-digit code.** An accepted answer can be picked up with
+  the same code, by a caller that never got its response. Each try, right or
+  wrong, first writes a numbered `pickup`, and the sixth is refused before
+  any comparison. So a holder of that token who does not know the code has
+  five chances in a million of being signed the session's token, within the
+  token's hour, and can use up the five so that the real user has to ask for
+  a new code. The challenge cookie is cleared with the answer, so this needs
+  a token taken before then or one whose answer was lost.
 - **The code stays in the stored challenge after it has expired.** The
   `issue` event keeps what was mailed, the address and the message with the
   code, encrypted with the `email/address` key. Whoever can read the challenge

@@ -59,13 +59,17 @@ repurposed for it:
 The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 164 and release PR 165 are merged, and all 29 npm packages of the release are
 verified in the registry against release source
-`bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It includes `@blossm/cli`
-`0.0.1959` and `@blossm/postgres-event-store` `0.0.2`.
+`bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
+`0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
+since is `@blossm/cli` `0.0.1990`, published from Toolbox source
+`36bcecf55d1ab5be73b1c9d54027c30db8977417`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.1986` on
-2026-12-07, and `0.0.1959` when this guide was first run. Do not deploy with an
-earlier CLI than `0.0.1959`. Earlier versions generate MongoDB event stores only and ignore the
-fields this profile depends on: `defaults.eventStore: postgres`,
+`package.json` pins `@blossm/cli` to an exact version: `0.0.1990` on
+2026-12-07. Do not deploy with an earlier CLI than `0.0.1990`: commands that
+run on events and finish a request's work before answering
+(`challenge.answer`, `scene.register`) need it. Versions before `0.0.1959`
+generate MongoDB event stores only and ignore the fields this profile depends
+on: `defaults.eventStore: postgres`,
 `vendors.eventStore.postgres`, `environmentPrefixes`, `registries`,
 `buildServiceAccounts`, `runtimeServiceAccounts`, `vpcConnectors`, `ingress`,
 `maxInstances` and `minInstances`.
@@ -317,7 +321,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1959` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1990` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
@@ -650,6 +654,10 @@ signature: the `producer` key of each store, and `jwt/access`,
   with until its next instance.
 - To revoke what a version signed, disable it. Verifiers stop accepting it
   within five minutes.
+- A deployment grants the keys a procedure declares and never takes one
+  away. `session.upgrade` no longer signs: after it is deployed, remove its
+  runtime identity's `cloudkms.signer` and `cloudkms.viewer` on `jwt/access`
+  by hand. Only `session.access` signs access tokens.
 
 ```bash
 # Rotate: add a version. It takes the key's default algorithm.
