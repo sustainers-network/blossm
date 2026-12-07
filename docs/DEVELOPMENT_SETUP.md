@@ -62,8 +62,9 @@ verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It includes `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`.
 
-`package.json` pins `@blossm/cli` to exactly `0.0.1959`. Do not deploy with an
-earlier CLI. Earlier versions generate MongoDB event stores only and ignore the
+`package.json` pins `@blossm/cli` to an exact version: `0.0.1986` on
+2026-12-07, and `0.0.1959` when this guide was first run. Do not deploy with an
+earlier CLI than `0.0.1959`. Earlier versions generate MongoDB event stores only and ignore the
 fields this profile depends on: `defaults.eventStore: postgres`,
 `vendors.eventStore.postgres`, `environmentPrefixes`, `registries`,
 `buildServiceAccounts`, `runtimeServiceAccounts`, `vpcConnectors`, `ingress`,
@@ -76,7 +77,7 @@ require and `package.json` `engines.node` enforces, and Yarn Classic 1.22.22:
 node --version    # expect v24.22.1
 yarn --version    # expect 1.22.22
 COREPACK_ENABLE_AUTO_PIN=0 yarn install --frozen-lockfile
-yarn list --pattern @blossm/cli    # expect @blossm/cli@0.0.1959
+yarn list --pattern @blossm/cli    # expect the version package.json pins
 ```
 
 Start from a checkout with no `node_modules`. The tracked `yarn.lock` is the
@@ -545,7 +546,8 @@ operator roles, both removed afterwards: `roles/secretmanager.admin` (steps 1,
    connect` timed out from the operator's machine. Made in SQL and not with
    `gcloud sql users create`, which would join it to `cloudsqlsuperuser` (see
    [Database role](#database-role)). `pg_trgm` lets a search for part of a
-   word use an index, and only an administrator can add it.
+   word use an index. It is added here once, so that no view store's login
+   has to.
 
    ```sql
    CREATE ROLE blossm_views_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
@@ -575,7 +577,7 @@ operator roles, both removed afterwards: `roles/secretmanager.admin` (steps 1,
    gcloud secrets create blossm-views-postgres-password \
      --replication-policy=user-managed --locations=us-east1 \
      --project=blossm-network-development --account="$OPERATOR"
-   read -rs BLOSSM_VIEWS_PG_PASSWORD
+   IFS= read -rs BLOSSM_VIEWS_PG_PASSWORD
    printf '%s' "$BLOSSM_VIEWS_PG_PASSWORD" | gcloud secrets versions add blossm-views-postgres-password \
      --data-file=- --project=blossm-network-development --account="$OPERATOR"
    unset BLOSSM_VIEWS_PG_PASSWORD
@@ -685,8 +687,6 @@ gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global 
 
 ## Not covered
 
-- **Views.** No PostgreSQL view-store adapter exists. `config.yaml` has no view
-  store, so view stores, projections and view gateways fail at generation.
 - **Other services.** The other event stores, and all facts, commands and
   gateways. Each needs its own runtime identity and bindings. The session start
   path is deployed, see

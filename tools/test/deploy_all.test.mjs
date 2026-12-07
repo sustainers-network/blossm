@@ -6,7 +6,7 @@ import {
   conflicted,
   chosen,
   leftOut,
-  unknown,
+  flags,
   order,
   plan,
   run,
@@ -214,13 +214,14 @@ test("leaves out a named procedure and whatever calls it", () => {
 });
 
 test("refuses what it does not take, so a mistyped flag deploys nothing", () => {
-  assert.deepEqual(unknown(["--help"]), ["--help"]);
-  assert.deepEqual(
-    unknown(["--dry-run", "--only", "a", "-e", "development"]),
-    []
-  );
-  // A flag's value is not read as a flag.
-  assert.deepEqual(unknown(["--from", "--plan", "--plam"]), ["--plam"]);
+  assert.throws(() => flags(["--help"]), /does not take --help/);
+  assert.deepEqual(flags(["--dry-run", "--only", "a", "--only", "b"]), {
+    "--dry-run": [],
+    "--only": ["a", "b"],
+  });
+  // A flag left without its value would otherwise deploy everything.
+  assert.throws(() => flags(["--only"]), /--only takes a value/);
+  assert.throws(() => flags(["--jobs", "--plan"]), /--jobs takes a value/);
 });
 
 test("deploys only the procedures named, in deploy order", () => {

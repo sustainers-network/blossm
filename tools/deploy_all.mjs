@@ -158,12 +158,21 @@ const FLAGS = {
   "--only": 1,
   "-e": 1,
 };
-export const unknown = (argv) => {
-  const out = [];
-  for (let i = 0; i < argv.length; i++)
-    if (argv[i] in FLAGS) i += FLAGS[argv[i]];
-    else out.push(argv[i]);
-  return out;
+// Each flag given, with its values in order. Read once, so a flag's value is
+// never taken for a flag, and a flag left without its value is refused.
+export const flags = (argv) => {
+  const given = {};
+  for (let i = 0; i < argv.length; i++) {
+    const name = argv[i];
+    if (!(name in FLAGS)) throw new Error(`deploy_all does not take ${name}`);
+    given[name] ??= [];
+    if (!FLAGS[name]) continue;
+    const value = argv[++i];
+    if (value == undefined || value.startsWith("-"))
+      throw new Error(`${name} takes a value`);
+    given[name].push(value);
+  }
+  return given;
 };
 
 // The procedures a run is of, in deploy order: the ones named, or all from
@@ -310,16 +319,13 @@ const inspect = async (p, { project, urlId, before }) => {
 };
 
 const main = async (argv) => {
-  if (unknown(argv).length)
-    throw new Error(`deploy_all does not take ${unknown(argv).join(" ")}`);
-  const flag = (name) => argv.includes(name);
-  const value = (name) =>
-    argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined;
+  const given = flags(argv);
+  const flag = (name) => name in given;
+  const value = (name) => given[name]?.[0];
   const { app, env, procedures } = plan(REPO, value("-e"));
   const from = value("--from")?.replace(/\/$/, "");
   const dirs = (name) =>
-    argv
-      .filter((_, i) => argv[i - 1] == name)
+    (given[name] ?? [])
       .map((dir) => dir.replace(/\/$/, ""))
       .map((dir) => {
         if (!procedures.some((p) => p.dir == dir))
@@ -328,8 +334,12 @@ const main = async (argv) => {
       });
   const except = dirs("--except");
   const only = dirs("--only");
-  if (only.length && from)
-    throw new Error("--only and --from don't go together");
+  if (only.length && (from || except.length))
+    throw new Error("--only doesn't go with --from or --except");
+  // A procedure asked for by name is deployed or the run fails.
+  for (const p of procedures)
+    if (only.includes(p.dir) && p.blockers.length)
+      throw new Error(`--only ${p.dir} is blocked: ${p.blockers.join("; ")}`);
   const excepted = leftOut(procedures, except);
   const start = from ? procedures.findIndex((p) => p.dir == from) : 0;
   if (start < 0) throw new Error(`--from ${from} is not a procedure`);

@@ -36,10 +36,14 @@ export default async (world) => {
       mine[0].headers.id != theirs[0].headers.id,
       "two sessions were shown the same row"
     );
-    check(
-      mine[0].headers.id == first.context().session.root,
-      "the row is of another session than the token's"
-    );
+    for (const [who, rows] of [
+      [first, mine],
+      [second, theirs],
+    ])
+      check(
+        rows[0].headers.id == who.context().session.root,
+        "the row is of another session than the token's"
+      );
   });
 
   await step("is refused the view with no token", async () => {
