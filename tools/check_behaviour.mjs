@@ -219,7 +219,11 @@ export const check = (
       const cases = member
         .split(".")
         .reduce((held, step) => (held ? held[step] : undefined), testing);
-      return Array.isArray(cases) && cases.length > 0;
+      if (!Array.isArray(cases)) return false;
+      // A handler runs only the examples inside it.
+      return member == "handlers"
+        ? cases.some((h) => Array.isArray(h?.examples) && h.examples.length > 0)
+        : cases.length > 0;
     });
   };
 

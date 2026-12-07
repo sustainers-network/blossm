@@ -3,3 +3,6 @@ service: s
 procedure: event-store
 testing:
   examples: []
+  handlers:
+    - action: noop
+      examples: []
