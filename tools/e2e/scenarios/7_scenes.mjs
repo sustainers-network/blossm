@@ -30,6 +30,33 @@ export default async (world) => {
     );
   });
 
+  await step("registers the first again, as after a lost answer, and gets the same node", async () => {
+    const again = await registerNode(world, keeper, { again: true });
+    for (const part of ["node", "scene", "group", "principal"])
+      check(
+        again[part]?.root == first[part].root,
+        `the ${part} is ${JSON.stringify(again[part])}, not ${first[part].root}`
+      );
+  });
+
+  await step("is refused the same value for another network, and any node without a value", async () => {
+    expect(
+      await keeper.command(
+        "node.system",
+        "register",
+        { network: "keeper-other.e2e.example.com" },
+        { idempotency: "e2e-keeper" }
+      ),
+      409
+    );
+    expect(
+      await keeper.command("node.system", "register", {
+        network: "keeper-third.e2e.example.com",
+      }),
+      400
+    );
+  });
+
   await step("is in both scenes' groups", async () => {
     await eventually(async () => {
       const groups = expect(

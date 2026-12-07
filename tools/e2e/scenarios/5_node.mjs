@@ -16,10 +16,15 @@ export default async (world) => {
     if (!notes.node) {
       if (!nodeNetwork)
         wait("a domain to register: pass --node-network <domain you control>");
+      // The same value on every try, so a run that lost the answer gets the
+      // same node from the session it is still in.
       const { receipt } = expect(
-        await alice.command("node.system", "register", {
-          network: nodeNetwork,
-        }),
+        await alice.command(
+          "node.system",
+          "register",
+          { network: nodeNetwork },
+          { idempotency: `e2e-${nodeNetwork}` }
+        ),
         202
       );
       notes.node = { ...receipt.node, registered: nodeNetwork };

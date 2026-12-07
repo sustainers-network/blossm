@@ -97,10 +97,15 @@ export const actor = (name, { network, dir, fetchFn = fetch } = {}) => {
       return token ? tokenClaims(token).context : undefined;
     },
     // gateway is "<domain>.<service>", as in "session.core".
-    command: (gateway, command, payload = {}, { root, auth } = {}) =>
+    // `idempotency` is a value a second try repeats, for a command that asks
+    // for one.
+    command: (gateway, command, payload = {}, { root, auth, idempotency } = {}) =>
       call("POST", `c.${gateway}`, `/${command}`, {
         body: {
-          headers: { issued: new Date().toISOString() },
+          headers: {
+            issued: new Date().toISOString(),
+            ...(idempotency && { idempotency }),
+          },
           payload,
           ...(root && { root }),
         },
