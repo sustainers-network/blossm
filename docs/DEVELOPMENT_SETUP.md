@@ -62,8 +62,9 @@ verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It includes `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`.
 
-`package.json` pins `@blossm/cli` to exactly `0.0.1959`. Do not deploy with an
-earlier CLI. Earlier versions generate MongoDB event stores only and ignore the
+`package.json` pins `@blossm/cli` to an exact version: `0.0.1986` on
+2026-12-07, and `0.0.1959` when this guide was first run. Do not deploy with an
+earlier CLI than `0.0.1959`. Earlier versions generate MongoDB event stores only and ignore the
 fields this profile depends on: `defaults.eventStore: postgres`,
 `vendors.eventStore.postgres`, `environmentPrefixes`, `registries`,
 `buildServiceAccounts`, `runtimeServiceAccounts`, `vpcConnectors`, `ingress`,
@@ -76,7 +77,7 @@ require and `package.json` `engines.node` enforces, and Yarn Classic 1.22.22:
 node --version    # expect v24.22.1
 yarn --version    # expect 1.22.22
 COREPACK_ENABLE_AUTO_PIN=0 yarn install --frozen-lockfile
-yarn list --pattern @blossm/cli    # expect @blossm/cli@0.0.1959
+yarn list --pattern @blossm/cli    # expect the version package.json pins
 ```
 
 Start from a checkout with no `node_modules`. The tracked `yarn.lock` is the
@@ -508,6 +509,116 @@ and the check-in attempt succeeds. Schema `core_session` with five tables should
 exist in database `blossm`. The first scheduled block at 05:00 exercises the KMS
 bindings. Only this evidence makes the service ready.
 
+## Views
+
+Views are kept in PostgreSQL too (`defaults.viewStore: postgres`), apart from
+events: a database, a login role and a password secret of their own on the
+same instance. That is set up once. Nothing is set up by hand for a view
+store: its deployment makes its identity and grants it the instance and the
+secret, and the store makes its own schema, table and indexes when it starts.
+
+Run each step yourself, in order. Done on 2026-12-07 with two temporary
+operator roles, both removed afterwards: `roles/secretmanager.admin` (steps 1,
+4 and 5) and `roles/cloudsql.admin` (steps 2 and 3).
+
+1. See what lets the build identity grant a runtime identity the existing
+   password secret. The views secret needs the same and no more.
+
+   ```bash
+   gcloud secrets get-iam-policy blossm-postgres-password \
+     --project=blossm-network-development --account="$OPERATOR"
+   gcloud projects get-iam-policy blossm-network-development \
+     --flatten="bindings[].members" \
+     --filter="bindings.members:serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+     --format="table(bindings.role,bindings.condition.title)" \
+     --billing-project=blossm-network-development --account="$OPERATOR"
+   ```
+
+2. The database.
+
+   ```bash
+   gcloud sql databases create blossm_views --instance=blossm-pg \
+     --project=blossm-network-development --account="$OPERATOR"
+   ```
+
+3. The login role, in SQL as the instance's administrator, with database
+   `blossm_views` chosen. Use Cloud SQL Studio in the console: `gcloud sql
+   connect` timed out from the operator's machine. Made in SQL and not with
+   `gcloud sql users create`, which would join it to `cloudsqlsuperuser` (see
+   [Database role](#database-role)). `pg_trgm` lets a search for part of a
+   word use an index. It is added here once, so that no view store's login
+   has to.
+
+   ```sql
+   CREATE ROLE blossm_views_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+   REVOKE ALL ON DATABASE blossm_views FROM PUBLIC;
+   GRANT CONNECT, CREATE ON DATABASE blossm_views TO blossm_views_runtime;
+   CREATE EXTENSION IF NOT EXISTS pg_trgm;
+   ```
+
+   Then its password, typed at the prompt; keep it for step 4. The query
+   after it confirms the role is still no superuser and a member of nothing.
+
+   ```bash
+   gcloud sql users set-password blossm_views_runtime --instance=blossm-pg \
+     --prompt-for-password \
+     --project=blossm-network-development --account="$OPERATOR"
+   ```
+
+   ```sql
+   SELECT rolsuper, rolcreatedb, rolcreaterole,
+     ARRAY(SELECT b.rolname FROM pg_auth_members m JOIN pg_roles b ON b.oid = m.roleid WHERE m.member = r.oid) AS member_of
+   FROM pg_roles r WHERE rolname = 'blossm_views_runtime';
+   ```
+
+4. The password secret, typed at the prompt and never pasted anywhere else.
+
+   ```bash
+   gcloud secrets create blossm-views-postgres-password \
+     --replication-policy=user-managed --locations=us-east1 \
+     --project=blossm-network-development --account="$OPERATOR"
+   IFS= read -rs BLOSSM_VIEWS_PG_PASSWORD
+   printf '%s' "$BLOSSM_VIEWS_PG_PASSWORD" | gcloud secrets versions add blossm-views-postgres-password \
+     --data-file=- --project=blossm-network-development --account="$OPERATOR"
+   unset BLOSSM_VIEWS_PG_PASSWORD
+   ```
+
+5. The build identity's right to grant on that secret, as step 1 showed it
+   has on the other: `roles/secretmanager.admin` on the one secret.
+
+   ```bash
+   gcloud secrets add-iam-policy-binding blossm-views-postgres-password \
+     --member="serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+     --role="roles/secretmanager.admin" \
+     --project=blossm-network-development --account="$OPERATOR"
+   ```
+
+Not done here: whether `blossm_views_runtime` can connect to database
+`blossm`. PostgreSQL lets every role connect to a database unless that is
+revoked from `PUBLIC`, and it can read nothing there without grants.
+
+### Push delivery to projections
+
+A projection receives its events by Pub/Sub push, delivered as the identity
+`cloud-run-pubsub-invoker` (the name is fixed in the generator). That identity
+is made once; each projection's deployment then lets it call that projection
+and makes the subscriptions. Done on 2026-12-07, before the first projection.
+
+```bash
+gcloud iam service-accounts create cloud-run-pubsub-invoker \
+  --display-name="Pub/Sub push delivery to projections" \
+  --project=blossm-network-development --account="$OPERATOR"
+gcloud iam service-accounts add-iam-policy-binding \
+  cloud-run-pubsub-invoker@blossm-network-development.iam.gserviceaccount.com \
+  --member="serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+  --role="roles/iam.serviceAccountUser" \
+  --project=blossm-network-development --account="$OPERATOR"
+```
+
+The identity holds no role of its own. The build's grant on it is what
+making a push subscription that delivers as it requires. The Pub/Sub agent
+needed no token grant: the first delivery arrived without one.
+
 ## Signing keys
 
 Every signing key is ML-DSA-65 (`pq-sign-ml-dsa-65`), the NIST post-quantum
@@ -576,8 +687,6 @@ gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global 
 
 ## Not covered
 
-- **Views.** No PostgreSQL view-store adapter exists. `config.yaml` has no view
-  store, so view stores, projections and view gateways fail at generation.
 - **Other services.** The other event stores, and all facts, commands and
   gateways. Each needs its own runtime identity and bindings. The session start
   path is deployed, see
@@ -585,9 +694,6 @@ gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global 
   `@blossm/cli` `0.0.1964` a procedure names its runtime identity in its
   `blossm.yaml` and its deployment grants its own access, including
   `run.invoker` on the stores it calls.
-- **Pub/Sub push delivery.** Only projections subscribe. The
-  `cloud-run-pubsub-invoker` identity and the Pub/Sub agent's token grant belong
-  with the first projection.
 - **Buckets.** The secrets and roles buckets, and the `secrets-bucket` KMS ring,
   are read by gateways and by services using encrypted secrets, not by this one.
   `secretsBuckets` and `rolesBuckets` are empty on purpose.

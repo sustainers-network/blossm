@@ -106,6 +106,14 @@ export const actor = (name, { network, dir, fetchFn = fetch } = {}) => {
         },
         auth,
       }),
+    // context is the one the views are scoped by, as in "session".
+    view: (context, name, { query, auth } = {}) =>
+      call(
+        "GET",
+        `v.${context}`,
+        `/${name}${query ? `?${new URLSearchParams(query)}` : ""}`,
+        { auth }
+      ),
     // gateway undefined is the network's root fact gateway.
     fact: (gateway, fact, { root, query, auth } = {}) =>
       call(

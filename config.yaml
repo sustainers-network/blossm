@@ -73,10 +73,24 @@ vendors:
           passwordSecret:
             name: blossm-postgres-password
             version: "1"
-# No view store or cache is configured: there is no PostgreSQL view-store
-# adapter yet, and the previous MongoDB Atlas and Redis addresses are removed.
+  # Views are kept apart from events: a database, a login and a password of
+  # their own on the same instance (docs/DEVELOPMENT_SETUP.md, "Views"). Each
+  # view store keeps its rows in its own schema there.
+  viewStore:
+    postgres:
+      connections:
+        development:
+          database: blossm_views
+          user: blossm_views_runtime
+          max: 2
+          cloudSqlInstance: blossm-network-development:us-east1:blossm-pg
+          passwordSecret:
+            name: blossm-views-postgres-password
+            version: "1"
+# No cache is configured: the previous Redis address is removed.
 defaults:
   eventStore: postgres
+  viewStore: postgres
   cloud: gcp
 
 defaultEnv: development
