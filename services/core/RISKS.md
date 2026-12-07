@@ -33,8 +33,14 @@ it is closed.
   are routed with `protection: context` so that a session in a deleted scene
   can still leave it and log out. Each refuses a terminated session itself; a
   command added to that gateway the same way must do so too.
-- **The session gateway's source routes more than is deployed.** Do not
-  redeploy it before everything in `docs/SESSION_START_DEPLOYMENT.md` exists.
+
+- **A token made from another outlives it by a moment.** `upgrade` and
+  `change-scene` work out the time the old token has left, then fetch the
+  signing key, then count that time from after the fetch. The new token
+  expires later than the old by however long the fetch took, each time. That
+  is a fraction of a second on a 90 day token, and it adds up over many
+  changes of scene. Working the time out after the key is fetched, or signing
+  the old expiry itself, closes it.
 
 ## Scene
 
@@ -68,6 +74,15 @@ it is closed.
   commands act on the third. A new command that trusts another name a
   session can lack must add it to this check.
 
+- **A scene is deleted through a queue.** `scene.delete` answers before its
+  event is written, so the scene's tokens work for a moment longer, and if
+  the event were lost after its retries the scene would stay, with the caller
+  already told it was accepted. Deleting again writes it.
+- **A session with no principal is given one before its scene is written.**
+  `scene.register` upgrades the session first. If the scene then fails to be
+  written, the session's record names a principal the caller never got a token
+  for, and that principal founds nothing.
+
 ## Challenge
 
 - **A caller can tell whether an email has an account.** `challenge.issue`
@@ -95,6 +110,12 @@ it is closed.
   good.** `set-password` acts on the account in the caller's token and needs
   nothing else. Treat a stolen session on such an account as a stolen account.
 - **A password can't be changed or reset.** No command does either.
+
+- **Nothing keeps an email to one account.** An account is registered when a
+  sign-up's code is answered, on a root of its own and without a number. Two
+  sign-ups for one new email that are both answered each register an account.
+  Sign-in then finds one of them. Closing it needs the email's HMAC reserved
+  in one numbered place before either is written.
 
 ## Group
 
@@ -133,6 +154,12 @@ it is closed.
   answer** from the `group.principals` fact.
 - **The `group.principals` fact treats a request with no context as
   internal.** That holds while its gateway route stays protected.
+
+- **Removing asks less of a request than adding.** `remove-principals` has no
+  limit on how many it names, where `add-principals` takes 100, and
+  `remove-networks` does not check that a network is a domain, where
+  `add-networks` does. A long removal reads each principal in turn within one
+  request.
 
 ## Principal
 
@@ -211,6 +238,17 @@ it is closed.
   person starts a new one. Each such request costs one more read of the
   principal.
 
+- **A role part must not hold a colon.** The principal store joins a role's id
+  and its subject's root, domain, service and network with colons to compare
+  roles, and splits the text again to store them. A colon in any part would
+  store the role cut short and shifted, and could make two roles look like
+  one. No part written today holds one (ids are fixed names, roots are UUIDs
+  or hex), and nothing refuses one.
+- **A permission's part must not hold a colon either.** The role store joins
+  a permission's service, domain and privilege with colons and splits them
+  again in the same way, with the same result. No command writes a role
+  today, so nothing reaches it.
+
 ## Token signing keys
 
 - **Every enabled ML-DSA version of a token key is trusted.** A token names
@@ -236,3 +274,13 @@ it is closed.
   It could already read the secrets, since it administers their keys. Object
   versioning on both buckets lets a changed file be restored, though the same
   identity can delete old versions.
+
+## Retries
+
+- **Sending a command again mostly does it again.** A caller's idempotency
+  value only makes the store drop an event with the same root, action and
+  payload. `session.start`, `challenge.issue`, and `group.add-principals`
+  when it makes a group, each make a new root, code or time on every call, so
+  a caller who never got its answer and asks again starts a second session,
+  is mailed a second code and counted twice, or makes a second group. The
+  same holds in the system service, see its `RISKS.md`.

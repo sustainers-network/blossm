@@ -1,0 +1,1138 @@
+# How the core auth network behaves
+
+One row for every command, fact, event store, projection and view store of the
+core auth network, and through them every gateway route. A row says what the
+code does today, read from the code, names the tests that bear on it, and
+marks what none of them proves.
+
+- **Scope.** `services/core`, `services/system`, `services/comms/domains/email`,
+  `views`, and the `public-key` fact with its gateway. Not `services/wallet`,
+  `services/jb`, `services/shop` or the SMS command.
+- **`ASSUMED`** marks behaviour that follows from the code and that no test
+  proves. `Tests: ASSUMED` means the row has no test at all. The `Assumed` part
+  of a row lists what its tests leave out.
+- **`unknown`** means the code read for this page does not settle it.
+- **What a row leaves open on purpose** is in the service's `RISKS.md`, named
+  in the row's `Risks` part. This page does not repeat it.
+- **`yarn check-behaviour`** fails when a procedure or route has no row or has
+  two, when a row is not called what its procedure is, when a route is on the
+  row of another procedure, when a route passed to another network has
+  neither a row nor a listing in the check, when a row lacks a part, when a
+  named test is not an e2e scenario or a test of the row's own procedure, and
+  when a `RISKS.md` section is named by no row or a row names one that is not
+  there. It cannot tell whether a row or a risk is
+  true: change both in the same pull request as the behaviour.
+
+A row's heading is its id: `C` command, `F` fact, `S` event store,
+`P` projection, `V` view store, then whichever of service, domain, context and
+name the procedure has. The check works the id out from the procedure.
+
+## Rules every row shares
+
+Read from the Toolbox packages that `@blossm/cli` 0.0.1987 builds with. None of
+this is tested in this repository except where an end-to-end scenario is named.
+
+**Addresses.** A command route is `POST https://c.<domain>.<service>.<network>/<name>`
+with a JSON body of `payload`, `headers.issued`, and optionally
+`headers.idempotency` and `root`. A fact route is
+`GET https://f.<domain>.<service>.<network>/<name>/<root?>`, and
+`/<name>/stream/<root?>` for a stream. A view route is
+`GET https://v.<context>.<network>/<name>/<id?>`, or `v.<network>` for a view
+with no context.
+
+**Who a route lets in.** A row's `Caller` gives the route's settings.
+
+- `strict` (the default): the request needs a valid token of the route's key
+  (`access` unless the row says otherwise) as a cookie or a bearer header, or
+  it is answered 401. Then, on every request and with nothing remembered: a
+  terminated session is answered 401, a deleted scene or a principal no longer
+  in the scene's group 401, a revoked key 401. Proven for sessions, scenes and
+  keys by `tools/e2e/scenarios/1_visitor.mjs`, `4_team.mjs` and `5_node.mjs`.
+- `context`: a token is read if one is sent and valid, and is never required.
+  None of the three checks above run.
+- `none`: no token is read.
+- `privileges` other than `none`: the caller's roles are looked up and weighed
+  against the role files, and a caller without the privilege is answered 403.
+  The lookup is remembered for five minutes per principal and group. With
+  `context: group` and `subject: node` the roles are those in the token's
+  group, and the token's scene has to be of a node on this network.
+- A procedure that lists `contexts` answers 403 when the token lacks one of
+  them. A command with `root: true` answers 400 without a root.
+- Only the parts of a token's context that are on this network or the core
+  network reach a procedure. The rest are dropped by the gateway.
+
+**What a command answers.** 202 when it submitted events, with `_id` and `_tx`
+in the body. 200 when it has a response and no events. 204 with neither. Tokens
+are set as cookies named after their type (`access`, `challenge`), `HttpOnly`,
+`Secure`, `SameSite=Lax`, on the token's network, expiring when the token
+does. A revoke clears the cookie.
+
+**How events are written.** An event with a number (`correctNumber`) is written
+before the command answers, and its store refuses a number already taken with
+a 412. A store that gets only unnumbered events from a command is queued: the
+command answers once the queue has accepted them, not once they are written.
+Numbered stores are written first, and the queued ones only after those
+succeed. Nothing undoes one store's write when another fails. What a command
+does after its events (`thenFn`) is not retried if the service stops.
+
+**Idempotency.** An event's key is made from the caller's
+`headers.idempotency`, the event's root when the command gives one, its action,
+domain and service, the procedures on its path and its payload. A store drops
+an event whose key it already holds. With no `headers.idempotency` a random
+value is used, so a retry writes again. A command that makes a new root, id or
+timestamp on each call is not made idempotent by the header: each row says.
+
+**After an event is written.** Its store publishes it, at least once, and may
+publish it twice. A projection reads the whole aggregate again on each notice,
+so the two views converge on the current state. ASSUMED: no test delivers a
+notice twice, late or out of order.
+
+**Limits that hold everywhere.** A view read returns 50 rows unless asked,
+10,000 at most. The size of a JSON body is whatever the framework's parser
+allows by default (100 KiB, as reported in the hardening review of 2026-12-07):
+it is not set anywhere in this repository. No route has a rate limit except
+where a row says so.
+
+**When something a command depends on fails.** Unless a row says otherwise, an
+error from a store, a fact, another command, KMS or a secret is thrown before
+the command submits its own events, and the caller gets an error. The status
+the caller sees for such an error is unknown.
+
+## Session
+
+### C.core.session.start
+
+- Procedure: `services/core/domains/session/commands/start`
+- Route: `services/core/domains/session/command_gateway#start`
+- Caller: anyone. `protection: context`, so no token is needed. A valid access
+  token, if sent, only lends its network to the new token.
+- Input: `device.type` (mobile, desktop, tablet), `device.platform` (ios,
+  android, browser), `device.agent` (string, no length limit). The gateway
+  adds the caller's address as `device.ip`.
+- Preconditions: none.
+- Result: 202. Body: `context` (network, session, device) and
+  `receipt.session`. Cookie `access`: a token good for 90 days, signed with the
+  newest enabled version of `jwt/access`, for this network and the sent
+  token's network if that is another.
+- Events: `start` on a new session root, numbered 0, in core.session.
+- Timing: the event is written before the answer. The `sessions` view shows
+  the session through its projection, within 30 seconds in the e2e run.
+- Idempotency: none. Each call makes a new root, so a retry starts another
+  session.
+- Concurrency: does not arise, the root is new.
+- Failure: if signing fails nothing is written. If the store refuses, the
+  token was signed and is never sent.
+- Tests: `services/core/domains/session/commands/start/test/unit/main.js`,
+  `tools/e2e/scenarios/1_visitor.mjs`, `tools/e2e/scenarios/9_views.mjs`
+- Assumed: a store failure after signing, a retry after an answer that never
+  arrived, the token at the moment it expires. Nothing limits how many
+  sessions one caller starts.
+- Risks: `services/core/RISKS.md` (Session, Token signing keys, Retries)
+
+### C.core.session.save
+
+- Procedure: `services/core/domains/session/commands/save`
+- Route: `services/core/domains/session/command_gateway#save`
+- Caller: a session. `strict`, `privileges: none`, needs `session` in the
+  token.
+- Input: `email` (an email, lowercased), `password` (string, optional).
+- Preconditions: the session's principal has no subject yet, or 400. If the
+  email's account already belongs to the session's principal, nothing happens
+  and the answer is 204.
+- Result: the status of `challenge.issue`, 202. Body: `receipt.challenge`, and
+  `receipt.account` when the email has no account yet. Cookie `challenge`.
+  Nothing about the account is written until the code is answered.
+- Events: none of its own. It works out the events the challenge will carry.
+  For a new email: account `register`, principal `add-roles` (AccountAdmin)
+  and principal `set-subject`. For a known email: principal `add-roles` on the
+  account's principal when it lacks a role the session's principal holds, a
+  numbered principal `remove-roles` on the session's principal, and group
+  `replace-admins` for each group the session's principal administers.
+- Timing: calls `challenge.issue` and waits for it. See that row for the mail.
+- Idempotency: none. Each call issues another challenge and counts against the
+  email's limits.
+- Concurrency: two saves on one session each issue a challenge. A merge that
+  has gone stale by the time its code is answered is refused there with 412,
+  after the code is used up.
+- Failure: a failure reading the secret, the account or KMS is thrown before
+  any challenge. Whatever `challenge.issue` refuses is passed on.
+- Tests: `services/core/domains/session/commands/save/test/unit/main.js`,
+  `tools/e2e/scenarios/2_member.mjs`, `tools/e2e/scenarios/3_strangers.mjs`
+- Assumed: two saves at once, a merge refused at the answer, a save by a
+  session that holds group roles end to end.
+- Risks: `services/core/RISKS.md` (Session, Account)
+
+### C.core.session.terminate
+
+- Procedure: `services/core/domains/session/commands/terminate`
+- Route: `services/core/domains/session/command_gateway#terminate`
+- Caller: a session. `protection: context`, so the gateway does not check that
+  the session is live or its scene still there. Needs `session` in the token,
+  or 403.
+- Input: none.
+- Preconditions: the session is not terminated, or 400.
+- Result: 202. The `access` cookie is cleared. From the next request every
+  strict route refuses the old token with 401.
+- Events: `terminate` on the session root, numbered, in core.session.
+- Timing: written before the answer.
+- Idempotency: none. The payload holds the time, so a repeat is a new event.
+  It is refused all the same: 412 on the number, or 400 once terminated.
+- Concurrency: of two commands on one session at once, one is answered 412.
+- Failure: a store failure is thrown and the cookie is kept.
+- Tests: `services/core/domains/session/commands/terminate/test/unit/main.js`,
+  `tools/e2e/scenarios/1_visitor.mjs`, `tools/e2e/scenarios/4_team.mjs`
+- Assumed: two commands on one session at once. An updates stream that is
+  open when the session ends.
+- Risks: `services/core/RISKS.md` (Session)
+
+### C.core.session.change-scene
+
+- Procedure: `services/core/domains/session/commands/change_scene`
+- Route: `services/core/domains/session/command_gateway#change-scene`
+- Caller: a session with a principal. `protection: context`, as for
+  `terminate`. Needs `session` and `principal` in the token, or 403.
+- Input: `scene` (the scene's root).
+- Preconditions: the principal holds a role in the scene's group, or 403. The
+  scene is not deleted and the session not terminated, or 400. The scene's
+  subject is not called by a name the token already uses, nor `scene`, `group`
+  or `domain`, or 400. A scene that does not exist is 404.
+- Result: 202. Cookie `access` replaced by a token for the same session that
+  names the scene, its group, its subject under the subject's domain name, and
+  `domain`. The scene left behind is taken out. It is meant to expire when the
+  old token did, and expires later by however long fetching the signing key
+  took, as in `C.core.session.upgrade`.
+- Events: `change-scene` on the session root, numbered, in core.session.
+- Timing: written before the answer.
+- Idempotency: none in effect. A repeat with the same `headers.idempotency`
+  and scene is dropped by the store and still answered with a new token.
+- Concurrency: of two commands on one session at once, one is answered 412.
+- Failure: if signing fails nothing is written.
+- Tests: `services/core/domains/session/commands/change_scene/test/unit/main.js`,
+  `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
+- Assumed: two commands on one session at once. An updates stream opened in
+  the scene that was left. How far past the old token's expiry the new one
+  runs.
+- Risks: `services/core/RISKS.md` (Session, Scene)
+
+### C.core.session.upgrade
+
+- Procedure: `services/core/domains/session/commands/upgrade`
+- Caller: internal only, no gateway route. Called by `challenge.answer` with
+  the claims kept in the challenge, and by `scene.register` for a session with
+  no principal. Needs `session` in the context.
+- Input: an object of references to add to the token (`principal`, `account`),
+  each with `root`, `service` and `network`.
+- Preconditions: the session is not terminated, or 400. An empty payload does
+  nothing and answers 204.
+- Result: 202. Body: the new `context`. Token `access` for the same session,
+  issuer and audience, with the references added, meant to expire when the old
+  one did. The time left is worked out before the signing key is fetched and
+  counted from after, so it expires later by however long the fetch took. Its
+  subject is the old subject, or the new principal's root.
+- Events: `upgrade` on the session root, numbered, in core.session.
+- Timing: written before the answer.
+- Idempotency: a repeat with the same `headers.idempotency` and payload is
+  dropped by the store and answered with a new token.
+- Concurrency: of two commands on one session at once, one is answered 412.
+- Failure: if signing fails nothing is written. Its callers have already
+  written their own events by then: see their rows.
+- Tests: `services/core/domains/session/commands/upgrade/test/unit/main.js`
+- Assumed: a stop between the event and the answer, and what a caller's retry
+  then gets. A payload with no principal for a token with no subject (the code
+  has a TODO on it). How far past the old token's expiry the new one runs.
+- Risks: `services/core/RISKS.md` (Session)
+
+### F.core.session.terminated
+
+- Procedure: `services/core/domains/session/facts/terminated`
+- Route: `services/core/domains/session/fact_gateway#terminated`
+- Caller: a session. `strict`, `privileges: none`, needs `session` in the
+  token. Every strict gateway also asks it, internally, on each request.
+- Input: none. The session is the token's.
+- Result: 200, `true` or `false`.
+- Failure: a store failure is thrown. A gateway that cannot get an answer does
+  not let the request through.
+- Tests: `services/core/domains/session/facts/terminated/test/unit/main.js`,
+  `tools/e2e/scenarios/1_visitor.mjs`
+- Assumed: what a gateway answers while this fact is down.
+- Risks: none recorded
+
+### S.core.session
+
+- Procedure: `services/core/domains/session/event_store`
+- Caller: the session commands and the facts that read sessions, inside the
+  deployment. On no gateway.
+- Input: actions `start`, `upgrade`, `change-scene`, `terminate`. Payload
+  fields outside the schema (`terminated`, `scene`, `principal`, `account`,
+  `device`) are dropped.
+- Result: each action's payload is merged over the state.
+- Failure: a number already taken is 412. An event whose key is held is
+  dropped and answered as a duplicate.
+- Tests: `services/core/domains/session/event_store/blossm.yaml`
+- Assumed: growth. A session's aggregate is its latest daily snapshot plus
+  every event since.
+- Risks: `services/core/RISKS.md` (Session)
+
+## Challenge
+
+### C.core.challenge.issue
+
+- Procedure: `services/core/domains/challenge/commands/issue`
+- Route: `services/core/domains/challenge/command_gateway#issue`
+- Caller: through the route (`strict`, `privileges: none`) any valid access
+  token. The command asks for no context, so a token with no session, such as
+  a node's connection, reaches it too. Internally `session.save`, which also
+  passes the events and upgrade the challenge is to carry.
+- Input: `email` (an email, lowercased), `password` (string, optional).
+- Preconditions: in this order. Fewer than 5 requests for this email from this
+  caller's address in 15 minutes, and fewer than 20 for the email from anyone,
+  or 409 with `reason: requests`. With no usable address the email alone is
+  held to 5. Through the route the email must have an account, or 409
+  "This email isn't recognized." If the account has a password it must match,
+  or 400. A session with a principal can only challenge that principal's
+  account, or 400.
+- Result: 202. Body: `receipt.challenge`. Cookie `challenge`: a token good for
+  one hour, signed with `jwt/challenge`, that carries the session's context.
+  The code is six digits, kept as a hash, and expires after three minutes.
+- Events: `request` on the count for the email and on the count for the email
+  and address, numbered, written first. `issue` on a new challenge root,
+  numbered 0, with the hashed code, the upgrade, the caller's claims and the
+  carried events. All in core.challenge.
+- Timing: the counts are written before anything else. The mail is handed to
+  the `comms.email.send-auth-code` queue before the `issue` event is written.
+- Idempotency: none. Every call counts, makes a new root and a new code.
+- Concurrency: requests at once compete for one count: the rest are answered
+  412, with no mail sent and no password checked.
+- Failure: a refused request counts nowhere. A failure after the counts are
+  written leaves them counted. If the `issue` event is not written after the
+  mail is queued, a code is mailed for a challenge that does not exist.
+- Tests: `services/core/domains/challenge/commands/issue/test/unit/main.js`,
+  `tools/e2e/scenarios/2_member.mjs`
+- Assumed: the route itself (e2e reaches this command through `session.save`
+  only). A caller that is not a session. The `issue` event failing after the
+  mail is queued. The limits at the gateway, where the address is the one
+  Google saw.
+- Risks: `services/core/RISKS.md` (Challenge, Retries)
+
+### C.core.challenge.answer
+
+- Procedure: `services/core/domains/challenge/commands/answer`
+- Route: `services/core/domains/challenge/command_gateway#answer`
+- Caller: whoever holds the challenge token. `strict`, `privileges: none`,
+  `key: challenge`, needs `challenge` in the token.
+- Input: `code` (string).
+- Preconditions: in this order, each refused with 409 and a `reason`. Not
+  answered already (`answered`). Not past its expiry (`expired`). Fewer than
+  five wrong codes so far (`attempts`). The code matches (`wrong`).
+- Result: 202. The `challenge` cookie is cleared. When the challenge carries
+  an upgrade: body `context`, and cookie `access` from `session.upgrade`.
+- Events: `answer` on the challenge root, numbered, in core.challenge. A wrong
+  code writes a numbered `fail` there before it is refused. After the answer
+  is written: the events the challenge carries, to core.account,
+  core.principal and core.group, then `session.upgrade`.
+- Timing: the answer is written first. A carried store with a numbered event
+  (the principal on a merge) is written before the answer returns. The others
+  are queued. Then `session.upgrade` is called and waited for.
+- Idempotency: none. Each call carries a new id, so a repeat meets the number
+  check and is refused: a code works once.
+- Concurrency: of several answers at once, right or wrong, one is written and
+  the rest are answered 412. Wrong guesses at once use one attempt between
+  them and only one is told it was wrong.
+- Failure: if the answer or the failed attempt cannot be written, nothing else
+  happens and the caller is not told whether the code was right. If a carried
+  event or the upgrade fails after the answer is written, the code is used up
+  and the sign-in is not finished: nothing takes it up again, and a new code
+  is needed. A stale merge is refused the same way with 412.
+- Tests: `services/core/domains/challenge/commands/answer/test/unit/consumption.js`,
+  `services/core/domains/challenge/commands/answer/test/unit/main.js`,
+  `tools/e2e/scenarios/1_visitor.mjs`, `tools/e2e/scenarios/2_member.mjs`
+- Assumed: the service stopping between the answer and the upgrade. A queued
+  carried event that is never written. Expiry at the exact moment (the unit
+  test covers at and past it with a fixed clock).
+- Risks: `services/core/RISKS.md` (Session, Challenge)
+
+### S.core.challenge
+
+- Procedure: `services/core/domains/challenge/event_store`
+- Caller: the challenge commands, inside the deployment. On no gateway.
+- Input: actions `issue`, `answer`, `fail`, `request`. A root is a challenge,
+  or a request count named after the email's HMAC, alone or with the caller's
+  address.
+- Result: `issue` and `answer` merge their payload. `fail` adds one to
+  `attempts`. `request` keeps the last 20 request times.
+- Failure: a number already taken is 412.
+- Tests: `services/core/domains/challenge/event_store/blossm.yaml`
+- Assumed: growth. Counts and challenges are never removed.
+- Risks: `services/core/RISKS.md` (Challenge)
+
+## Account
+
+### C.core.account.set-password
+
+- Procedure: `services/core/domains/account/commands/set-password`
+- Route: `services/core/domains/account/command_gateway#set-password`
+- Caller: a session signed in to an account. `strict`, `privileges: none`,
+  needs `account` in the token. The account is the token's.
+- Input: `password` (string, 8 to 72 bytes, or 400).
+- Preconditions: the account has no password, or 400.
+- Result: 202. Body: `receipt.account`.
+- Events: `set-password` on the account root with the hash, numbered, in
+  core.account.
+- Timing: written before the answer.
+- Idempotency: none in effect. The hash differs each call, and a second call
+  is refused because a password is set.
+- Concurrency: of two at once, one is answered 412.
+- Failure: a store failure is thrown and nothing is set.
+- Tests: `services/core/domains/account/commands/set-password/test/unit/main.js`,
+  `tools/e2e/scenarios/2_member.mjs`
+- Assumed: two at once.
+- Risks: `services/core/RISKS.md` (Account)
+
+### S.core.account
+
+- Procedure: `services/core/domains/account/event_store`
+- Caller: `session.save`, `challenge.issue`, `challenge.answer` and
+  `account.set-password`, inside the deployment. On no gateway.
+- Input: actions `register`, `set-password`. The email is kept as an HMAC and
+  encrypted, never plain. Indexed by `emailHmac` and the principal.
+- Result: each action's payload is merged over the state.
+- Failure: a number already taken is 412. `register` is not numbered and is
+  queued.
+- Tests: `services/core/domains/account/event_store/blossm.yaml`
+- Assumed: two registrations of one email at once. Nothing in the store keeps
+  an `emailHmac` to one account.
+- Risks: `services/core/RISKS.md` (Account)
+
+## Group
+
+### C.core.group.add-principals
+
+- Procedure: `services/core/domains/group/commands/add_principals`
+- Route: `services/core/domains/group/command_gateway#add-principals`
+- Caller: a session with a principal. `strict`, `privileges: none`, needs
+  `principal` in the token. For a group that exists (a root is sent) the
+  caller must be on the group's list of admins and have come through a network
+  the group lets in, or 403. With no root anyone with a principal makes a new
+  group.
+- Input: `principals`, each with `root`, `service`, `network` and `roles`
+  (GroupAdmin, GroupMember). At most 100 a request, or 400. An empty root,
+  service or role list is 400. An entry repeated with the same root, service
+  and network is added once, with all its roles. Entries that share a root and
+  differ in service or network stay apart, though a principal is its root
+  alone everywhere else: each gets an event on that one root, and for a new
+  group the caller's roles are taken from the first such entry only.
+- Preconditions: someone to be promoted who is off the list and still holds
+  the admin role is refused with 409: their last change is still being
+  written.
+- Result: 202, or 204 when nothing changes. For a new group the body holds
+  `receipt.group`, and the caller is its first admin.
+- Events: principal `add-roles` for each principal who gains a role, in
+  core.principal. Group `add-admins` for anyone promoted, numbered in a group
+  that exists. For a new group also `add-networks` with the caller's network.
+  The group events are in core.group.
+- Timing: in a group that exists the admin list is written before the answer
+  and the roles are queued after it. For a new group everything is queued.
+- Idempotency: a repeat with the same `headers.idempotency` is dropped event
+  by event. Without one, a repeat changes nothing only once the queued roles
+  are written: before that it finds them missing and queues them again, which
+  adds nothing twice. A repeat that makes a new group makes another: the root
+  is new each time.
+- Concurrency: of two changes to one group's admins at once, one is answered
+  412 and writes nothing. Additions that promote no one are not numbered and
+  do not compete.
+- Failure: if the list is refused nothing is queued. A role that is never
+  written after the list leaves the two disagreeing: repeating the change
+  writes the role again.
+- Tests: `services/core/domains/group/commands/add_principals/test/unit/main.js`,
+  `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/6_admins.mjs`,
+  `tools/e2e/scenarios/8_networks.mjs`
+- Assumed: an addition and a removal of one person crossing. A queued role
+  that is lost. A repeat before the queued roles are written. One root named
+  with two services or networks. A caller on a second network.
+- Risks: `services/core/RISKS.md` (Group, Principal, Retries)
+
+### C.core.group.remove-principals
+
+- Procedure: `services/core/domains/group/commands/remove_principals`
+- Route: `services/core/domains/group/command_gateway#remove-principals`
+- Caller: a session with a principal. `strict`, `privileges: none`, needs
+  `principal` in the token and a root. The caller must have come through a
+  network the group lets in and be in the group, or 403. A member may remove
+  only themselves. An admin may remove anyone but themselves.
+- Input: `principals`, each with `root`, `service`, `network` and optionally
+  `roles` (GroupAdmin). With no roles the principal leaves the group. With
+  GroupAdmin they become a member again. No limit on how many are named.
+- Preconditions: someone on the list who does not hold the admin role yet is
+  refused with 409: their promotion is still being written.
+- Result: 202, or 204 when nothing changes.
+- Events: principal `remove-roles` for each principal changed, in
+  core.principal. Group `remove-admins` naming everyone changed, numbered, in
+  core.group.
+- Timing: the admin list is written before the answer. The roles are queued
+  after it, so a scene token of someone put out works for a moment longer.
+- Idempotency: once the queued removals are written, a repeat finds nothing to
+  change and answers 204. Before that it finds the roles still held, writes
+  the admin list again and queues the removals again, which takes nothing
+  twice.
+- Concurrency: of two changes to one group's admins at once, one is answered
+  412 and writes nothing.
+- Failure: if the list is refused nothing is queued. A role removal that is
+  never written leaves the person off the list and holding the role: repeating
+  the removal writes it again.
+- Tests: `services/core/domains/group/commands/remove_principals/test/unit/main.js`,
+  `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/6_admins.mjs`
+- Assumed: a removal and an addition crossing. A queued removal that is lost.
+  A repeat before the queued removals are written. A request that names very
+  many principals.
+- Risks: `services/core/RISKS.md` (Group, Principal)
+
+### C.core.group.add-networks
+
+- Procedure: `services/core/domains/group/commands/add_networks`
+- Route: `services/core/domains/group/command_gateway#add-networks`
+- Caller: an admin on the group's list, in a session that came through a
+  network the group lets in, or 403. `strict`, `privileges: none`, needs
+  `principal` in the token and a root.
+- Input: `networks` (domains, or 400). At most 20 a request, or 400.
+- Preconditions: none besides the caller's.
+- Result: 202, or 204 when every network is already in.
+- Events: `add-networks` on the group root, numbered, in core.group.
+- Timing: written before the answer. The network's gateways count the group's
+  roles from then on.
+- Idempotency: a repeat finds the networks in and answers 204.
+- Concurrency: of two changes to one group at once, one is answered 412.
+- Failure: a store failure is thrown and nothing changes.
+- Tests: `services/core/domains/group/commands/add_networks/test/unit/main.js`,
+  `tools/e2e/scenarios/8_networks.mjs`
+- Assumed: what a network that is let in can then do. Only one network is
+  deployed.
+- Risks: `services/core/RISKS.md` (Group)
+
+### C.core.group.remove-networks
+
+- Procedure: `services/core/domains/group/commands/remove_networks`
+- Route: `services/core/domains/group/command_gateway#remove-networks`
+- Caller: as for `add-networks`.
+- Input: `networks` (strings). At most 20 a request, or 400. Unlike
+  `add-networks` nothing checks that each is a domain: one that is not is
+  simply not in the group.
+- Preconditions: the network the admin is acting through is not among them, or
+  400.
+- Result: 202, or 204 when none of them is in.
+- Events: `remove-networks` on the group root, numbered, in core.group.
+- Timing: written before the answer. The members list and member changes
+  close to that network at once. Its gateways go on counting the group's roles
+  for up to five minutes.
+- Idempotency: a repeat finds the networks out and answers 204.
+- Concurrency: of two changes to one group at once, one is answered 412.
+- Failure: a store failure is thrown and nothing changes.
+- Tests: `services/core/domains/group/commands/remove_networks/test/unit/main.js`,
+  `tools/e2e/scenarios/8_networks.mjs`
+- Assumed: a request from the removed network in the five minutes after. A
+  network that is not a domain.
+- Risks: `services/core/RISKS.md` (Group)
+
+### F.core.group.principals
+
+- Procedure: `services/core/domains/group/facts/principals`
+- Route: `services/core/domains/group/fact_gateway#principals`
+- Caller: through the route (`strict`, `privileges: none`, the group's root in
+  the path): a member of the group, or a node's key whose network the group
+  lets in, or 403. Inside the deployment, with no context: projections, to
+  find whom to push to.
+- Input: the group's root.
+- Result: 200. The principals that hold a role in the group, each with its
+  roles in it. At most 100 unless streamed. The whole search is held in memory
+  either way.
+- Failure: a group that does not exist is not found. A store failure is
+  thrown: a projection logs it and loses that push.
+- Tests: `services/core/domains/group/facts/principals/test/unit/main.js`,
+  `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/6_admins.mjs`
+- Assumed: a group of more than 100, or of thousands. A key from another
+  network.
+- Risks: `services/core/RISKS.md` (Group, Principal)
+
+### S.core.group
+
+- Procedure: `services/core/domains/group/event_store`
+- Caller: the group commands, `scene.register`, `challenge.answer` (a merge)
+  and `key.revoke`, inside the deployment. On no gateway.
+- Input: actions `add-admins`, `remove-admins`, `replace-admins`,
+  `add-networks`, `remove-networks`. State is `admins` (principal roots) and
+  `networks`.
+- Result: additions skip what is there, removals skip what is not.
+  `replace-admins` gives the first root's place to the second only if the
+  first still has one.
+- Failure: a number already taken is 412. Writers that send no number
+  (`scene.register`, a merge, `key.revoke`) are queued and land in the order
+  the queue delivers them.
+- Tests: `services/core/domains/group/event_store/blossm.yaml`
+- Assumed: an unnumbered writer landing between two numbered ones. The list
+  has no size limit.
+- Risks: `services/core/RISKS.md` (Principal)
+
+## Principal
+
+### F.core.principal.roles
+
+- Procedure: `services/core/domains/principal/facts/roles`
+- Route: `services/core/domains/principal/fact_gateway#roles`
+- Caller: a session with a principal, for itself. `strict`,
+  `privileges: none`, needs `principal` in the token, or 403. Gateways ask it
+  with the caller's own token to weigh privileges.
+- Input: `query.includes` (optional): subjects to keep, by root, domain and
+  service.
+- Result: 200. The principal's roles whose subject is on the caller's network.
+  A caller from another network is also told its roles in the group its token
+  names, if that group is here and lists the caller's network.
+- Failure: a principal with no record is not found. A store failure is thrown.
+- Tests: `services/core/domains/principal/facts/roles/test/unit/main.js`,
+  `tools/e2e/scenarios/1_visitor.mjs`, `tools/e2e/scenarios/2_member.mjs`,
+  `tools/e2e/scenarios/3_strangers.mjs`, `tools/e2e/scenarios/4_team.mjs`
+- Assumed: a caller from a second network. A role removed while a gateway
+  still remembers the old answer.
+- Risks: `services/core/RISKS.md` (Principal)
+
+### F.core.principal.groups
+
+- Procedure: `services/core/domains/principal/facts/groups`
+- Route: `services/core/domains/principal/fact_gateway#groups`
+- Caller: a session with a principal, for itself. `strict`,
+  `privileges: none`, needs `principal` in the token. A grouped view store
+  asks it on every read.
+- Input: none.
+- Result: 200. Each group the principal holds a role in, once. Empty for a
+  principal with no roles or no record.
+- Failure: a store failure is thrown, and a grouped view read then fails.
+- Tests: `services/core/domains/principal/facts/groups/test/unit/main.js`,
+  `tools/e2e/scenarios/2_member.mjs`, `tools/e2e/scenarios/4_team.mjs`,
+  `tools/e2e/scenarios/7_scenes.mjs`
+- Assumed: a principal in very many groups.
+- Risks: `views/RISKS.md`
+
+### S.core.principal
+
+- Procedure: `services/core/domains/principal/event_store`
+- Caller: `session.save` through the challenge, the group commands,
+  `scene.register`, `key.create` and `key.revoke`, inside the deployment. On
+  no gateway.
+- Input: actions `add-roles`, `remove-roles`, `set-subject`. A role is an id
+  and a subject (root, domain, service, network). Indexed by subject and by
+  `roles.subject.root`.
+- Result: `add-roles` skips roles held, `remove-roles` skips roles not held,
+  `set-subject` replaces the subject. To compare them a role's five parts are
+  joined by colons, and a role that is added, or kept through a removal, is
+  rebuilt by splitting at the colons again. A part that holds a colon is
+  therefore stored cut short and shifted, and two different roles can join to
+  the same text and be taken for one. Nothing refuses such a part.
+- Failure: a number already taken is 412 (only a merge numbers its event).
+  Everything else is queued and lands in the order the queue delivers it.
+- Tests: `services/core/domains/principal/event_store/blossm.yaml`
+- Assumed: an addition and a removal of one role crossing in the queue. A
+  colon in a role part: no part written today holds one, and no test tries.
+- Risks: `services/core/RISKS.md` (Principal)
+
+## Role
+
+### F.core.role.permissions
+
+- Procedure: `services/core/domains/role/facts/permissions`
+- Route: `services/core/domains/role/fact_gateway#permissions`
+- Caller: any valid access token. `strict`, `privileges: none`. A gateway asks
+  it about a role that no role file names.
+- Input: `query.id` (the role's id).
+- Result: 200. The permissions of the role with that id on the caller's
+  network. 400 when there is none.
+- Failure: a store failure is thrown.
+- Tests: `services/core/domains/role/facts/permissions/test/unit/main.js`
+- Assumed: any live request. No command writes a role, and no role handed out
+  today is missing from the role files.
+- Risks: `services/core/RISKS.md` (Principal)
+
+### S.core.role
+
+- Procedure: `services/core/domains/role/event_store`
+- Caller: the `role.permissions` fact, and every gateway's build tests. No
+  command of this repository writes to it. On no gateway.
+- Input: actions `create`, `add-permissions`, `remove-permissions`. Indexed by
+  `network`.
+- Result: `create` merges its payload. The other two add and take permissions,
+  skipping what is there or not there. To compare them a permission's service,
+  domain and privilege are joined by colons, and one that is added, or kept
+  through a removal, is rebuilt by splitting at the colons again. A part that
+  holds a colon is therefore stored cut short and shifted, and two different
+  permissions can join to the same text and be taken for one. Nothing refuses
+  such a part.
+- Failure: a number already taken is 412.
+- Tests: `services/core/domains/role/event_store/blossm.yaml`
+- Assumed: a colon in a permission's part: no test tries one. No command
+  writes to this store, so nothing does today.
+- Risks: `services/core/RISKS.md` (Principal)
+
+## Scene
+
+### C.core.scene.register
+
+- Procedure: `services/core/domains/scene/commands/register`
+- Route: `services/core/domains/scene/command_gateway#register`
+- Caller: through the route (`strict`, `privileges: none`, `vouched`): a
+  user's token together with a token this network issued to a node of the
+  user's network, or 403. Inside the deployment: a command that owns the
+  subject, such as `node.register`.
+- Input: `subject` (`root`, `domain`, `service`, and `network`, which must be
+  the caller's network).
+- Preconditions: the subject's domain is not `key`, `connection` or `account`,
+  or 400. A subject that already has a scene is refused with 409, unless the
+  caller founded it.
+- Result: 202. Body: `receipt.scene` and `receipt.group`. For a session with
+  no principal also `receipt.principal`, the new `context`, and cookie
+  `access` from `session.upgrade`. The founder asking again gets the same
+  receipt.
+- Events: `register` on the scene root, numbered 0, in core.scene, which adds
+  the scene's group to the event. Principal `add-roles` (GroupMember and
+  GroupAdmin) in core.principal. Group `add-admins` and `add-networks` in
+  core.group.
+- Timing: `session.upgrade` is called first when the session has no
+  principal. Then the scene is written, and the role and group events are
+  queued after it.
+- Idempotency: the scene root is worked out from the subject, so a second
+  registration lands on the same root. The founder's repeat writes the role
+  and group events again while the group holds no more than its two first
+  events.
+- Concurrency: of two registrations of one subject at once, one is answered
+  412.
+- Failure: a role or group event lost after the scene is written leaves a
+  scene whose founder cannot enter it until they register again. If the scene
+  write fails after the upgrade, the session's record names a principal that
+  the caller was never given a token for.
+- Tests: `services/core/domains/scene/commands/register/test/unit/main.js`,
+  `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
+- Assumed: the route itself. No second network exists to vouch, so e2e
+  reaches this command through `node.register` only. The scene write failing
+  after the session was upgraded. A founding event lost after a later change
+  to the group.
+- Risks: `services/core/RISKS.md` (Scene)
+
+### C.core.scene.delete
+
+- Procedure: `services/core/domains/scene/commands/delete`
+- Route: `services/core/domains/scene/command_gateway#delete`
+- Caller: an admin on the list of the scene's group, or 403. `strict`,
+  `privileges: delete`, which the gateway weighs over every role the caller
+  holds anywhere. Needs `principal` in the token.
+- Input: `scene` (`root` a uuid, `service`, `network`).
+- Preconditions: none. A scene already deleted answers 204.
+- Result: 202. Once written, every token for the scene is refused with 401 on
+  strict routes. `terminate` and `change-scene` still work.
+- Events: `delete` on the scene root, not numbered, in core.scene.
+- Timing: queued. The scene's tokens work until the event is written.
+- Idempotency: a repeat before the write queues another `delete` with a new
+  time. After it, 204.
+- Concurrency: two at once both queue. The later time is kept.
+- Failure: a queue failure is thrown. A queued event that is never written
+  leaves the scene in place with a 202 already answered.
+- Tests: `services/core/domains/scene/commands/delete/test/unit/main.js`,
+  `tools/e2e/scenarios/4_team.mjs`
+- Assumed: a queued delete that is lost. A caller demoted within the gateway's
+  five minutes (the command's own check refuses them).
+- Risks: `services/core/RISKS.md` (Scene, Principal)
+
+### F.core.scene.deleted
+
+- Procedure: `services/core/domains/scene/facts/deleted`
+- Route: `services/core/domains/scene/fact_gateway#deleted`
+- Caller: a session in a scene. `strict`, `privileges: none`, needs `scene` in
+  the token. Every strict gateway also asks it on each request that carries a
+  scene.
+- Input: none. The scene and the principal are the token's.
+- Result: 200. `true` for a deleted scene. `false` when the principal holds a
+  role in the scene's group. Otherwise 401, which ends the session at the
+  gateway.
+- Failure: a store failure is thrown. A gateway that cannot get an answer
+  does not let the request through.
+- Tests: `services/core/domains/scene/facts/deleted/test/unit/main.js`,
+  `tools/e2e/scenarios/4_team.mjs`
+- Assumed: what a gateway answers while this fact is down.
+- Risks: `services/core/RISKS.md` (Principal)
+
+### S.core.scene
+
+- Procedure: `services/core/domains/scene/event_store`
+- Caller: `scene.register`, `scene.delete`, `session.change-scene` and the
+  `deleted` fact, inside the deployment. Its events feed the `scenes`
+  projection. On no gateway.
+- Input: actions `register`, `delete`. State is `subject`, `group`, `founder`
+  and `deleted`.
+- Result: each action's payload is merged over the state.
+- Failure: a number already taken is 412, which is what refuses a second
+  scene for one subject.
+- Tests: `services/core/domains/scene/event_store/blossm.yaml`
+- Assumed: none noted.
+- Risks: `services/core/RISKS.md` (Scene)
+
+## Node
+
+### C.system.node.register
+
+- Procedure: `services/system/domains/node/commands/register`
+- Route: `services/system/domains/node/command_gateway#register`
+- Caller: any valid access token, with or without a principal. `strict`,
+  `privileges: none`, and the command asks for no context, so a token with no
+  session reaches it and is passed on to `scene.register`.
+- Input: `network` (a domain, lowercased). Nothing checks it is the caller's
+  to name: `verify` does that.
+- Preconditions: none.
+- Result: 202. Body: `receipt.node`, `receipt.scene`, `receipt.group`, and for
+  a session that had no principal `receipt.principal`, the new `context` and
+  cookie `access`.
+- Events: `register` on a new node root, not numbered, in system.node. Before
+  it, everything `scene.register` writes.
+- Timing: `scene.register` is called and waited for. Then the node event is
+  queued.
+- Idempotency: none. Each call makes a new node, scene and group.
+- Concurrency: does not arise, the root is new.
+- Failure: if `scene.register` fails nothing of the node is written. If the
+  node event is lost after it, a scene and group exist for a node that does
+  not.
+- Tests: `services/system/domains/node/commands/register/test/unit/main.js`,
+  `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/5_node.mjs`,
+  `tools/e2e/scenarios/7_scenes.mjs`
+- Assumed: a node event lost after its scene is written. A caller that is not
+  a session. Nothing limits how many nodes one session registers.
+- Risks: `services/system/RISKS.md` (Node)
+
+### C.system.node.verify
+
+- Procedure: `services/system/domains/node/commands/verify`
+- Route: `services/system/domains/node/command_gateway#verify`
+- Caller: an admin of the group of the node's scene, in that scene. `strict`,
+  `context: group`, `subject: node`, `privileges: update`. Needs `node` in the
+  token.
+- Input: none. The node is the token's.
+- Preconditions: the DNS of the node's network holds
+  `_blossm.<network> TXT "blossm-node=<node root>"`, or 400 with the record
+  that is needed. No DNS is asked when `NODE_ENV` is `local`.
+- Result: 202. 204 for a node already verified.
+- Events: `verify` on the node root, numbered, in system.node.
+- Timing: written before the answer.
+- Idempotency: a repeat finds the node verified and answers 204.
+- Concurrency: of two at once, one is answered 412.
+- Failure: a DNS lookup that fails counts as no record, 400.
+- Tests: `services/system/domains/node/commands/verify/test/unit/main.js`,
+  `tools/e2e/scenarios/5_node.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
+- Assumed: a domain that changes hands after it verified. An admin demoted
+  within the gateway's five minutes.
+- Risks: `services/system/RISKS.md` (Node), `services/core/RISKS.md` (Principal)
+
+### S.system.node
+
+- Procedure: `services/system/domains/node/event_store`
+- Caller: the node commands and `key.create`, inside the deployment. On no
+  gateway.
+- Input: actions `register`, `verify`. State is `network`, `scene` and
+  `verified`.
+- Result: each action's payload is merged over the state.
+- Failure: a number already taken is 412. `register` is queued.
+- Tests: `services/system/domains/node/event_store/blossm.yaml`
+- Assumed: none noted.
+- Risks: `services/system/RISKS.md` (Node)
+
+## Key and connection
+
+### C.system.key.create
+
+- Procedure: `services/system/domains/key/commands/create`
+- Route: `services/system/domains/key/command_gateway#create`
+- Caller: an admin of the group of the node's scene, in that scene. `strict`,
+  `context: group`, `subject: node`, `privileges: create`. Needs `node` and
+  `group` in the token.
+- Input: `name` (string), `roles` (NodeNetwork).
+- Preconditions: the token's scene is of a node, and the node is verified, or
+  403.
+- Result: 202. Body: the key's `root`, its `secret` (40 characters, shown this
+  once and kept only as a hash) and `receipt.key`.
+- Events: `create` on a new key root in system.key. `add-roles` (the roles
+  asked for over the node, and GroupMember of the scene's group) and
+  `set-subject` on a new principal in core.principal. None is numbered.
+- Timing: all queued. The secret is answered before the key is written.
+- Idempotency: none. Each call makes a new key and principal.
+- Concurrency: does not arise, the roots are new.
+- Failure: a queue failure is thrown. A queued event that is never written
+  leaves the caller holding a secret for a key that does not exist, or a key
+  with no roles.
+- Tests: `services/system/domains/key/commands/create/test/unit/main.js`,
+  `tools/e2e/scenarios/5_node.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
+- Assumed: a key used before its events are written. A queued event that is
+  lost. Nothing limits how many keys a node has.
+- Risks: `services/system/RISKS.md` (Key and connection, Node)
+
+### C.system.key.revoke
+
+- Procedure: `services/system/domains/key/commands/revoke`
+- Route: `services/system/domains/key/command_gateway#revoke`
+- Caller: as for `key.create`, with the key's root.
+- Input: none besides the root.
+- Preconditions: the key belongs to the node the session is in, or 403.
+- Result: 202. From the next request the key authenticates nothing, and a
+  connection token it opened is refused on strict routes.
+- Events: `revoke` on the key root, numbered, in system.key. Principal
+  `remove-roles` (NodeNetwork, GroupMember, GroupAdmin) in core.principal and
+  group `remove-admins` in core.group, neither numbered.
+- Timing: the revocation is written before the answer. The role and admin
+  removals are queued after it.
+- Idempotency: a repeat on a revoked key queues the two removals again and
+  answers 202.
+- Concurrency: of two at once, one is answered 412.
+- Failure: if the revocation is refused nothing is queued. Removals lost
+  after it are sent again by repeating the command.
+- Tests: `services/system/domains/key/commands/revoke/test/unit/main.js`,
+  `tools/e2e/scenarios/5_node.mjs`
+- Assumed: revoking a key that is the group's only listed admin. An updates
+  stream the key's connection holds open.
+- Risks: `services/system/RISKS.md` (Key and connection),
+  `services/core/RISKS.md` (Principal)
+
+### F.system.key.state
+
+- Procedure: `services/system/domains/key/facts/state`
+- Caller: internal only, no gateway route. Gateways of this deployment ask it
+  to check a Basic key and to tell whether a key is revoked.
+- Input: the key's root.
+- Result: 200. The key's root, the hash of its secret, its scene, principal,
+  network and domain. 401 for a revoked key.
+- Failure: a key that does not exist is not found. A store failure is thrown,
+  and the gateway does not let the request through.
+- Tests: `services/system/domains/key/facts/state/test/unit/main.js`,
+  `tools/e2e/scenarios/5_node.mjs`
+- Assumed: a gateway whose core network is another network. It cannot read
+  this fact.
+- Risks: `services/system/RISKS.md` (Key and connection)
+
+### S.system.key
+
+- Procedure: `services/system/domains/key/event_store`
+- Caller: the key commands and the `state` fact, inside the deployment. On no
+  gateway.
+- Input: actions `create`, `revoke`. State holds the hash of the secret, never
+  the secret.
+- Result: each action's payload is merged over the state.
+- Failure: a number already taken is 412. `create` is queued.
+- Tests: `services/system/domains/key/event_store/blossm.yaml`
+- Assumed: none noted.
+- Risks: `services/system/RISKS.md` (Key and connection)
+
+### C.system.connection.open
+
+- Procedure: `services/system/domains/connection/commands/open`
+- Route: `services/system/domains/connection/command_gateway#open`
+- Caller: a node's key, as HTTP Basic `<key root>:<secret>`. `strict`,
+  `basic`, `context: node`, `privileges: create`, which the NodeNetwork role
+  gives.
+- Input: none.
+- Preconditions: the caller is a key and not a connection, or 403. A
+  connection's own token cannot open another. A wrong secret is 401.
+- Result: 200. Body: `token` (network, key `access`, and a token good for 90
+  days that carries the key's context and a new connection) and
+  `receipt.connection`. No cookie is set.
+- Events: none. A connection is kept nowhere.
+- Timing: nothing is written.
+- Idempotency: none. Each call makes a new connection token.
+- Concurrency: does not arise.
+- Failure: if signing fails no token is answered.
+- Tests: `services/system/domains/connection/commands/open/test/unit/main.js`,
+  `tools/e2e/scenarios/5_node.mjs`
+- Assumed: nothing limits how many connections a key opens. A token a key
+  opened cannot be ended by itself, only by revoking the key.
+- Risks: `services/system/RISKS.md` (Key and connection)
+
+## Updates
+
+### C.system.updates.create-token
+
+- Procedure: `services/system/domains/updates/commands/create_token`
+- Route: `services/system/domains/updates/command_gateway#create-token`
+- Caller: any valid access token. `strict`, `privileges: none`.
+- Input: none.
+- Result: 200. Body: `token`, signed with `jwt/updates`, with the caller's
+  context, issuer, subject and audience. It is meant to last one hour, or
+  until the access token expires if that is sooner. The time left is worked
+  out before the signing key is fetched and counted from after, so the token
+  outlives that bound by however long the fetch took. No cookie is set.
+- Preconditions: none.
+- Events: none.
+- Timing: nothing is written.
+- Idempotency: none. Each call makes a new token.
+- Concurrency: does not arise.
+- Failure: if signing fails no token is answered.
+- Tests: `services/system/domains/updates/commands/create_token/test/unit/main.js`
+- Assumed: the route itself, no e2e scenario calls it. The token is not ended
+  when its session is. How far past the access token's expiry it runs: the
+  unit tests stand in for the clock and the signer, so none measures it.
+- Risks: `services/system/RISKS.md` (Updates)
+
+### C.system.updates.push
+
+- Procedure: `services/system/domains/updates/commands/push`
+- Route: `services/system/domains/updates/command_gateway#push`
+- Caller: through the route (`strict`, `context: node`, `privileges: create`):
+  a node's connection, which reaches only channels of its own network. Inside
+  the deployment, with no context: projections, for this network.
+- Input: `name` (the view), `id`, `type` (create, update, delete), and
+  optionally `view`, `context`, `principal`, `key` and `trace`.
+- Preconditions: the parts make a channel name, or 400.
+- Result: 204. Pushpin writes the item to every stream held on the channel
+  and keeps nothing.
+- Events: none.
+- Timing: one publish to Pushpin, waited for at most five seconds.
+- Idempotency: none. A repeat pushes again.
+- Concurrency: does not arise.
+- Failure: a refusal or a timeout from Pushpin is thrown. A projection logs
+  it and carries on: the view stays written and the hint is lost.
+- Tests: `services/system/domains/updates/commands/push/test/unit/main.js`,
+  `tools/e2e/scenarios/5_node.mjs`
+- Assumed: a client receiving the push. No client has subscribed in the cloud.
+- Risks: `services/system/RISKS.md` (Updates)
+
+### F.system.updates.channel
+
+- Procedure: `services/system/domains/updates/facts/channel`
+- Route: `services/system/domains/updates/fact_gateway#channel`
+- Caller: whoever holds an updates token. `strict`, `privileges: none`,
+  `key: updates`. Any origin is allowed.
+- Input: `query.network` (this network or the core network), `query.name`,
+  and optionally `query.context` (a context the token holds) and `query.key`.
+  Names are letters, digits, `-` and `_`. Anything else is 403.
+- Result: 200 as an event stream that Pushpin then holds open on the channel
+  the view gateway names, with a keep-alive every 20 seconds.
+- Failure: a view gateway that does not answer is thrown and no stream opens.
+- Tests: `services/system/domains/updates/facts/channel/test/unit/main.js`
+- Assumed: the route itself, and a stream held open: no e2e scenario
+  subscribes. A stream outliving its token, session, scene or key.
+- Risks: `services/system/RISKS.md` (Updates)
+
+## Email
+
+### C.comms.email.send-auth-code
+
+- Procedure: `services/comms/domains/email/commands/send-auth-code`
+- Caller: internal only, no gateway route. Queued by `challenge.issue`.
+- Input: `to` (an email), `subject`, `message`, `from` (string, `mail` unless
+  given).
+- Preconditions: the mail server accepts the connection, or an error before
+  anything is sent.
+- Result: 202. Body: the mail server's `info` and `receipt.email`. The mail is
+  sent from `<from>@blossm.network` whatever the caller's network.
+- Events: `send-auth-code` on a new root in comms.email, with `from` and the
+  recipient encrypted. Not the subject or the message, which hold the code.
+  Not numbered.
+- Timing: the mail is sent and the recipient encrypted at once, both before
+  the event is queued.
+- Idempotency: none. A task the queue delivers twice sends the mail twice.
+- Concurrency: does not arise, the root is new.
+- Failure: if encryption or the event fails after the mail server accepted
+  the mail, the mail is sent with no record, and the queue's retry sends it
+  again.
+- Tests: `services/comms/domains/email/commands/send-auth-code/test/unit/main.js`,
+  `tools/e2e/scenarios/2_member.mjs`
+- Assumed: a failure after the mail is accepted. How many times and for how
+  long the queue retries: unknown, it is set by the deployment's defaults.
+- Risks: `services/core/RISKS.md` (Challenge)
+
+### S.comms.email
+
+- Procedure: `services/comms/domains/email/event_store`
+- Caller: `send-auth-code`, inside the deployment. On no gateway.
+- Input: action `send-auth-code`. State is `from` and the encrypted `to`.
+- Result: the payload is merged over the state.
+- Failure: the event is queued. Nothing reads this store.
+- Tests: `services/comms/domains/email/event_store/blossm.yaml`
+- Assumed: none noted.
+- Risks: none recorded
+
+## Token keys
+
+### F.public-key
+
+- Procedure: `facts/public_key`
+- Route: `fact_gateway#public-key`
+- Caller: anyone. `protection: none`.
+- Input: `query.version` (a version number of `jwt/access`).
+- Result: 200 with `key`, the version's public key as PEM. 404 for a version
+  that does not exist, is not enabled or is not ML-DSA.
+- Failure: a KMS failure is thrown. Each instance remembers 100 answers for
+  five minutes.
+- Tests: `facts/public_key/test/unit/main.js`,
+  `tools/e2e/scenarios/1_visitor.mjs`
+- Assumed: many requests for versions that name nothing. A version disabled
+  within the five minutes.
+- Risks: `services/core/RISKS.md` (Token signing keys)
+
+## Views
+
+### P.session.sessions
+
+- Procedure: `views/stores/sessions/projection`
+- Caller: Pub/Sub, with each `start` event of core.session. A replay plays
+  every session again.
+- Input: the session's state as it stands when the notice is played.
+- Result: one row for the session, holding its `device`, in the context of
+  that session alone.
+- Failure: a failed play is not acknowledged and Pub/Sub delivers it again.
+  How often and for how long: unknown, no retry or dead-letter policy is set
+  in this repository.
+- Tests: `views/stores/sessions/projection/blossm.yaml`,
+  `tools/e2e/scenarios/9_views.mjs`
+- Assumed: a notice delivered twice or late. A replay while sessions start.
+  A row is never removed, also after its session ends.
+- Risks: `views/RISKS.md`
+
+### V.session.sessions
+
+- Procedure: `views/stores/sessions/view_store`
+- Route: `views/view_gateway#sessions`
+- Caller: a session. `strict`, needs `session` in the token. It is shown only
+  rows in its own session's context.
+- Input: the view query: `query`, `sort`, `limit` (50 unless given, 10,000 at
+  most), `skip`, and an id in the path.
+- Result: 200. The caller's own session row. 401 with no token.
+- Failure: a store failure is thrown.
+- Tests: `views/stores/sessions/view_store/blossm.yaml`,
+  `tools/e2e/scenarios/9_views.mjs`
+- Assumed: reads at the limits. The unit files under `test/unit` test the
+  optional hooks, none of which is in use.
+- Risks: `views/RISKS.md`
+
+### P.scenes
+
+- Procedure: `views/stores/scenes/projection`
+- Caller: Pub/Sub, with each `register` and `delete` event of core.scene. A
+  replay plays every scene again.
+- Input: the scene's state as it stands when the notice is played.
+- Result: a row holding the scene's `subject`, shown to the scene's group. No
+  row for a deleted scene, whichever event is being played. After a write, an
+  update is pushed to each principal of the row's groups.
+- Failure: a failed play is not acknowledged and Pub/Sub delivers it again:
+  how often is unknown, as for `P.session.sessions`. If a group's principals cannot be
+  listed, or the push fails, the row stays written and that push is lost. A
+  delete pushes nothing.
+- Tests: `views/stores/scenes/projection/blossm.yaml`,
+  `tools/e2e/scenarios/9_views.mjs`
+- Assumed: a notice delivered twice, late or out of order. A group so large
+  that listing and pushing outlast the 60 seconds Pub/Sub waits.
+- Risks: `views/RISKS.md`
+
+### V.scenes
+
+- Procedure: `views/stores/scenes/view_store`
+- Route: `views/root_view_gateway#scenes`
+- Caller: a session. `strict`. It is shown the rows of the groups its
+  principal is in, asked of `principal.groups` on every read. A session with
+  no principal is shown none.
+- Input: the view query, as for `V.session.sessions`.
+- Result: 200. The scenes of the caller's groups. 401 with no token.
+- Failure: if `principal.groups` fails the read fails: nothing is shown
+  without the answer.
+- Tests: `views/stores/scenes/view_store/blossm.yaml`,
+  `tools/e2e/scenarios/9_views.mjs`
+- Assumed: reads at the limits. A caller in very many groups.
+- Risks: `views/RISKS.md`

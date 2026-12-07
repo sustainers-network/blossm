@@ -1,0 +1,5 @@
+domain: d2
+service: s
+commands:
+  - name: ok
+procedure: command-gateway

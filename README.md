@@ -15,59 +15,56 @@ source identifiers.
 
 ## Status
 
-The session start path is deployed in the `development` environment (project
-`blossm-network-development`, region `us-east1`, network `blossm.network`): the
-core/session event store on PostgreSQL, the `public-key` fact, the root fact
-gateway, the session `start` command and the session command gateway. Nothing
-else is deployed, and `config.yaml` holds that one environment.
+This repository holds the core auth network: the event stores, commands,
+facts and gateways of `services/core`, `services/system` and the email domain,
+the `public-key` fact with its gateway, and two views on PostgreSQL,
+`sessions` and `scenes`, with their projections and view gateways.
+`config.yaml` holds one environment, `development` (project
+`blossm-network-development`, region `us-east1`, network `blossm.network`,
+served at `development.blossm.network`): there is no staging or production
+profile. `yarn deploy-all --plan` lists every procedure as ready for it.
 
-- **How it was deployed and verified.** See
-  [the session start guide](docs/SESSION_START_DEPLOYMENT.md) and
-  [the development setup guide](docs/DEVELOPMENT_SETUP.md).
-- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.1981`.
-  From `0.0.1964` a deployment creates each service's runtime identity and
-  grants its access. Install with Node 24.22.1, Yarn Classic 1.22.22 and
-  `yarn install --frozen-lockfile`, see the guides.
-- **Before deploying anything else,** read
-  [what the next services need](docs/NEXT_SERVICES.md): a runtime identity per
-  procedure, the secrets and roles buckets, and declared dependencies.
+What is running is not recorded here. As the operator reported on 2026-12-07,
+all of the above is deployed in `development`, the SMS command
+(`services/comms/domains/sms/commands/send`) was left out of that deployment,
+and the end-to-end run of that day had 67 steps pass and 1 wait. Neither the
+deployment nor the run leaves a record in this repository.
+
+`services/wallet`, `services/jb` and `services/shop` are outside the checks
+that are enforced and outside what `deploy-all` deploys: the checks read them
+and count what they find without failing on it.
+
+- **How it behaves.** [docs/CORE_AUTH_BEHAVIOUR.md](docs/CORE_AUTH_BEHAVIOUR.md)
+  has a row for every command, fact, store, projection and view. Each names
+  the tests that bear on it and marks what none of them proves. What each
+  service knowingly leaves open is in its `RISKS.md`:
+  [core](services/core/RISKS.md), [system](services/system/RISKS.md),
+  [views](views/RISKS.md). `yarn check-behaviour` fails a pull request that
+  adds a procedure or route without a row, or a risks section that no row
+  names. It does not check that a row or a risk is true.
+- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.1987`.
+  Install with Node 24.22.1, Yarn Classic 1.22.22 and
+  `yarn install --frozen-lockfile`.
+- **Setup.** One-time setup of an environment, done by the operator, is in
+  [the development setup guide](docs/DEVELOPMENT_SETUP.md). What each kind of
+  procedure needs from the environment is in
+  [docs/NEXT_SERVICES.md](docs/NEXT_SERVICES.md).
+  [The session start guide](docs/SESSION_START_DEPLOYMENT.md) is the dated
+  record of the first four services.
 - **Real-time updates** go through a self-hosted Pushpin, set up by hand
   once per environment: see [the updates guide](docs/UPDATES.md).
-- **Views are not ready.** There is no PostgreSQL view-store adapter, so no view
-  store, projection or view gateway can be deployed. The previous MongoDB Atlas
-  and Redis addresses are removed, not replaced.
-- **Other services are not ready.** The remaining event stores, facts, commands
-  and gateways need their own runtime identities, permissions, keys and buckets.
-  The profile's runtime identity is scoped to the session event store, so do not
-  deploy anything else with it, and never use `blossm deploy -e all`.
+- **End-to-end checks** play the deployed network through its public
+  gateways: see [tools/e2e/README.md](tools/e2e/README.md). Run them after
+  every deploy.
 
-The session schema, handlers and service directory layout are unchanged.
+## Deploying
 
-## Deploy sequence
-
-The dependency order is unchanged. Only the first item of step 1 is prepared.
-
-1. All Event Stores, starting with `services/core/domains/session/event_store`.
-2. All Facts.
-3. Commands:
-- core.group.add_principals
-- core.group.remove_principals
-- core.principal.add_scenes
-- core.principal.remove_scenes
-- core.scene.delete
-- core.session.change_scene
-- core.session.start
-- core.session.terminate
-- core.session.upgrade
-- comms.email.send
-- comms.sms.send
-4.
-- core.challenge.issue
-- core.challenge.answer
-- core.scene.register
-5.
-- core.session.save
-6. Gateways
+`yarn deploy-all --plan` prints every procedure in the order it has to be
+deployed, and reads only this repository. Deploy only what a change touches:
+`yarn deploy-all --only <directory>`, once per procedure. Each deployed
+service is checked before the next starts: a new ready revision, running as
+the procedure's own identity, with no error in its log, and for a gateway an
+answer on `/_check-in`. Never use `blossm deploy -e all`.
 
 <!-- ## TODOs
 

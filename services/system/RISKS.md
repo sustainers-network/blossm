@@ -22,6 +22,11 @@ it is closed.
   rereads on a timer.
 - **A deleted view sends no push.** The command accepts `type: delete`, but
   projections do not call it when they delete.
+- **An updates token can outlive its access token by a moment.**
+  `create-token` works out the hour, or the time the access token has left,
+  before it fetches the signing key, and that time is counted from after the
+  fetch. The updates token expires later than its bound by however long the
+  fetch took. Working the time out after the key is fetched closes it.
 - **A stream can outlive its token.** The gateway checks the `updates` token
   when the stream opens. Pushpin then holds the stream with no further check,
   so a client keeps hearing that a view changed, not what changed, after the
@@ -57,15 +62,30 @@ it is closed.
   keeps a node's connection token per network, not per key, so it can go on
   presenting the old key's token until that copy expires.
 
+- **A key's secret is answered before the key is written.** `key.create`
+  queues the key and its principal's roles, none of them numbered. A key used
+  in the moment after is not found yet. If one of those events were lost after
+  its retries, the caller would hold a secret for a key that does not exist,
+  or a key with no roles: make another key.
+- **Sending `key.create` or `connection.open` again makes another.** Each call
+  makes a new key or a new connection token, whatever idempotency value is
+  sent. A caller who never got its answer and asks again leaves an unused key
+  behind, to be revoked.
+
 ## Node
 
 - **A node's verification never expires.** `node.verify` checks the DNS
   record once. A domain that changes hands keeps its old node verified, and
   that node keeps making keys, until someone removes it.
-- **A network name is kept as it was written.** `Example.com`, `example.com`
-  and `example.com.` can each be registered and each verify against the same
-  domain's DNS. Only that domain's owner can publish the proof for any of
-  them, so this gives nobody another's network.
+- **A network name is lowercased and otherwise kept as written.**
+  `example.com` and `example.com.` can each be registered, and each verifies
+  against the same domain's DNS. Only that domain's owner can publish the
+  proof for either, so this gives nobody another's network.
+- **A node is written after its scene, through a queue.** `node.register`
+  has `scene.register` write the scene and its group first. If the node's own
+  event were then lost after its retries, a scene and a group would exist for
+  a node that does not. Sending `node.register` again makes another node,
+  scene and group, whatever idempotency value is sent.
 - **On a local network no DNS is asked.** With `NODE_ENV` set to `local`,
   `node.verify` verifies any node that calls it.
 - **A node registered before verification existed** must verify before it
