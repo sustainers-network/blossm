@@ -1,0 +1,37 @@
+name: bare
+domain: d
+service: s
+contexts:
+  - principal
+
+# A comment with a blank line under it is not directly above.
+
+payload:
+  a: string
+dependencies:
+  "some-package": "*"
+testing:
+  validate:
+    ok:
+      - a: some
+    # Each must fail.
+    bad:
+      # A number.
+      - a: 3
+      - a: 4
+  # Each must come out as given.
+  normalize:
+    - payload:
+        a: some
+      normalized:
+        a: some
+  store: false
+  steps:
+    # Accepted.
+    - payload:
+        a: some
+      code: 202
+    - payload:
+        a: other
+      code: 202
+procedure: command

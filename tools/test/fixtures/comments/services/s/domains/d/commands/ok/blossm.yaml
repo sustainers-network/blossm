@@ -1,0 +1,45 @@
+name: ok
+domain: d
+service: s
+
+# Asks for a principal.
+contexts:
+  - principal
+
+# One field.
+payload:
+  a: string
+
+dependencies:
+  "some-package": "*"
+
+devDependencies:
+  "mocha": "*"
+
+# What the build runs.
+testing:
+  # Payloads for validation.
+  validate:
+    # Each must pass.
+    ok:
+      # A string.
+      - a: some
+    # Each must fail.
+    bad:
+      # A number.
+      - a: 3
+  # Each must come out as given.
+  normalize:
+    # Kept.
+    - payload:
+        a: some
+      normalized:
+        a: some
+  # Posts, in order.
+  steps:
+    # Accepted.
+    - payload:
+        a: some
+      code: 202
+
+procedure: command

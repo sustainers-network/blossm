@@ -1,0 +1,6 @@
+name: send
+domain: sms
+service: comms
+payload:
+  a: string
+procedure: command

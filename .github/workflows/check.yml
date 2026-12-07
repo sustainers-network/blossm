@@ -22,4 +22,5 @@ jobs:
       - run: yarn check-wiring
       - run: yarn check-imports
       - run: yarn check-behaviour
+      - run: yarn check-comments
       - run: yarn test-units
