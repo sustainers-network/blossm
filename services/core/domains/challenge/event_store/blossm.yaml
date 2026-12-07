@@ -53,9 +53,10 @@ testing:
   # order, reading the state after each. Each time the state must hold the
   # example's `result`, or its payload when it has no result. The first two also
   # feed its checks of streams, blocks, event numbers, repeated idempotency keys
-  # and unknown actions. Every schema field is sent a wrong value, in the first
-  # example that has the field or else in the first example, and must be
-  # refused.
+  # and unknown actions. Every schema field but `upgrade` and `events` is sent a
+  # wrong value, in the first example that has the field or else in the first
+  # example, and must be refused. Those two are typed `Object` and `[Object]`,
+  # which take any value, so the base test skips them.
   examples:
     # A challenge issued. Stored, and the state must then hold every field.
     - action: issue
