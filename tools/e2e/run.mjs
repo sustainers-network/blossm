@@ -20,7 +20,7 @@ const email = flag("email", process.env.E2E_EMAIL);
 const nodeNetwork = flag("node-network", process.env.E2E_NODE_NETWORK);
 const fresh = args.includes("--fresh") && args.splice(args.indexOf("--fresh"), 1);
 
-const dir = stateDir(network);
+const dir = stateDir(network, email);
 if (fresh) forget(dir);
 
 export class Waiting extends Error {}
@@ -33,6 +33,9 @@ const marks = {
   FAIL: paint(31, "✗"),
   wait: paint(33, "…"),
 };
+
+// Which directory an address's actors are in can't be read from its name.
+console.log(paint(2, `Actors kept in ${dir}`));
 
 const results = [];
 const world = {

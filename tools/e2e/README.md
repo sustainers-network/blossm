@@ -44,10 +44,22 @@ Run it with `node tools/e2e/run.mjs` to leave out yarn's own lines.
 
 ## What is kept between runs
 
-Each actor's cookies and notes are kept in `~/.blossm-e2e/<network>/`, readable
-only by you, so a signed-in actor needs no new code on the next run. They are
-session tokens for test accounts on that network: treat them as such. A key's
-secret is never kept.
+Each actor's cookies and notes are kept under `~/.blossm-e2e/<network>/`,
+readable only by you, so a signed-in actor needs no new code on the next run.
+They are session tokens for test accounts on that network: treat them as such.
+A key's secret is never kept.
+
+An account belongs to the inbox it was made with, and keeps its password for
+good. So the actors of each `--email` are kept apart, in a directory named by
+a hash of the address, never the address: going to another inbox and back
+finds each account's password where it was left. A run with no `--email`
+keeps its actors in `~/.blossm-e2e/<network>/` itself, and `--fresh` forgets
+only the actors of the address it is run with.
+
+Actors saved before this are in `~/.blossm-e2e/<network>/` itself. A run with
+`--email` no longer reads them. To keep an account's password, move its file
+into the directory that a run with that account's address names in its first
+line.
 
 The accounts, sessions, nodes and keys a run makes stay in the network. Each
 run adds one session per actor that starts one, and one key that it revokes.
