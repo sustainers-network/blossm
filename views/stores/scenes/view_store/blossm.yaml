@@ -1,0 +1,56 @@
+name: scenes
+
+# A row is a scene that is not deleted. It belongs to the scene's group, and
+# is only returned to a principal who is in that group: the store asks core
+# which groups the caller is in on every read.
+group: true
+
+one: false
+
+# What the scene is of. The scene's own root is the row's id.
+schema:
+  subject:
+    root: String
+    domain: String
+    service: String
+    network: String
+
+# The index on a row's groups is made by the store itself.
+indexes: []
+sorts: []
+
+testing:
+  examples:
+    - update:
+        subject:
+          root: some-node-root
+          domain: node
+          service: system
+          network: local.network
+      get:
+        body:
+          subject:
+            root: some-node-root
+            domain: node
+            service: system
+            network: local.network
+    - update:
+        subject:
+          root: some-other-node-root
+          domain: node
+          service: system
+          network: local.network
+      get:
+        body:
+          subject:
+            root: some-other-node-root
+            domain: node
+            service: system
+            network: local.network
+
+#don't change
+procedure: view-store
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-scenes-view-store@blossm-network-development.iam.gserviceaccount.com

@@ -32,10 +32,12 @@ const REPO = fileURLToPath(new URL("..", import.meta.url));
 // kind to an earlier or the same one, which `order` asserts. Deploying kind by
 // kind also puts the stores, facts and commands a gateway's suite signs in
 // with ahead of every gateway, without repeating the CLI's list of them.
+// A view store whose rows belong to groups asks a fact which groups a caller
+// is in, so facts come before view stores.
 const KINDS = [
   "event-store",
-  "view-store",
   "fact",
+  "view-store",
   "command",
   "projection",
   "view-composite",

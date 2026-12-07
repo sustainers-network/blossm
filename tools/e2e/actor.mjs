@@ -106,11 +106,12 @@ export const actor = (name, { network, dir, fetchFn = fetch } = {}) => {
         },
         auth,
       }),
-    // context is the one the views are scoped by, as in "session".
+    // context is the one the views are scoped by, as in "session". Views shown
+    // by the caller's groups have none.
     view: (context, name, { query, auth } = {}) =>
       call(
         "GET",
-        `v.${context}`,
+        context ? `v.${context}` : "v",
         `/${name}${query ? `?${new URLSearchParams(query)}` : ""}`,
         { auth }
       ),
