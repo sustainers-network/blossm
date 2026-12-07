@@ -24,9 +24,10 @@ testing:
 
   # Requests the build sends to the running fact, in order. `pre` first writes
   # the listed events to their stores. `root` goes in the path and `query` and
-  # `context` in the query string. `response` expects 200 and a body holding at
-  # least what is listed; `code` alone expects that status. A context named
-  # under `contexts` is sent with a placeholder value unless the step gives it.
+  # `context` in the query string. `code` is the status expected, 200 when none
+  # is stated. `response` expects a body holding at least what is listed. A
+  # context named under `contexts` is sent with a placeholder value unless the
+  # step gives it.
   steps:
     # A principal with two roles in one group gets that group once.
     - pre:
