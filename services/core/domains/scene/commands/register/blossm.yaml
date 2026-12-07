@@ -2,6 +2,17 @@ name: register
 domain: scene
 service: core
 
+# The events this command also runs on. A request saves the scene's `register`
+# event, and the command is then run for that event to give the founder their
+# roles, the group its first admin and network, and a session with no principal
+# the founder's: by the request itself before it answers, and by the event's
+# notice, pushed until that work is stored as done.
+events:
+  - domain: scene
+    service: core
+    actions:
+      - register
+
 # The fields a payload may hold and the type of each. The command refuses a
 # payload that breaks this (409) before its handler runs. `is: $network` asks
 # that the value be the network in the caller's context.
@@ -18,14 +29,13 @@ payload:
 dependencies:
   "@blossm/uuid": "*"
   "@blossm/errors": "*"
-  # The scene's numbered event is written before the others are queued.
-  "@blossm/command": ">=0.0.338"
 
 devDependencies:
   "mocha": "^11.6.0"
   "chai": "^5.2.0"
   "sinon": "^21.0.0"
   "sinon-chai": "^4.0.0"
+  "@blossm/command-post": ">=0.0.315"
 
 # What the build runs against this command before deploying it.
 testing:
@@ -107,9 +117,15 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
-    # The real session upgrade command, called to give the session its principal
-    # and scene.
+    # The real session upgrade command, called to write the founder's principal
+    # to a session that has none.
     - name: upgrade
+      domain: session
+      procedure: command
+      service: core
+    # The real session access command, called for that session's token once
+    # the scene is finished.
+    - name: access
       domain: session
       procedure: command
       service: core
@@ -127,10 +143,17 @@ testing:
   # sent as the claims of the caller's token. `tokens` is held against the
   # body's `_tokens` as `response` is against the body. `code` is the status
   # expected. A `response` must be held in the body; a key with no value only
-  # has to be there.
+  # has to be there. `options` is passed to the command beside the payload. A
+  # step with an `event` is no post: it saves that event to its store and
+  # pushes its notice to the command as Pub/Sub does, once, once more, then
+  # twice at the same time. Each must be answered `code`, and none after the
+  # first may add an event to any store. The work is then run again with its
+  # stored completion hidden, and must write nothing new.
   steps:
     # A session with no principal registers a scene: 202, with a receipt naming
-    # a new principal and the scene, a context and tokens.
+    # a new principal and the scene, a context and tokens. The answer comes
+    # after the scene, the founder's roles, the group's first entries, the
+    # session's upgrade and `complete` are written.
     - pre:
         # The session that registers.
         - domain: session
@@ -163,6 +186,45 @@ testing:
             service:
             network:
           scene:
+            root:
+            service:
+            network:
+        context:
+      tokens:
+        - network:
+          type: access
+          value:
+      code: 202
+    # The same session asks again with the token it had before, which names no
+    # principal, as a caller that never got its answer does: 202 with the same
+    # receipt, a context and tokens again.
+    - payload:
+        subject:
+          root: some-root
+          domain: some-domain
+          service: some-service
+          network: some.network
+      context:
+        network: some.network
+        session:
+          root: some-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000
+      response:
+        receipt:
+          principal:
+            root:
+            service:
+            network:
+          scene:
+            root:
+            service:
+            network:
+          group:
             root:
             service:
             network:
@@ -232,9 +294,9 @@ testing:
             root:
             service:
             network:
-      # The founding entries are written again, in case one was lost.
       code: 202
-    # A subject has one scene: anyone else is refused.
+    # A subject has one scene: another principal on another session is
+    # refused.
     - payload:
         subject:
           root: some-second-root
@@ -244,7 +306,7 @@ testing:
       context:
         network: some.network
         session:
-          root: some-session-root
+          root: some-other-session-root
           service: some-session-service
           network: some.session-network
         principal:
@@ -279,6 +341,86 @@ testing:
         aud: some-aud
         exp: 9999-12-31T00:00:00.000
       code: 400
+    # A scene registered as a step of another command's work: 202 with the
+    # receipt and the new principal, and no context or tokens.
+    - pre:
+        # The session that registers.
+        - domain: session
+          service: core
+          root: some-step-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      options:
+        completeOnly: true
+      payload:
+        subject:
+          root: some-step-root
+          domain: some-domain
+          service: some-service
+          network: some.network
+      context:
+        network: some.network
+        session:
+          root: some-step-session-root
+          service: some-session-service
+          network: some.session-network
+      response:
+        receipt:
+          principal:
+            root:
+            service:
+            network:
+          scene:
+            root:
+            service:
+            network:
+          group:
+            root:
+            service:
+            network:
+      code: 202
+    # A saved `register` event whose request never finished the work: 204 once
+    # the founder's roles, the group's first entries, the session's upgrade and
+    # `complete` are stored. No token is signed: nobody is waiting for one.
+    - pre:
+        # The session the scene was registered from.
+        - domain: session
+          service: core
+          root: some-pushed-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      event:
+        action: register
+        domain: scene
+        service: core
+      root: some-pushed-scene-root
+      payload:
+        subject:
+          root: some-pushed-root
+          domain: some-domain
+          service: some-service
+          network: some.network
+        group:
+          root: some-pushed-group-root
+          service: core
+          network: some.network
+        principal:
+          root: some-pushed-principal-root
+          service: core
+          network: some.network
+        foundingNetwork: some.network
+        initiator: some-session-hash
+      context:
+        network: some.network
+        session:
+          root: some-pushed-session-root
+          service: some-session-service
+          network: some.session-network
+      code: 204
 
 #don't change
 procedure: command
