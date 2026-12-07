@@ -22,10 +22,12 @@ export default async ({ payload, context, aggregateFn }) => {
 
   return {
     events: [
-      // Delete the scene.
+      // Delete the scene. Numbered, so it is written before the command
+      // answers.
       {
         root: payload.scene.root,
         action: "delete",
+        correctNumber: sceneAggregate.lastEventNumber + 1,
         payload: { deleted: deps.stringDate() },
       },
     ],

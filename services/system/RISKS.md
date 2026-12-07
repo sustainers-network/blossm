@@ -62,15 +62,27 @@ it is closed.
   keeps a node's connection token per network, not per key, so it can go on
   presenting the old key's token until that copy expires.
 
-- **A key's secret is answered before the key is written.** `key.create`
-  queues the key and its principal's roles, none of them numbered. A key used
-  in the moment after is not found yet. If one of those events were lost after
-  its retries, the caller would hold a secret for a key that does not exist,
-  or a key with no roles: make another key.
+- **A lost answer to `key.create` costs that one key.** The key, its
+  principal's roles and `complete` are written before the secret is answered,
+  and the secret is kept nowhere: only its hash is stored, and it is in no
+  event, step, log or error. So if the answer does not reach the caller, or
+  the request stops after the key is written, the key exists with its roles
+  (the event's notice finishes them) and nobody can ever use it. Nothing
+  answers a secret twice. The caller makes another key. Keeping a secret to
+  hand out again would mean storing something as good as the credential,
+  which this network does not do.
+- **A key nobody holds the secret of stays.** Nothing lists a node's keys or
+  removes one, and revoking needs the key's root, which was in the lost
+  answer. Such a key opens nothing without its secret.
+- **A key's setup that keeps failing ends in the dead letters.** After about
+  20 failed notices the `create` event's notice is moved to
+  `event-dead-letters`, where nothing alerts anyone. That key keeps a
+  principal with no roles or no `complete`, and no secret was answered for
+  it.
 - **Sending `key.create` or `connection.open` again makes another.** Each call
   makes a new key or a new connection token, whatever idempotency value is
   sent. A caller who never got its answer and asks again leaves an unused key
-  behind, to be revoked.
+  behind, which nobody can use.
 
 ## Node
 

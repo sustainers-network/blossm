@@ -9,6 +9,9 @@ isPublic: false
 # any other.
 actions:
   - create
+  # Written once the key's principal has its roles and subject. `key.create`
+  # answers the secret only after it.
+  - complete
   - revoke
 
 # The fields a state can hold and the type of each. The store refuses an event
@@ -29,7 +32,17 @@ schema:
     name: String
     service: String
     network: String
+  # The hash of the secret. The secret itself is never written anywhere.
   secret: String
+  # The role ids asked for, which the key's principal is given over the node.
+  roles:
+    - String
+  # Set by `complete`: the hash of the `create` event it finished, and the key.
+  source: String
+  key:
+    root: String
+    service: String
+    network: String
   revoked: Date
 
 # What the build runs against this store before deploying it.
@@ -63,6 +76,8 @@ testing:
           service: some-principal-service
           network: some.principal-network
         secret: some-secret
+        roles:
+          - NodeNetwork
     # A second creation to the same root. The state must hold every field.
     - action: create
       payload:
@@ -82,6 +97,19 @@ testing:
           service: some-other-principal-service
           network: some.other-principal-network
         secret: some-other-secret
+    # The key's setup finished, third in order. The state must hold the source
+    # event's hash, the key and the principal.
+    - action: complete
+      payload:
+        source: some-event-hash
+        key:
+          root: some-key-root
+          service: some-key-service
+          network: some.key-network
+        principal:
+          root: some-other-principal-root
+          service: some-other-principal-service
+          network: some.other-principal-network
 
   # Unit cases for handlers.js. Each example calls the handler of its `action`
   # with `state` (empty when left out) and `payload`. The answer must equal
@@ -141,6 +169,31 @@ testing:
               service: some-other-principal-service
               network: some.other-principal-network
             secret: some-other-secret
+    - action: complete
+      examples:
+        # A setup finished: the source and the key are added, and the name,
+        # secret and roles are kept.
+        - state:
+            name: some-name
+            secret: some-secret
+            roles:
+              - NodeNetwork
+          payload:
+            source: some-event-hash
+            key:
+              root: some-key-root
+              service: some-key-service
+              network: some.key-network
+          result:
+            name: some-name
+            secret: some-secret
+            roles:
+              - NodeNetwork
+            source: some-event-hash
+            key:
+              root: some-key-root
+              service: some-key-service
+              network: some.key-network
     - action: revoke
       examples:
         # A revocation: the time is added and the name and secret are kept.

@@ -78,18 +78,18 @@
     "@blossm/step-key" "^0.0.2"
     "@blossm/uuid" "^0.0.11"
 
-"@blossm/command-post@>=0.0.312":
-  version "0.0.312"
-  resolved "https://registry.yarnpkg.com/@blossm/command-post/-/command-post-0.0.312.tgz#da4ac95faf274638dc08b8bfcc1e5ae9694c4427"
-  integrity sha512-cLCXYhFG1j7AQGH8tVVIFMrZOrkEKBnbgpe4hfIz8ExvdKIeZ5a7Su9SrdnPcItwnChvWWepsCQeuS6miSNN0w==
+"@blossm/command-post@>=0.0.315":
+  version "0.0.315"
+  resolved "https://registry.yarnpkg.com/@blossm/command-post/-/command-post-0.0.315.tgz#d6edb8dc8a319620bb0ae0f8d0f4dfe5a9b1866f"
+  integrity sha512-gsv/hL68NEdqMjOV8tolqfD3zQI8X5EnXGjif2qK5Tzq+NQnpnXjvw5uQV0o39TZjrCjxP7ZbDmXcLvkf7EwHg==
   dependencies:
-    "@blossm/create-event" "^0.0.56"
+    "@blossm/create-event" "^0.0.57"
     "@blossm/datetime" "^0.0.19"
     "@blossm/errors" "^0.0.41"
     "@blossm/event-outcome-consts" "^0.0.2"
-    "@blossm/event-store-rpc" "^0.0.312"
+    "@blossm/event-store-rpc" "^0.0.315"
     "@blossm/rpc-delivery-consts" "^0.0.2"
-    "@blossm/uuid" "^0.0.10"
+    "@blossm/uuid" "^0.0.11"
 
 "@blossm/command-rpc@^0.0.312":
   version "0.0.312"
@@ -115,15 +115,6 @@
   integrity sha512-0c9rmTcwAxwSkKqbLTYnGAQ8dxW593kjBvqG0VafJ6i3mIsJTpSo4S0bw+szWpwQKyK4RyYNUX5A2Nf2808qzQ==
   dependencies:
     fast-json-stable-stringify "2.1.0"
-
-"@blossm/create-event@^0.0.56":
-  version "0.0.56"
-  resolved "https://registry.yarnpkg.com/@blossm/create-event/-/create-event-0.0.56.tgz#123bc939846d5bf9bed1a39c1fce651394d9a239"
-  integrity sha512-ny8SL5kVU05AAj9Mb2A63S465P/+4PPTI3uHaLD3Fa5rQ/iqpXTbXUmNuvAHFM4K/wr7+BXsNXypN+5dVihX3A==
-  dependencies:
-    "@blossm/cononical-string" "^0.0.10"
-    "@blossm/datetime" "^0.0.19"
-    "@blossm/uuid" "^0.0.10"
 
 "@blossm/create-event@^0.0.57":
   version "0.0.57"
@@ -192,13 +183,13 @@
   resolved "https://registry.yarnpkg.com/@blossm/event-outcome-consts/-/event-outcome-consts-0.0.2.tgz#24e5061b4133732c1b924c6447eb2061ee857a5f"
   integrity sha512-NFvO/E5hVg71HHmE/p8AhP7L6Zt9lSxthWHUwMtErQVOTYfW+AXLO8Lhp+jEidB1XQhYkEO5GqxLmRzHx34nCA==
 
-"@blossm/event-store-rpc@^0.0.312":
-  version "0.0.312"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-rpc/-/event-store-rpc-0.0.312.tgz#03371cf10bc339dc8bd75e0bf15bde33b6ecc27c"
-  integrity sha512-iArIrcBpVHuvfpaw6TiywSLAYJvgTwWEY43v0SwRN4wDNR5Av74fC+3+tI6K2MDbYk+f/4fKRkyobhMqdwMXzg==
+"@blossm/event-store-rpc@^0.0.315":
+  version "0.0.315"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-rpc/-/event-store-rpc-0.0.315.tgz#2c40e4a68f3bd83700f2a3d80d5988718043cbf6"
+  integrity sha512-sK3bzVgJj99EzPpnSjM30PwLuPsc7fSDiTiYRNjZpUz/cv+Lj2FxKi3VniKRjexshFQBKhpEF4TVYnHGcCRUhw==
   dependencies:
     "@blossm/request" "^0.0.70"
-    "@blossm/rpc" "^0.0.270"
+    "@blossm/rpc" "^0.0.272"
 
 "@blossm/execute-cli-template@^0.0.81":
   version "0.0.81"
@@ -432,23 +423,6 @@
   resolved "https://registry.npmjs.org/@blossm/rpc-delivery-consts/-/rpc-delivery-consts-0.0.2.tgz#27c8ec78daac5e754155b6c992200ba5d619c0e7"
   integrity sha512-KVUHse5OLRC3c6MrxrlOBN52VC6onWcU9Jc1ykhPA9r6n/D6MEDQfJRAumGLPntpgZUC95oANUr1ogIqnYZBFg==
 
-"@blossm/rpc@^0.0.270":
-  version "0.0.270"
-  resolved "https://registry.npmjs.org/@blossm/rpc/-/rpc-0.0.270.tgz#b5f0d66ac9a741618085f506725532a048a004de"
-  integrity sha512-mo3iPz/ELMkGrriLzuwpw1YGja8M3RO9PkqyMVTn3kXmCdYYchUsDlG+j19hKNxyQhVUSHK5NTEK4tH0ItMBCg==
-  dependencies:
-    "@blossm/enqueue-operation" "^0.0.12"
-    "@blossm/errors" "^0.0.41"
-    "@blossm/logger" "^0.0.14"
-    "@blossm/network-token" "^0.0.11"
-    "@blossm/network-url" "^0.0.8"
-    "@blossm/operation-hash" "^0.0.18"
-    "@blossm/operation-short-name" "^0.0.2"
-    "@blossm/operation-token" "^0.0.22"
-    "@blossm/operation-url" "^0.0.24"
-    "@blossm/request" "^0.0.70"
-    "@blossm/rpc-delivery-consts" "^0.0.2"
-
 "@blossm/rpc@^0.0.272":
   version "0.0.272"
   resolved "https://registry.yarnpkg.com/@blossm/rpc/-/rpc-0.0.272.tgz#0a646ccb7ee2e251f4c4c36dc5c2e09218404795"
@@ -511,13 +485,6 @@
   integrity sha512-rJUar3Ze0DgYA21Sa/XEHD5CmrzHgexqBgHbNGihjGl9AemGE73u8poycPSI6HM/Ctl42riryTB4uf/uhtVH8w==
   dependencies:
     is-uuid "^1.0.2"
-
-"@blossm/uuid@^0.0.10":
-  version "0.0.10"
-  resolved "https://registry.npmjs.org/@blossm/uuid/-/uuid-0.0.10.tgz#42e2fffafa8ab718fcc9e3bb0e3dba7ea68ea367"
-  integrity sha512-ILSnfxtuYF/hiVDljOX1ygvUhnGieaH5CnvpJpvyYsdasc2WOnbwq9/nO+cJGas/MTl4XQMWQD/1ZKz5OZQGaQ==
-  dependencies:
-    uuid "^11.1.1"
 
 "@blossm/uuid@^0.0.11":
   version "0.0.11"
@@ -5108,11 +5075,6 @@ util-deprecate@^1.0.1, util-deprecate@~1.0.1:
   version "1.0.2"
   resolved "https://registry.yarnpkg.com/util-deprecate/-/util-deprecate-1.0.2.tgz#450d4dc9fa70de732762fbd2d4a28981419a0ccf"
   integrity sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==
-
-uuid@^11.1.1:
-  version "11.1.1"
-  resolved "https://registry.npmjs.org/uuid/-/uuid-11.1.1.tgz#f6d81d2e1c65d00762e5e29b16c5d2d995e208ad"
-  integrity sha512-vIYxrBCC/N/K+Js3qSN88go7kIfNPssr/hHCesKCQNAjmgvYS2oqr69kIufEG+O4+PfezOH4EbIeHCfFov8ZgQ==
 
 uuid@^14.0.0:
   version "14.0.3"

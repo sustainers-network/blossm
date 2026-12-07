@@ -70,14 +70,15 @@ export default async (world) => {
         name: `e2e-${Date.now()}`,
         roles: ["NodeNetwork"],
       }),
-      200,
       202
     );
     check(made.root && made.secret, "no key root and secret came back");
     key = made;
   });
 
-  await step("the key opens a connection", async () => {
+  // The very next request, with no waiting: the secret is only answered once
+  // the key and its principal's roles are written.
+  await step("the key opens a connection at once", async () => {
     const opened = expect(
       await alice.command(
         "connection.system",

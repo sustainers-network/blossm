@@ -10,6 +10,16 @@ contexts:
   # work while it is one.
   - group
 
+# The events this command also runs on. A request saves the key's `create`
+# event, and the command is then run for that event to give the key's principal
+# its roles: by the request itself before it answers, and by the event's
+# notice, pushed until that work is stored as done.
+events:
+  - domain: key
+    service: system
+    actions:
+      - create
+
 # The fields a payload may hold and the type of each. The command refuses a
 # payload that breaks this (409) before its handler runs. `in` lists the only
 # values a role may have.
@@ -32,6 +42,7 @@ devDependencies:
   "sinon": "^21.0.0"
   "sinon-chai": "^4.0.0"
   "chai-datetime": "^1.8.1"
+  "@blossm/command-post": ">=0.0.315"
 
 # What the build runs against this command before deploying it.
 testing:
@@ -90,10 +101,16 @@ testing:
   # stores. `pre` first writes the listed events to their stores. A context
   # named under `contexts` is sent with a placeholder unless the step gives it.
   # `code` is the status expected. A `response` must be held in the body; a key
-  # with no value only has to be there.
+  # with no value only has to be there. A step with an `event` is no post: it
+  # saves that event to its store and pushes its notice to the command as
+  # Pub/Sub does, once, once more, then twice at the same time. Each must be
+  # answered `code`, and none after the first may add an event to any store.
+  # The work is then run again with its stored completion hidden, and must
+  # write nothing new.
   steps:
     # A verified node makes a key: 202, with the key's root, its secret and a
-    # receipt naming the key.
+    # receipt naming the key. The answer comes after the key, its principal's
+    # roles and `complete` are written.
     - pre:
         # A registered node.
         - domain: node
@@ -164,6 +181,36 @@ testing:
           service: system
           network: sustainers.network
       code: 403
+    # A saved `create` event whose request never finished the work: 204 once
+    # the principal has its roles and subject and `complete` is stored on the
+    # key. The event holds the hash of a secret and never the secret, so
+    # nothing here can answer one.
+    - event:
+        action: create
+        domain: key
+        service: system
+      root: some-pushed-key-root
+      payload:
+        name: some name
+        network: some.node-network
+        principal:
+          root: some-pushed-key-principal-root
+          service: core
+          network: local.network
+        secret: some-hashed-secret
+        roles:
+          - NodeNetwork
+      context:
+        domain: node
+        group:
+          root: some-group-root
+          service: core
+          network: local.network
+        node:
+          root: some-node-root
+          service: system
+          network: sustainers.network
+      code: 204
 
 #don't change
 procedure: command

@@ -74,10 +74,6 @@ it is closed.
   commands act on the third. A new command that trusts another name a
   session can lack must add it to this check.
 
-- **A scene is deleted through a queue.** `scene.delete` answers before its
-  event is written, so the scene's tokens work for a moment longer, and if
-  the event were lost after its retries the scene would stay, with the caller
-  already told it was accepted. Deleting again writes it.
 - **A session with no principal is given one before its scene is written.**
   `scene.register` upgrades the session first. If the scene then fails to be
   written, the session's record names a principal the caller never got a token

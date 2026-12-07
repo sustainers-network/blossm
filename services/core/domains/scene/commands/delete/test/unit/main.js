@@ -1,12 +1,17 @@
 import * as chai from "chai";
 import sinonChai from "sinon-chai";
 import { restore, fake, useFakeTimers } from "sinon";
+import commandPost from "@blossm/command-post";
 
 import main from "../../main.js";
 import deps from "../../deps.js";
 
 chai.use(sinonChai);
 const { expect } = chai;
+
+process.env.DOMAIN = "scene";
+process.env.SERVICE = "core";
+process.env.NETWORK = "some.network";
 
 let clock;
 const service = "some-service";
@@ -21,7 +26,7 @@ const stores = ({ admins, deleted } = {}) =>
   fake(async (_root, { domain } = {}) =>
     domain == "group"
       ? admins && { state: { admins } }
-      : { state: { group, ...(deleted && { deleted }) } }
+      : { state: { group, ...(deleted && { deleted }) }, lastEventNumber: 4 }
   );
 const statusCode = async (admins) => {
   try {
@@ -49,6 +54,10 @@ describe("Command handler unit tests", () => {
         {
           root: scene.root,
           action: "delete",
+          // The number after the scene's last event: the store writes a
+          // numbered event before the command answers, so the 202 is only
+          // given for a delete that is committed.
+          correctNumber: 5,
           payload: { deleted: deps.stringDate() },
         },
       ],
@@ -58,6 +67,56 @@ describe("Command handler unit tests", () => {
       domain: "group",
       notFoundThrows: false,
     });
+  });
+  // The command as the runtime runs it for a request.
+  const post = async ({ aggregateFn, addFn = fake() }) => {
+    const order = [];
+    const none = () => fake();
+    const reply = (code) => {
+      order.push(code);
+      return res;
+    };
+    const res = { set: () => res, send: () => res, status: reply, sendStatus: reply };
+    await commandPost({
+      mainFn: main,
+      aggregateFn: () => aggregateFn,
+      addFn: async (write) => {
+        addFn(write);
+        order.push("written");
+      },
+      commandFn: none,
+      queryAggregatesFn: none,
+      readFactFn: none,
+      streamFactFn: none,
+      countFn: none,
+    })({ body: { payload: { scene }, context, headers: {} } }, res);
+    return order;
+  };
+  it("answers 202 only once the store has written the delete", async () => {
+    const addFn = fake();
+
+    const order = await post({
+      aggregateFn: stores({ admins: [principal.root] }),
+      addFn,
+    });
+
+    expect(order).to.deep.equal(["written", 202]);
+    // Sent to the store itself, with its number, and not to the queue.
+    const { domain, async, eventData } = addFn.firstCall.args[0];
+    expect({ domain, async }).to.deep.equal({ domain: "scene", async: false });
+    expect(eventData[0].number).to.equal(5);
+    expect(eventData[0].event.headers.action).to.equal("delete");
+  });
+  it("answers 204 and writes nothing for a scene whose delete is written", async () => {
+    const addFn = fake();
+
+    const order = await post({
+      aggregateFn: stores({ deleted: deps.stringDate() }),
+      addFn,
+    });
+
+    expect(order).to.deep.equal([204]);
+    expect(addFn).to.not.have.been.called;
   });
   it("should return nothing if the scene has already been deleted", async () => {
     expect(
