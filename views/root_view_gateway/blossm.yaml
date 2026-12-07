@@ -1,0 +1,19 @@
+# The URL of this gateway is v.[network]. It has no context: its views are
+# shown by the groups the caller is in, not by one thing the token names.
+#
+# A request must carry a valid token. No privilege is asked for: the view
+# store returns a row only to a principal in one of the row's groups.
+views:
+  - name: scenes
+    procedure: view-store
+    privileges: none
+
+# Allow access from origins other than your network.
+allow: []
+
+#don't change
+procedure: view-gateway
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-root-view-gateway@blossm-network-development.iam.gserviceaccount.com

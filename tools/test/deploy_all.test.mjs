@@ -236,3 +236,24 @@ test("deploys only the procedures named, in deploy order", () => {
     "d",
   ]);
 });
+
+test("a grouped view store waits for the fact it asks for groups", () => {
+  const groups = {
+    dir: "g",
+    config: {
+      procedure: "fact",
+      name: "groups",
+      domain: "principal",
+      service: "core",
+    },
+  };
+  const scenes = {
+    dir: "a",
+    config: { procedure: "view-store", name: "scenes", group: true },
+  };
+  assert.deepEqual(
+    order([scenes, groups]).map((p) => p.dir),
+    ["g", "a"]
+  );
+  assert.deepEqual(scenes.calls, [groups]);
+});

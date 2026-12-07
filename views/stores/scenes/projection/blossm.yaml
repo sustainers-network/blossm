@@ -1,0 +1,98 @@
+# The view store this projection fills. It has no context: a row is shown by
+# its groups, which the scene's register event adds.
+name: scenes
+
+events:
+  - domain: scene
+    service: core
+    actions:
+      - register
+      - delete
+
+testing:
+  handlers:
+    - event:
+        domain: scene
+        service: core
+      examples:
+        - action: register
+          id: some-scene-root
+          state:
+            subject:
+              root: some-node-root
+              domain: node
+              service: system
+              network: local.network
+            group:
+              root: some-group-root
+              service: core
+              network: local.network
+            founder: some-principal-root
+          result:
+            id: some-scene-root
+            update:
+              subject:
+                root: some-node-root
+                domain: node
+                service: system
+                network: local.network
+        - action: delete
+          id: some-scene-root
+          state:
+            subject:
+              root: some-node-root
+              domain: node
+              service: system
+              network: local.network
+            deleted: "2026-01-01T00:00:00.000Z"
+          result:
+            id: some-scene-root
+            del: true
+  steps:
+    # The group is the one the suite's stand-in says the reader is in.
+    - event:
+        action: register
+        domain: scene
+        service: core
+      root: some-scene-root
+      payload:
+        subject:
+          root: some-node-root
+          domain: node
+          service: system
+          network: local.network
+        group:
+          root: some-group-root
+          service: some-group-service
+          network: some-group-network
+        founder: some-principal-root
+      groupsAdded:
+        - root: some-group-root
+          service: some-group-service
+          network: some-group-network
+      result:
+        query: {}
+        values:
+          - body:
+              subject:
+                root: some-node-root
+                domain: node
+                service: system
+                network: local.network
+    - event:
+        action: delete
+        domain: scene
+        service: core
+      root: some-scene-root
+      payload:
+        deleted: "2026-01-01T00:00:00.000Z"
+      result:
+        query: {}
+        values: []
+
+#don't change
+procedure: projection
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-scenes-projection@blossm-network-development.iam.gserviceaccount.com
