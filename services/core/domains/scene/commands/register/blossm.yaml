@@ -178,7 +178,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000
+        exp: 9999-12-31T00:00:00.000Z
       response:
         receipt:
           principal:
@@ -213,7 +213,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000
+        exp: 9999-12-31T00:00:00.000Z
       response:
         receipt:
           principal:
@@ -255,7 +255,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000
+        exp: 9999-12-31T00:00:00.000Z
       response:
         receipt:
           scene:
@@ -283,7 +283,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000
+        exp: 9999-12-31T00:00:00.000Z
       response:
         receipt:
           scene:
@@ -316,7 +316,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000
+        exp: 9999-12-31T00:00:00.000Z
       code: 409
     # A subject whose domain is `key`, one of the names a scene's subject can't
     # have: 400.
@@ -339,7 +339,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000
+        exp: 9999-12-31T00:00:00.000Z
       code: 400
     # A scene registered as a step of another command's work: 202 with the
     # receipt and the new principal, and no context or tokens.
