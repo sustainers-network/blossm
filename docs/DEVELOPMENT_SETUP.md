@@ -664,7 +664,7 @@ signature: the `producer` key of each store, and `jwt/access`,
 for ROLE in roles/cloudkms.signer roles/cloudkms.viewer; do
   gcloud kms keys remove-iam-policy-binding access --keyring=jwt --location=global \
     --member=serviceAccount:blossm-session-upgrade@blossm-network-development.iam.gserviceaccount.com \
-    --role="$ROLE" --project=blossm-network-development
+    --role="$ROLE" --project=blossm-network-development --account="$OPERATOR"
 done
 
 # Rotate: add a version. It takes the key's default algorithm.
