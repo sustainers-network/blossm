@@ -29,7 +29,7 @@ What the views setup leaves open, so nobody has to rediscover it.
   in. If that fact is down or slow, the read fails; nothing is shown without
   the answer.
 - **Who sees a grouped row follows the events.** A row's groups come from the
-  groups its events add and remove. An event that leaves a group out hides
+  groups its events add and remove. An event that removes a group hides
   the row from that group, and one that adds a group by mistake shows it to
   that group. Nothing else checks it.
 - **Pushed updates are not guaranteed.** After a view is written, its update
