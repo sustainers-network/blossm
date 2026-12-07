@@ -59,9 +59,17 @@ runtimeServiceAccounts:
 
 # Granted to the runtime identity by the deployment.
 keys:
+  # The command only decrypts.
   - ring: email
     name: address
     use: decrypt
+  # For the build: its suite encrypts the delivery of the `issue` event it
+  # saves (`type: encrypt` above), as the build identity, which is granted
+  # exactly the uses listed here. A use cannot be given to the build alone, so
+  # the running command can encrypt with the key too.
+  - ring: email
+    name: address
+    use: encrypt
   - ring: secrets-bucket
     name: railgun-authenticator-password
     use: decrypt

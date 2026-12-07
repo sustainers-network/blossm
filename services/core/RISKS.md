@@ -119,7 +119,10 @@ it is closed.
   code, encrypted with the `email/address` key. Whoever can read the challenge
   store and decrypt with that key can read old codes and who they were sent
   to. `challenge.issue` and `session.save` can only encrypt with the key; the
-  email command is the one procedure granted decryption.
+  email command is the one procedure granted decryption. It is granted
+  encryption too, which it does not use: its build encrypts a test delivery
+  as the build identity, and a key's use cannot be declared for the build
+  alone.
 
 ## Account
 
