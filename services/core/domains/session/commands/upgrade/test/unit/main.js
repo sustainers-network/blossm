@@ -1,401 +1,243 @@
 import * as chai from "chai";
-import chaiDateTime from "chai-datetime";
 import sinonChai from "sinon-chai";
-import { restore, replace, fake, match, useFakeTimers } from "sinon";
+import { restore, fake, stub } from "sinon";
+
+import commandPost from "@blossm/command-post";
 
 import main from "../../main.js";
 import deps from "../../deps.js";
 
-chai.use(chaiDateTime);
 chai.use(sinonChai);
 const { expect } = chai;
 
-let clock;
-const now = new Date();
-
-const principalRoot = "some-principal-root";
-const principalService = "some-principal-service";
-const principalNetwork = "some-principal-network";
-
 const payload = {
   principal: {
-    root: principalRoot,
-    service: principalService,
-    network: principalNetwork,
+    root: "some-principal-root",
+    service: "some-principal-service",
+    network: "some-principal-network",
   },
 };
 
-const token = "some-token";
-const project = "some-projectl";
 const root = "some-root";
-const contextSessionService = "some-context-session-service";
-const contextSessionNetwork = "some-context-session-network";
 const context = {
+  some: "context",
   session: {
     root,
-    service: contextSessionService,
-    network: contextSessionNetwork,
+    service: "some-context-session-service",
+    network: "some-context-session-network",
   },
 };
-const service = "some-service";
-const network = "some-network";
 
-const iss = "some-iss";
-const aud = "some-aud";
-const sub = "some-sub";
-const exp = deps.stringFromDate(new Date(deps.fineTimestamp() + 300));
-const claims = {
-  iss,
-  aud,
-  sub,
-  exp,
+process.env.DOMAIN = "session";
+process.env.SERVICE = "some-service";
+process.env.NETWORK = "some-network";
+
+const stale = () =>
+  Object.assign(new Error("Event number incorrect."), { statusCode: 412 });
+
+const thrownBy = async (fn) => {
+  try {
+    await fn();
+  } catch (e) {
+    return e;
+  }
 };
 
-process.env.GCP_PROJECT = project;
-process.env.SERVICE = service;
-process.env.NETWORK = network;
-
 describe("Command handler unit tests", () => {
-  beforeEach(() => {
-    clock = useFakeTimers(now.getTime());
-  });
   afterEach(() => {
-    clock.restore();
     restore();
   });
-  it("should return successfully with sub in claims and principal in payload", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
-
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
-
-    const aggregateFake = fake.returns({
-      lastEventNumber: 4,
-      state: { upgraded: false },
-    });
+  it("should write the upgrade at the session's next number and answer the new context, with no token", async () => {
+    const aggregateFake = fake.returns({ lastEventNumber: 4, state: {} });
+    const logEventsFnFake = fake.resolves();
 
     const result = await main({
       payload,
       context,
-      claims,
       aggregateFn: aggregateFake,
+      logEventsFn: logEventsFnFake,
     });
 
+    expect(aggregateFake).to.have.been.calledOnceWith(root);
+    expect(logEventsFnFake).to.have.been.calledOnceWith([
+      { root, action: "upgrade", correctNumber: 5, payload },
+    ]);
+    // The context, and nothing to sign with or to hand out.
     expect(result).to.deep.equal({
-      events: [
-        {
-          action: "upgrade",
-          correctNumber: 5,
-          payload: {
-            principal: {
-              root: principalRoot,
-              service: principalService,
-              network: principalNetwork,
-            },
-          },
-          root,
-        },
-      ],
-      response: {
-        context: {
-          ...context,
-          principal: {
-            root: principalRoot,
-            service: principalService,
-            network: principalNetwork,
-          },
-        },
-      },
-      tokens: [{ network, type: "access", value: token }],
+      response: { context: { ...context, ...payload } },
+      statusCode: 202,
     });
-    expect(aggregateFake).to.have.been.calledWith(root);
-    expect(createJwtFake).to.have.been.calledWith({
-      options: {
-        issuer: iss,
-        subject: sub,
-        audience: aud,
-        expiresIn: Date.parse(exp) - deps.fineTimestamp(),
-      },
-      payload: {
-        context: {
-          ...context,
-          principal: {
-            root: principalRoot,
-            service: principalService,
-            network: principalNetwork,
-          },
-        },
-      },
-      keyId: "some-key-version",
-      signFn: match(
-        (fn) =>
-          fn == signFake &&
-          signerFake.calledWith({
-            ring: "jwt",
-            key: "access",
-            location: "global",
-            project,
-          }),
-      ),
-    });
-  });
-  it("should return successfully with sub in claims, no principal in payload", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
-
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
-
-    const aggregateFake = fake.returns({
-      lastEventNumber: 4,
-      state: { upgraded: false },
-    });
-
-    const result = await main({
-      payload: { a: 1 },
-      context,
-      claims,
-      aggregateFn: aggregateFake,
-    });
-
-    expect(result).to.deep.equal({
-      events: [
-        {
-          action: "upgrade",
-          correctNumber: 5,
-          payload: {
-            a: 1,
-          },
-          root,
-        },
-      ],
-      response: {
-        context: {
-          ...context,
-          a: 1,
-        },
-      },
-      tokens: [{ network, type: "access", value: token }],
-    });
-    expect(aggregateFake).to.have.been.calledWith(root);
-    expect(createJwtFake).to.have.been.calledWith({
-      options: {
-        issuer: iss,
-        subject: sub,
-        audience: aud,
-        expiresIn: Date.parse(exp) - deps.fineTimestamp(),
-      },
-      payload: {
-        context: {
-          ...context,
-          a: 1,
-        },
-      },
-      keyId: "some-key-version",
-      signFn: match(
-        (fn) =>
-          fn == signFake &&
-          signerFake.calledWith({
-            ring: "jwt",
-            key: "access",
-            location: "global",
-            project,
-          }),
-      ),
-    });
-  });
-  it("should return successfully with no sub in claims, network in context", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
-
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
-
-    const aggregateFake = fake.returns({
-      lastEventNumber: 4,
-      state: { upgraded: false },
-    });
-
-    const contextNetwork = "some-context-network";
-    const result = await main({
-      payload,
-      context: { ...context, network: contextNetwork },
-      claims: {
-        iss,
-        aud,
-        exp,
-      },
-      aggregateFn: aggregateFake,
-    });
-
-    expect(result).to.deep.equal({
-      events: [
-        {
-          action: "upgrade",
-          correctNumber: 5,
-          payload: {
-            principal: {
-              root: principalRoot,
-              service: principalService,
-              network: principalNetwork,
-            },
-          },
-          root,
-        },
-      ],
-      response: {
-        context: {
-          ...context,
-          network: contextNetwork,
-          principal: {
-            root: principalRoot,
-            service: principalService,
-            network: principalNetwork,
-          },
-        },
-      },
-      tokens: [{ network: contextNetwork, type: "access", value: token }],
-    });
-    expect(aggregateFake).to.have.been.calledWith(root);
-    expect(createJwtFake).to.have.been.calledWith({
-      options: {
-        issuer: iss,
-        subject: principalRoot,
-        audience: aud,
-        expiresIn: Date.parse(exp) - deps.fineTimestamp(),
-      },
-      payload: {
-        context: {
-          ...context,
-          network: contextNetwork,
-          principal: {
-            root: principalRoot,
-            service: principalService,
-            network: principalNetwork,
-          },
-        },
-      },
-      keyId: "some-key-version",
-      signFn: match(
-        (fn) =>
-          fn == signFake &&
-          signerFake.calledWith({
-            ring: "jwt",
-            key: "access",
-            location: "global",
-            project,
-          }),
-      ),
-    });
+    expect(Object.keys(deps)).to.deep.equal(["badRequestError"]);
   });
   it("should return empty if payload is empty", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
+    const aggregateFake = fake();
 
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
-
-    const aggregateFake = fake.returns({
-      lastEventNumber: 4,
-      state: { terminated: deps.stringDate() },
-    });
-
-    const response = await main({
+    const result = await main({
       payload: {},
       context,
       aggregateFn: aggregateFake,
     });
-    expect(response).to.deep.equal();
+
+    expect(result).to.be.undefined;
+    expect(aggregateFake).to.not.have.been.called;
   });
   it("should throw correctly if session terminated", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
+    const logEventsFnFake = fake();
 
-    const createJwtFake = fake.returns(token);
-    replace(deps, "createJwt", createJwtFake);
-
-    const aggregateFake = fake.returns({
-      lastEventNumber: 4,
-      state: { terminated: deps.stringDate() },
-    });
-
-    const error = "some-error";
-    const messageFake = fake.returns(error);
-    replace(deps, "badRequestError", {
-      message: messageFake,
-    });
-
-    try {
-      await main({
+    const error = await thrownBy(() =>
+      main({
         payload,
         context,
-        aggregateFn: aggregateFake,
-      });
-      //shouldn't get called
-      expect(2).to.equal(3);
-    } catch (e) {
-      expect(messageFake).to.have.been.calledWith(
-        "This session is terminated."
-      );
-      expect(e).to.equal(error);
-    }
+        aggregateFn: fake.returns({ state: { terminated: "some-date" } }),
+        logEventsFn: logEventsFnFake,
+      })
+    );
+
+    expect(error.statusCode).to.equal(400);
+    expect(error.message).to.equal("This session is terminated.");
+    expect(logEventsFnFake).to.not.have.been.called;
+  });
+  it("should read the session again once when its number was taken", async () => {
+    const aggregateFake = stub()
+      .onFirstCall()
+      .returns({ lastEventNumber: 4, state: {} })
+      .onSecondCall()
+      .returns({ lastEventNumber: 5, state: {} });
+    const logEventsFnFake = stub()
+      .onFirstCall()
+      .rejects(stale())
+      .onSecondCall()
+      .resolves();
+
+    const result = await main({
+      payload,
+      context,
+      aggregateFn: aggregateFake,
+      logEventsFn: logEventsFnFake,
+    });
+
+    expect(logEventsFnFake.secondCall.args[0][0].correctNumber).to.equal(6);
+    expect(result.response.context).to.deep.equal({ ...context, ...payload });
+  });
+  it("should refuse a session that was terminated while its number was taken", async () => {
+    const error = await thrownBy(() =>
+      main({
+        payload,
+        context,
+        aggregateFn: stub()
+          .onFirstCall()
+          .returns({ lastEventNumber: 4, state: {} })
+          .onSecondCall()
+          .returns({ lastEventNumber: 5, state: { terminated: "some-date" } }),
+        logEventsFn: fake.rejects(stale()),
+      })
+    );
+
+    expect(error.statusCode).to.equal(400);
+  });
+  it("should pass on a second refused number, and any other failure at once", async () => {
+    const twice = fake.rejects(stale());
+    const aggregateFake = fake.returns({ lastEventNumber: 4, state: {} });
+    const refused = await thrownBy(() =>
+      main({ payload, context, aggregateFn: aggregateFake, logEventsFn: twice })
+    );
+    expect(refused.statusCode).to.equal(412);
+    expect(twice).to.have.been.calledTwice;
+
+    const failure = new Error("the store was not reached");
+    const once = fake.rejects(failure);
+    expect(
+      await thrownBy(() =>
+        main({ payload, context, aggregateFn: aggregateFake, logEventsFn: once })
+      )
+    ).to.equal(failure);
+    expect(once).to.have.been.calledOnce;
   });
 
-  it("should throw correctly", async () => {
-    const signature = "some-signature";
-    const signFake = fake.returns(signature);
-    const signerFake = fake.resolves({
-      keyId: "some-key-version",
-      signFn: signFake,
-    });
-    replace(deps, "signer", signerFake);
-
-    const errorMessage = "some-error";
-    const createJwtFake = fake.rejects(errorMessage);
-    replace(deps, "createJwt", createJwtFake);
-
-    const aggregateFake = fake.returns({
-      lastEventNumber: 4,
-      state: { upgraded: false },
-    });
-
-    try {
-      await main({
-        payload,
-        context,
-        claims,
-        aggregateFn: aggregateFake,
+  // The command as the runtime runs it, over a store that numbers the
+  // session's events and drops one whose idempotency key it already holds.
+  describe("run by the runtime", () => {
+    const runtime = () => {
+      const written = [{ payload: {} }];
+      const none = () => () => undefined;
+      const handler = commandPost({
+        mainFn: main,
+        aggregateFn: () => async () => ({
+          lastEventNumber: written.length - 1,
+          state: Object.assign({}, ...written.map((e) => e.payload)),
+        }),
+        commandFn: none,
+        queryAggregatesFn: none,
+        readFactFn: none,
+        streamFactFn: none,
+        countFn: none,
+        addFn: async ({ eventData }) => {
+          // As the store does: look for the key, then check the number.
+          const known = eventData.map(({ event }) =>
+            written.some(
+              (e) => e.headers?.idempotency == event.headers.idempotency
+            )
+          );
+          await Promise.resolve();
+          for (const [index, { event, number }] of eventData.entries()) {
+            if (known[index]) continue;
+            if (number != written.length) throw stale();
+            written.push(event);
+          }
+          return {
+            body: {
+              outcomes: known.map((is) => (is ? "duplicate" : "committed")),
+            },
+          };
+        },
       });
-      //shouldn't get called
-      expect(2).to.equal(3);
-    } catch (e) {
-      expect(e.message).to.equal(errorMessage);
-    }
+      const send = async (idempotency) => {
+        const reply = {};
+        const res = {
+          set: () => res,
+          status: (status) => ((reply.status = status), res),
+          send: (body) => (reply.body = body),
+        };
+        await handler(
+          { body: { payload, context, headers: { idempotency } } },
+          res
+        );
+        return reply;
+      };
+      return { send, written };
+    };
+
+    it("writes one upgrade when a step is sent twice at the same moment, and answers both", async () => {
+      const { send, written } = runtime();
+
+      const replies = await Promise.all([send("some-step"), send("some-step")]);
+
+      // The session's start and one upgrade.
+      expect(written).to.have.lengthOf(2);
+      expect(written[1].headers.action).to.equal("upgrade");
+      expect(written[1].payload).to.deep.equal(payload);
+      for (const reply of replies) {
+        expect(reply.status).to.equal(202);
+        expect(reply.body.context).to.deep.equal({ ...context, ...payload });
+        expect(reply.body._tokens).to.be.undefined;
+      }
+    });
+    it("writes nothing more when the same step is sent again later", async () => {
+      const { send, written } = runtime();
+
+      await send("some-step");
+      const again = await send("some-step");
+
+      expect(written).to.have.lengthOf(2);
+      expect(again.status).to.equal(202);
+    });
+    it("lands after another command's event that took its number", async () => {
+      const { send, written } = runtime();
+
+      const replies = await Promise.all([send("some-step"), send("another")]);
+
+      expect(written).to.have.lengthOf(3);
+      expect(replies.map((reply) => reply.status)).to.deep.equal([202, 202]);
+    });
   });
 });
