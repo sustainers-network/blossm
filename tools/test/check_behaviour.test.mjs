@@ -9,11 +9,16 @@ const d = "services/s/domains/d";
 test("reports one finding per mismatch in the fixture tree", () => {
   const { findings, notes } = check(fixture);
   assert.deepEqual(findings.map((f) => f.key).sort(), [
+    // Passed to another network with no procedure here, and not listed.
+    `external-route-not-listed ${d}/command_gateway#elsewhere`,
     // A test or risks file has to be a file of the repository.
     "file-not-found C.s.d.thinn ../behaviour/views/RISKS.md",
     "file-not-found C.s.d.thinn not-a-test",
     "file-not-found C.s.d.thinn services/s",
     "file-not-found C.s.d.twice services/s/NONE.md",
+    // A file, and not where tests are. Another procedure's test.
+    "not-a-test C.s.d.ok services/s/notes.md",
+    `not-a-test C.s.d2.ok ${d}/commands/ok/test/unit/main.js`,
     `procedure-in-two-rows ${d}/commands/twice`,
     `procedure-without-row ${d}/commands/norow`,
     "risk-not-found C.s.d.twice services/s/RISKS.md ",
@@ -26,6 +31,8 @@ test("reports one finding per mismatch in the fixture tree", () => {
     // A route served in the gateway's own process still needs a row.
     `route-without-row ${d}/command_gateway#here`,
     `route-without-row ${d}/command_gateway#ok`,
+    // Passed to a network, and its procedure is here: it needs a row.
+    `route-without-row ${d}/command_gateway#thin`,
     `route-without-row ${d}/command_gateway#unlisted`,
     `route-without-row ${d}2/command_gateway#ok`,
     // A fact under a command's id, and a misspelt name.
@@ -45,12 +52,33 @@ test("reports one finding per mismatch in the fixture tree", () => {
     "tests-not-named C.s.d.here",
   ]);
   // The wallet and SMS procedures and the wallet's risks have no rows and
-  // are not asked for any. Neither is the route passed to another network.
+  // are not asked for any.
   assert.match(
     notes.join("\n"),
-    /^9 rows for 8 procedures and 5 gateway routes$/m
+    /^9 rows for 8 procedures and 6 gateway routes$/m
   );
-  assert.match(notes.join("\n"), /^5 rows have no test at all/m);
+  assert.match(notes.join("\n"), /^4 rows have no test at all/m);
+});
+
+test("a route to another network passes only while it is listed", () => {
+  const elsewhere = `${d}/command_gateway#elsewhere`;
+  const keys = (external) =>
+    check(fixture, { external })
+      .findings.map((f) => f.key)
+      .filter((key) => key.startsWith("external-"));
+  assert.deepEqual(keys({ [elsewhere]: "another network's command" }), []);
+  // A listing for a route that has a procedure here, or is gone, is stale.
+  assert.deepEqual(
+    keys({
+      [elsewhere]: "another network's command",
+      [`${d}/command_gateway#thin`]: "served here",
+      [`${d}/command_gateway#gone`]: "removed",
+    }),
+    [
+      `external-route-gone ${d}/command_gateway#thin`,
+      `external-route-gone ${d}/command_gateway#gone`,
+    ]
+  );
 });
 
 test("a row is called what its procedure is", () => {
@@ -67,10 +95,7 @@ test("a row is called what its procedure is", () => {
 
 test("a tree with no document fails", () => {
   const { findings } = check(fixture, { doc: "docs/NONE.md" });
-  assert.deepEqual(
-    findings.map((f) => f.key),
-    ["no-document docs/NONE.md"]
-  );
+  assert.ok(findings.some((f) => f.key == "no-document docs/NONE.md"));
 });
 
 test("a part runs on until the next part or heading", () => {

@@ -1,9 +1,10 @@
 // Fails when docs/CORE_AUTH_BEHAVIOUR.md, the procedures and the RISKS.md
 // files disagree: a procedure or gateway route with no row or with two, a row
 // for something that does not exist or under another id than its procedure's,
-// a route on the row of another procedure, a row with a part missing, a named
-// test that is not a file with tests in it, a risks section that no row names
-// or that a row names and is not there.
+// a route on the row of another procedure, a route to another network that is
+// not listed below, a row with a part missing, a named test that is not a test
+// file, a risks section that no row names or that a row names and is not
+// there.
 // Usage: node tools/check_behaviour.mjs [--all]
 //
 // It checks that every behaviour has a row and that what the row points at
@@ -19,6 +20,21 @@ export const DOC = "docs/CORE_AUTH_BEHAVIOUR.md";
 
 // Not part of the core auth network, so no rows are asked for these.
 const NOT_COVERED = [...OUT_OF_SCOPE, "services/comms/domains/sms/"];
+
+// Routes a gateway here serves by passing them to a procedure of another
+// network, which is that network's to describe. Keyed `<gateway>#<route>`,
+// with the reason. Every other route needs a row here, `network` or not: the
+// gateway serves the public path either way.
+const EXTERNAL_ROUTES = {};
+
+// What a row may name as a test: an end-to-end scenario, a file under its own
+// procedure's test directory, or its own procedure's blossm.yaml, whose
+// `testing` cases the build runs. Anything else is refused.
+const SCENARIOS = /^tools\/e2e\/scenarios\/[^/]+\.mjs$/;
+const isTestOf = (dir, named) =>
+  SCENARIOS.test(named) ||
+  named == `${dir}/blossm.yaml` ||
+  (named.startsWith(`${dir}/test/`) && /\.m?js$/.test(named));
 
 // A gateway has no row of its own: each of its routes is named by the row of
 // the procedure behind it. Per gateway kind: its list of routes and the kinds
@@ -107,7 +123,10 @@ export const parseRows = (text) => {
 
 const quoted = (text = "") => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
 
-export const check = (root, { doc = DOC } = {}) => {
+export const check = (
+  root,
+  { doc = DOC, external = EXTERNAL_ROUTES } = {}
+) => {
   const findings = [];
   const add = (code, detail, message) =>
     findings.push({ key: `${code} ${detail}`, path: doc, message });
@@ -120,13 +139,13 @@ export const check = (root, { doc = DOC } = {}) => {
   for (const p of procedures)
     if (!ROUTE_LISTS[p.config.procedure]) owned.set(p.dir, p.config);
   // Each route with the directory of the one procedure it is to. A route
-  // served in the gateway's own process (`local`) is still a public route.
-  // One passed on to another network is that network's to describe.
+  // served in the gateway's own process (`local`) or passed to a network
+  // (`network`) is still a public route of this gateway.
   const routes = new Map();
+  const passedOn = new Set();
   for (const g of procedures) {
     const [list, kinds] = ROUTE_LISTS[g.config.procedure] || [];
     for (const route of (list && g.config[list]) || []) {
-      if (route.network) continue;
       const to = [...owned].find(
         ([, c]) =>
           (route.procedure ? [route.procedure] : kinds).includes(c.procedure) &&
@@ -136,9 +155,28 @@ export const check = (root, { doc = DOC } = {}) => {
             : same(c.domain, g.config.domain) &&
               same(c.service, route.service || g.config.service))
       );
-      routes.set(`${g.dir}#${route.name}`, to && to[0]);
+      const key = `${g.dir}#${route.name}`;
+      // To a procedure that is not here: only if it is listed as such.
+      if (!to && route.network) {
+        passedOn.add(key);
+        if (!(key in external))
+          add(
+            "external-route-not-listed",
+            key,
+            `the route ${key} is passed to ${route.network} and has no procedure here: give it a row, or list it in EXTERNAL_ROUTES with the reason`
+          );
+        continue;
+      }
+      routes.set(key, to && to[0]);
     }
   }
+  for (const key of Object.keys(external))
+    if (!passedOn.has(key))
+      add(
+        "external-route-gone",
+        key,
+        `EXTERNAL_ROUTES lists ${key}, which is not a route passed to another network`
+      );
 
   // The sections of every risks file here, each to be named by some row.
   const risks = new Map();
@@ -252,6 +290,12 @@ export const check = (root, { doc = DOC } = {}) => {
           "file-not-found",
           `${id} ${named}`,
           `${id}: names ${named}, which is not a file of this repository`
+        );
+      else if (!isTestOf(dir, named))
+        add(
+          "not-a-test",
+          `${id} ${named}`,
+          `${id}: names ${named} as a test, which is neither an e2e scenario nor its own procedure's test file or blossm.yaml`
         );
       else if (!hasTests(named))
         add(

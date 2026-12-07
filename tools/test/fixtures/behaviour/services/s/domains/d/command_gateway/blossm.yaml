@@ -7,7 +7,10 @@ commands:
   # Served in the gateway's own process: still a public route.
   - name: here
     local: true
-  # Passed on to another network: not this repository's to describe.
+  # Passed to another network, with no procedure here: needs listing.
   - name: elsewhere
+    network: other.network
+  # Passed to a network, with its procedure here: needs a row like any other.
+  - name: thin
     network: other.network
 procedure: command-gateway

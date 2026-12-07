@@ -34,6 +34,14 @@ it is closed.
   can still leave it and log out. Each refuses a terminated session itself; a
   command added to that gateway the same way must do so too.
 
+- **A token made from another outlives it by a moment.** `upgrade` and
+  `change-scene` work out the time the old token has left, then fetch the
+  signing key, then count that time from after the fetch. The new token
+  expires later than the old by however long the fetch took, each time. That
+  is a fraction of a second on a 90 day token, and it adds up over many
+  changes of scene. Working the time out after the key is fetched, or signing
+  the old expiry itself, closes it.
+
 ## Scene
 
 - **A person can't register a scene directly.** Inside this network a
@@ -236,6 +244,10 @@ it is closed.
   store the role cut short and shifted, and could make two roles look like
   one. No part written today holds one (ids are fixed names, roots are UUIDs
   or hex), and nothing refuses one.
+- **A permission's part must not hold a colon either.** The role store joins
+  a permission's service, domain and privilege with colons and splits them
+  again in the same way, with the same result. No command writes a role
+  today, so nothing reaches it.
 
 ## Token signing keys
 

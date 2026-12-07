@@ -22,6 +22,11 @@ it is closed.
   rereads on a timer.
 - **A deleted view sends no push.** The command accepts `type: delete`, but
   projections do not call it when they delete.
+- **An updates token can outlive its access token by a moment.**
+  `create-token` works out the hour, or the time the access token has left,
+  before it fetches the signing key, and that time is counted from after the
+  fetch. The updates token expires later than its bound by however long the
+  fetch took. Working the time out after the key is fetched closes it.
 - **A stream can outlive its token.** The gateway checks the `updates` token
   when the stream opens. Pushpin then holds the stream with no further check,
   so a client keeps hearing that a view changed, not what changed, after the

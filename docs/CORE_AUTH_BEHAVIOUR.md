@@ -16,9 +16,11 @@ marks what none of them proves.
   in the row's `Risks` part. This page does not repeat it.
 - **`yarn check-behaviour`** fails when a procedure or route has no row or has
   two, when a row is not called what its procedure is, when a route is on the
-  row of another procedure, when a row lacks a part, when a named test is not
-  a file with tests in it, and when a `RISKS.md` section is named by no row or
-  a row names one that is not there. It cannot tell whether a row or a risk is
+  row of another procedure, when a route passed to another network has
+  neither a row nor a listing in the check, when a row lacks a part, when a
+  named test is not an e2e scenario or a test of the row's own procedure, and
+  when a `RISKS.md` section is named by no row or a row names one that is not
+  there. It cannot tell whether a row or a risk is
   true: change both in the same pull request as the behaviour.
 
 A row's heading is its id: `C` command, `F` fact, `S` event store,
@@ -194,10 +196,11 @@ the caller sees for such an error is unknown.
   scene is not deleted and the session not terminated, or 400. The scene's
   subject is not called by a name the token already uses, nor `scene`, `group`
   or `domain`, or 400. A scene that does not exist is 404.
-- Result: 202. Cookie `access` replaced by a token for the same session,
-  expiring when the old one did, that names the scene, its group, its subject
-  under the subject's domain name, and `domain`. The scene left behind is
-  taken out.
+- Result: 202. Cookie `access` replaced by a token for the same session that
+  names the scene, its group, its subject under the subject's domain name, and
+  `domain`. The scene left behind is taken out. It is meant to expire when the
+  old token did, and expires later by however long fetching the signing key
+  took, as in `C.core.session.upgrade`.
 - Events: `change-scene` on the session root, numbered, in core.session.
 - Timing: written before the answer.
 - Idempotency: none in effect. A repeat with the same `headers.idempotency`
@@ -207,7 +210,8 @@ the caller sees for such an error is unknown.
 - Tests: `services/core/domains/session/commands/change_scene/test/unit/main.js`,
   `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
 - Assumed: two commands on one session at once. An updates stream opened in
-  the scene that was left.
+  the scene that was left. How far past the old token's expiry the new one
+  runs.
 - Risks: `services/core/RISKS.md` (Session, Scene)
 
 ### C.core.session.upgrade
@@ -221,8 +225,10 @@ the caller sees for such an error is unknown.
 - Preconditions: the session is not terminated, or 400. An empty payload does
   nothing and answers 204.
 - Result: 202. Body: the new `context`. Token `access` for the same session,
-  issuer and audience, expiring when the old one did, with the references
-  added. Its subject is the old subject, or the new principal's root.
+  issuer and audience, with the references added, meant to expire when the old
+  one did. The time left is worked out before the signing key is fetched and
+  counted from after, so it expires later by however long the fetch took. Its
+  subject is the old subject, or the new principal's root.
 - Events: `upgrade` on the session root, numbered, in core.session.
 - Timing: written before the answer.
 - Idempotency: a repeat with the same `headers.idempotency` and payload is
@@ -233,7 +239,7 @@ the caller sees for such an error is unknown.
 - Tests: `services/core/domains/session/commands/upgrade/test/unit/main.js`
 - Assumed: a stop between the event and the answer, and what a caller's retry
   then gets. A payload with no principal for a token with no subject (the code
-  has a TODO on it).
+  has a TODO on it). How far past the old token's expiry the new one runs.
 - Risks: `services/core/RISKS.md` (Session)
 
 ### F.core.session.terminated
@@ -651,10 +657,16 @@ the caller sees for such an error is unknown.
 - Input: actions `create`, `add-permissions`, `remove-permissions`. Indexed by
   `network`.
 - Result: `create` merges its payload. The other two add and take permissions,
-  skipping what is there or not there.
+  skipping what is there or not there. To compare them a permission's service,
+  domain and privilege are joined by colons, and one that is added, or kept
+  through a removal, is rebuilt by splitting at the colons again. A part that
+  holds a colon is therefore stored cut short and shifted, and two different
+  permissions can join to the same text and be taken for one. Nothing refuses
+  such a part.
 - Failure: a number already taken is 412.
 - Tests: `services/core/domains/role/event_store/blossm.yaml`
-- Assumed: none noted. It holds nothing in the deployed network.
+- Assumed: a colon in a permission's part: no test tries one. No command
+  writes to this store, so nothing does today.
 - Risks: `services/core/RISKS.md` (Principal)
 
 ## Scene
@@ -942,8 +954,10 @@ the caller sees for such an error is unknown.
 - Caller: any valid access token. `strict`, `privileges: none`.
 - Input: none.
 - Result: 200. Body: `token`, signed with `jwt/updates`, with the caller's
-  context, issuer, subject and audience, good for one hour or until the access
-  token expires if that is sooner. No cookie is set.
+  context, issuer, subject and audience. It is meant to last one hour, or
+  until the access token expires if that is sooner. The time left is worked
+  out before the signing key is fetched and counted from after, so the token
+  outlives that bound by however long the fetch took. No cookie is set.
 - Preconditions: none.
 - Events: none.
 - Timing: nothing is written.
@@ -952,7 +966,8 @@ the caller sees for such an error is unknown.
 - Failure: if signing fails no token is answered.
 - Tests: `services/system/domains/updates/commands/create_token/test/unit/main.js`
 - Assumed: the route itself, no e2e scenario calls it. The token is not ended
-  when its session is.
+  when its session is. How far past the access token's expiry it runs: the
+  unit tests stand in for the clock and the signer, so none measures it.
 - Risks: `services/system/RISKS.md` (Updates)
 
 ### C.system.updates.push

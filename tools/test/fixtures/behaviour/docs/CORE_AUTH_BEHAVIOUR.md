@@ -16,7 +16,7 @@
 - Result: 202,
   on a second line.
 - Failure: none.
-- Tests: `services/s/domains/d/commands/ok/test/unit/main.js`
+- Tests: `services/s/domains/d/commands/ok/test/unit/main.js`, `services/s/notes.md`
 - Assumed: everything.
 - Risks: `services/s/RISKS.md` (One), `views/RISKS.md`
 
@@ -34,7 +34,7 @@
 - Result: 202,
   on a second line.
 - Failure: none.
-- Tests: ASSUMED
+- Tests: `services/s/domains/d/commands/ok/test/unit/main.js`
 - Assumed: everything.
 - Risks: `services/s/RISKS.md` (Gone)
 
