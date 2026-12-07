@@ -747,19 +747,22 @@ the caller sees for such an error is unknown.
   holds anywhere. Needs `principal` in the token.
 - Input: `scene` (`root` a uuid, `service`, `network`).
 - Preconditions: none. A scene already deleted answers 204.
-- Result: 202. Once written, every token for the scene is refused with 401 on
-  strict routes. `terminate` and `change-scene` still work.
-- Events: `delete` on the scene root, not numbered, in core.scene.
-- Timing: queued. The scene's tokens work until the event is written.
-- Idempotency: a repeat before the write queues another `delete` with a new
-  time. After it, 204.
-- Concurrency: two at once both queue. The later time is kept.
-- Failure: a queue failure is thrown. A queued event that is never written
-  leaves the scene in place with a 202 already answered.
+- Result: 202, answered only once the delete is written. From then every
+  token for the scene is refused with 401 on strict routes. `terminate` and
+  `change-scene` still work.
+- Events: `delete` on the scene root, numbered with the number after the
+  scene's last event, in core.scene.
+- Timing: the delete is written before the answer. Nothing is queued.
+- Idempotency: a repeat reads the scene as deleted, writes nothing and
+  answers 204, whatever idempotency value is sent.
+- Concurrency: of two at once, one is answered 412.
+- Failure: a delete the store refuses or does not take is thrown, and the
+  scene stays. No 202 is given for a delete that is not written.
 - Tests: `services/core/domains/scene/commands/delete/test/unit/main.js`,
+  `services/core/domains/scene/commands/delete/blossm.yaml`,
   `tools/e2e/scenarios/4_team.mjs`
-- Assumed: a queued delete that is lost. A caller demoted within the gateway's
-  five minutes (the command's own check refuses them).
+- Assumed: a caller demoted within the gateway's five minutes (the command's
+  own check refuses them).
 - Risks: `services/core/RISKS.md` (Scene, Principal)
 
 ### F.core.scene.deleted
@@ -790,7 +793,8 @@ the caller sees for such an error is unknown.
   and `deleted`.
 - Result: each action's payload is merged over the state.
 - Failure: a number already taken is 412, which is what refuses a second
-  scene for one subject.
+  scene for one subject and the later of two deletes at once. `delete` is
+  numbered, so it is written before `scene.delete` answers.
 - Tests: `services/core/domains/scene/event_store/blossm.yaml`
 - Assumed: none noted.
 - Risks: `services/core/RISKS.md` (Scene)

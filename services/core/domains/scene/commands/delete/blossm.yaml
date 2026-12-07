@@ -26,6 +26,7 @@ devDependencies:
   "sinon": "^21.0.0"
   "sinon-chai": "^4.0.0"
   "chai-datetime": "^1.8.1"
+  "@blossm/command-post": ">=0.0.315"
 
 # What the build runs against this command before deploying it.
 testing:
@@ -71,7 +72,8 @@ testing:
   # status expected. A `response` must be held in the body; a key with no value
   # only has to be there.
   steps:
-    # An admin of the scene's group deletes the scene: 202.
+    # An admin of the scene's group deletes the scene: 202, answered once the
+    # delete is written.
     - pre:
         # The principal administers the group of the scene being deleted.
         - domain: group
@@ -156,17 +158,10 @@ testing:
           service: some-scene-service-root
           network: some.scene-network-root
       code: 403
-    # The same scene, now with a delete event before it: 204, nothing left to
-    # do.
-    - pre:
-        # A delete event on the scene of step 0.
-        - domain: scene
-          service: core
-          root: cb00ed30-b743-4fda-a8a1-c27544374f2e
-          action: delete
-          payload:
-            deleted: 2019-12-31T00:00:00.000Z
-      context:
+    # The scene of the first step again: 204, nothing left to do. Nothing is
+    # written first here: that step's own delete was in the store before its
+    # 202.
+    - context:
         principal:
           root: some-principal-root
           service: core

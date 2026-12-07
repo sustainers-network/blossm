@@ -183,11 +183,11 @@ export default async (world) => {
       await owner.command("scene.core", "delete", { scene: home.scene }),
       202
     );
-    await eventually(async () =>
-      expect(
-        await owner.fact("scene.core", "deleted", { auth: { cookies: before } }),
-        401
-      )
+    // At once, with no waiting: the 202 is only answered once the delete is
+    // written.
+    expect(
+      await owner.fact("scene.core", "deleted", { auth: { cookies: before } }),
+      401
     );
   });
 
