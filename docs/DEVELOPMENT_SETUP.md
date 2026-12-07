@@ -595,6 +595,28 @@ Not done here: whether `blossm_views_runtime` can connect to database
 `blossm`. PostgreSQL lets every role connect to a database unless that is
 revoked from `PUBLIC`, and it can read nothing there without grants.
 
+### Push delivery to projections
+
+A projection receives its events by Pub/Sub push, delivered as the identity
+`cloud-run-pubsub-invoker` (the name is fixed in the generator). That identity
+is made once; each projection's deployment then lets it call that projection
+and makes the subscriptions. Done on 2026-12-07, before the first projection.
+
+```bash
+gcloud iam service-accounts create cloud-run-pubsub-invoker \
+  --display-name="Pub/Sub push delivery to projections" \
+  --project=blossm-network-development --account="$OPERATOR"
+gcloud iam service-accounts add-iam-policy-binding \
+  cloud-run-pubsub-invoker@blossm-network-development.iam.gserviceaccount.com \
+  --member="serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+  --role="roles/iam.serviceAccountUser" \
+  --project=blossm-network-development --account="$OPERATOR"
+```
+
+The identity holds no role of its own. The build's grant on it is what
+making a push subscription that delivers as it requires. The Pub/Sub agent
+needed no token grant: the first delivery arrived without one.
+
 ## Signing keys
 
 Every signing key is ML-DSA-65 (`pq-sign-ml-dsa-65`), the NIST post-quantum
@@ -672,9 +694,6 @@ gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global 
   `@blossm/cli` `0.0.1964` a procedure names its runtime identity in its
   `blossm.yaml` and its deployment grants its own access, including
   `run.invoker` on the stores it calls.
-- **Pub/Sub push delivery.** Only projections subscribe. The
-  `cloud-run-pubsub-invoker` identity and the Pub/Sub agent's token grant belong
-  with the first projection.
 - **Buckets.** The secrets and roles buckets, and the `secrets-bucket` KMS ring,
   are read by gateways and by services using encrypted secrets, not by this one.
   `secretsBuckets` and `rolesBuckets` are empty on purpose.
