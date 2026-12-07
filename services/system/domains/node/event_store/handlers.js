@@ -3,6 +3,10 @@ export default {
     ...state,
     ...payload,
   }),
+  complete: (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
   verify: (state, payload) => ({
     ...state,
     ...payload,

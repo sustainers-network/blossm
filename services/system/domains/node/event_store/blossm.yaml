@@ -9,6 +9,9 @@ isPublic: true
 # any other.
 actions:
   - register
+  # Written once a registered node has its scene. `node.register` answers only
+  # after it.
+  - complete
   - verify
 
 # The fields a state can hold and the type of each. The store refuses an event
@@ -16,7 +19,24 @@ actions:
 schema:
   network: String
   verified: Date
+  # Set by `complete`, as are the four below. A node registered before
+  # `complete` existed holds its scene from `register`.
   scene:
+    root: String
+    service: String
+    network: String
+  # The hash of the `register` event that `complete` finished.
+  source: String
+  node:
+    root: String
+    service: String
+    network: String
+  group:
+    root: String
+    service: String
+    network: String
+  # The principal made for a session that had none when it registered.
+  principal:
     root: String
     service: String
     network: String
@@ -33,24 +53,35 @@ testing:
   # value, in the first example that has the field or else in the first example,
   # and must be refused.
   examples:
-    # A node registered. Stored, and the state must then hold its network and
-    # scene.
+    # A node registered. Stored, and the state must then hold its network.
     - action: register
       payload:
         network: some.network
-        scene:
-          root: some-scene
-          service: some-scene-service
-          network: some.scene-network
-    # A second registration to the same root. The state must hold its network
-    # and scene.
+    # A second registration to the same root. The state must hold its network.
     - action: register
       payload:
-        network: some.network
+        network: some.other-network
+    # A registration's work finished, third in order. The state must hold what
+    # it finished, the node, its scene, its group and the new principal.
+    - action: complete
+      payload:
+        source: some-register-event-hash
+        node:
+          root: some-node-root
+          service: some-node-service
+          network: some.node-network
         scene:
           root: some-scene-root
-          service: some-other-scene-service
-          network: some.other-scene-network
+          service: some-scene-service
+          network: some.scene-network
+        group:
+          root: some-group-root
+          service: some-group-service
+          network: some.group-network
+        principal:
+          root: some-principal-root
+          service: some-principal-service
+          network: some.principal-network
 
   # Unit cases for handlers.js. Each example calls the handler of its `action`
   # with `state` (empty when left out) and `payload`. The answer must equal
@@ -58,8 +89,8 @@ testing:
   handlers:
     - action: register
       examples:
-        # A registration over an earlier one: the network and scene are
-        # replaced.
+        # A registration from before `complete`, which held the scene, over an
+        # earlier one: the network and scene are replaced.
         - state:
             network: some.network
             scene:
@@ -78,6 +109,24 @@ testing:
               root: some-other-scene
               service: some-other-scene-service
               network: some.other-scene-network
+    - action: complete
+      examples:
+        # A completion over a registered node: the network is kept.
+        - state:
+            network: some.network
+          payload:
+            source: some-register-event-hash
+            scene:
+              root: some-scene
+              service: some-scene-service
+              network: some.scene-network
+          result:
+            network: some.network
+            source: some-register-event-hash
+            scene:
+              root: some-scene
+              service: some-scene-service
+              network: some.scene-network
     - action: verify
       examples:
         # A verification: the time is added and the network is kept.
