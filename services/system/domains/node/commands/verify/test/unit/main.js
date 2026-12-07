@@ -11,8 +11,11 @@ const { expect } = chai;
 const node = { root: "some-node-root", service: "system", network: "some.network" };
 const context = { domain: "node", node };
 const network = "some.node-network";
+// A node whose registration is finished: `register`, then `complete`, which
+// gives it its scene.
+const scene = { root: "some-scene-root", service: "core", network: "some.network" };
 const aggregateFn = (state = {}) =>
-  fake.resolves({ lastEventNumber: 0, state: { network, ...state } });
+  fake.resolves({ lastEventNumber: 1, state: { network, scene, ...state } });
 const run = async (records, options = {}) => {
   const resolveTxt =
     records instanceof Error ? fake.rejects(records) : fake.resolves(records);
@@ -53,7 +56,7 @@ describe("Command handler unit tests", () => {
         {
           action: "verify",
           root: node.root,
-          correctNumber: 1,
+          correctNumber: 2,
           payload: { verified: new Date().toISOString() },
         },
       ],
@@ -81,6 +84,14 @@ describe("Command handler unit tests", () => {
       state: { verified: "2020-01-01T00:00:00.000Z" },
     });
     expect(result).to.be.undefined;
+    expect(resolveTxt).to.not.have.been.called;
+  });
+  it("should refuse a node whose registration isn't finished, before any lookup", async () => {
+    const { error, resolveTxt } = await run([["blossm-node=some-node-root"]], {
+      state: { scene: undefined },
+    });
+    expect(error.statusCode).to.equal(409);
+    expect(error.toJSON().info).to.deep.equal({ reason: "registering" });
     expect(resolveTxt).to.not.have.been.called;
   });
   it("should skip the lookup on a local network", async () => {

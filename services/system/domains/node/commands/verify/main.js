@@ -12,6 +12,19 @@ export default async ({ context, aggregateFn }) => {
   // If the node has already been verified, return.
   if (nodeAggregate.state.verified) return;
 
+  // A node that `node.register` has written and not yet finished can't be
+  // verified: its `complete` is numbered right after its `register`, and a
+  // verify in between would take that number for good. `complete` is what
+  // gives a node its scene. The registration finishes within moments, and the
+  // verify can then be sent again.
+  if (!nodeAggregate.state.scene)
+    throw deps.conflictError.message(
+      "This node is still being registered. Try again in a moment.",
+      {
+        info: { reason: "registering" },
+      }
+    );
+
   const record = `_blossm.${nodeAggregate.state.network}`;
   const value = `blossm-node=${node.root}`;
 
