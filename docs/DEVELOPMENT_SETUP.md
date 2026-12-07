@@ -389,7 +389,7 @@ gcloud iam service-accounts add-iam-policy-binding "$EXECUTER" \
   --member="serviceAccount:$BUILD" --role=roles/iam.serviceAccountUser \
   --project=blossm-network-development --account="$OPERATOR"
 
-for ROLE in roles/run.developer roles/cloudtasks.queueAdmin roles/pubsub.editor \
+for ROLE in roles/run.developer roles/cloudtasks.queueAdmin roles/pubsub.admin \
   roles/cloudscheduler.admin; do
   gcloud projects add-iam-policy-binding blossm-network-development \
     --member="serviceAccount:$BUILD" --role="$ROLE" --condition=None \
@@ -405,11 +405,14 @@ What each grant is for, from the generated build steps:
 | `cloudkms.viewer` on the ring | Describe the ring and keys, find them present and skip creation |
 | `run.developer`, `serviceAccountUser` on `blossm-session` | `gcloud run deploy --service-account` |
 | `cloudtasks.queueAdmin` | Describe, create and update both queues |
-| `pubsub.editor` | Describe and create the five topics |
+| `pubsub.admin` | Describe and create the five topics. For a command that runs on events: make its subscription and the project's `event-dead-letters` topic and subscription, and set who may publish to and read from them, which `pubsub.editor` cannot do |
 | `cloudscheduler.admin`, `serviceAccountUser` on `executer` | Describe, create and update both jobs with an `executer` OIDC token |
 
 The four roles in the loop are project-wide because the build creates the
-resources they act on. Everything else is bound on one resource.
+resources they act on. Everything else is bound on one resource. The
+project's policy, as seen on 2026-12-07, has the build identity holding
+`roles/pubsub.admin`, as the read in
+[SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md) also found.
 
 ### 8. Runtime identity, before deployment
 
@@ -622,8 +625,10 @@ needed no token grant: the first delivery arrived without one.
 A command that runs on events is pushed its notices as the same identity,
 from `@blossm/cli` `0.0.1989`. `comms.email.send-auth-code` is the first: it
 runs on each `issue` event of the challenge store. `system.key.create` is
-another, on each `create` event of the key store. Such a command's deployment lets the
-identity call it, makes its subscription, and makes the project's one
+another, on each `create` event of the key store, and so are
+`core.challenge.answer` on each `answer` event of the challenge store and
+`core.scene.register` on each `register` event of the scene store. Such a
+command's deployment lets the identity call it, makes its subscription, and makes the project's one
 `event-dead-letters` topic and pull subscription if they are not there, with
 the grants Pub/Sub's own account needs to move a notice to them. How to look
 at a dead letter and send it again is under "Dead letters" in the

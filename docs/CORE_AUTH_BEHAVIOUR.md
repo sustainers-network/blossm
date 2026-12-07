@@ -167,8 +167,8 @@ the caller sees for such an error is unknown.
 - Idempotency: none. Each call issues another challenge and counts against the
   email's limits.
 - Concurrency: two saves on one session each issue a challenge. A merge that
-  has gone stale by the time its code is answered is refused there with 412,
-  after the code is used up.
+  has gone stale by the time its code is answered ends that answer with 409
+  and `reason: stale-merge`, and `save` has to be called again.
 - Failure: a failure reading the secret, the account or KMS is thrown before
   any challenge. Whatever `challenge.issue` refuses is passed on.
 - Tests: `services/core/domains/session/commands/save/test/unit/main.js`,
@@ -230,37 +230,39 @@ the caller sees for such an error is unknown.
 ### C.core.session.upgrade
 
 - Procedure: `services/core/domains/session/commands/upgrade`
-- Caller: internal only, no gateway route. Called by `challenge.answer` with
-  the claims kept in the challenge, and by `scene.register` for a session with
-  no principal. Needs `session` in the context.
-- Input: an object of references to add to the token (`principal`, `account`),
-  each with `root`, `service` and `network`.
+- Caller: internal only, no gateway route. Called by `challenge.answer` and
+  by `scene.register` for a session with no principal, each as a step of the
+  work it does for its own stored event. Needs `session` in the context.
+- Input: an object of references to add to the session (`principal`,
+  `account`), each with `root`, `service` and `network`.
 - Preconditions: the session is not terminated, or 400. An empty payload does
   nothing and answers 204.
-- Result: 202. Body: the new `context`. Token `access` for the same session,
-  issuer and audience, with the references added, meant to expire when the old
-  one did. The time left is worked out before the signing key is fetched and
-  counted from after, so it expires later by however long the fetch took. Its
-  subject is the old subject, or the new principal's root.
+- Result: 202. Body: the new `context`, which is the context sent with the
+  references laid over it. No token: it signs nothing and holds no key. Its
+  callers ask `session.access` for the token afterwards.
 - Events: `upgrade` on the session root, numbered, in core.session.
 - Timing: written before the answer.
 - Idempotency: a repeat with the same `headers.idempotency` and payload is
-  dropped by the store and answered with a new token.
-- Concurrency: of two commands on one session at once, one is answered 412.
-- Failure: if signing fails nothing is written. Its callers have already
-  written their own events by then: see their rows.
+  dropped by the store and answered the same. Its callers send it as a step,
+  which carries the same value every time.
+- Concurrency: when another writer takes the session's number between its
+  read and its write, it reads the session again once and writes at the next
+  number. When the other writer was the same step, sent by a request and by
+  its event's notice at one moment, the store finds the first's event by the
+  idempotency value and adds nothing. A second refusal is answered 412.
+- Failure: a store failure is thrown, and the caller's step is tried again.
 - Tests: `services/core/domains/session/commands/upgrade/test/unit/main.js`
-- Assumed: a stop between the event and the answer, and what a caller's retry
-  then gets. A payload with no principal for a token with no subject (the code
-  has a TODO on it). How far past the old token's expiry the new one runs.
+- Assumed: the generated suite against a real store, which only a build
+  runs. The same step sent twice at one moment against a real store (the
+  unit test runs it over a model of the store's idempotency and numbering).
 - Risks: `services/core/RISKS.md` (Session)
 
 ### C.core.session.access
 
 - Procedure: `services/core/domains/session/commands/access`
-- Caller: internal only, no gateway route. No command calls it yet. It is for
-  a command that has written a change to the session and then needs the token
-  for it. Needs `session` in the context.
+- Caller: internal only, no gateway route. Called by `challenge.answer` and
+  by `scene.register`, each once the session's upgrade and its own `complete`
+  are stored. Needs `session` in the context.
 - Input: no payload. The context to sign is the context of the request, and
   the claims of the token being replaced are its claims (`iss`, `aud`, `sub`,
   `exp`).
@@ -282,8 +284,8 @@ the caller sees for such an error is unknown.
 - Tests: `services/core/domains/session/commands/access/test/unit/main.js`,
   `services/core/domains/session/commands/access/blossm.yaml`
 - Assumed: the generated suite against a real store and key, which only a
-  build runs. A caller: none exists yet. Claims whose `exp` has passed are
-  signed as they are, and the token is refused wherever it is used.
+  build runs. Claims whose `exp` has passed are signed as they are, and the
+  token is refused wherever it is used.
 - Risks: `services/core/RISKS.md` (Session)
 
 ### F.core.session.terminated
@@ -371,52 +373,88 @@ the caller sees for such an error is unknown.
 - Caller: whoever holds the challenge token. `strict`, `privileges: none`,
   `key: challenge`, needs `challenge` in the token.
 - Input: `code` (string).
-- Preconditions: in this order, each refused with 409 and a `reason`. Not
-  answered already (`answered`). Not past its expiry (`expired`). Fewer than
-  five wrong codes so far (`attempts`). The code matches (`wrong`).
-- Result: 202. The `challenge` cookie is cleared. When the challenge carries
-  an upgrade: body `context`, and cookie `access` from `session.upgrade`.
-- Events: `answer` on the challenge root, numbered, in core.challenge. A wrong
-  code writes a numbered `fail` there before it is refused. After the answer
-  is written: the events the challenge carries, to core.account,
-  core.principal and core.group, then `session.upgrade`.
-- Timing: the answer is written first. A carried store with a numbered event
-  (the principal on a merge) is written before the answer returns. The others
-  are queued. Then `session.upgrade` is called and waited for.
-- Idempotency: none. Each call carries a new id, so a repeat meets the number
-  check and is refused: a code works once.
-- Concurrency: of several answers at once, right or wrong, one is written and
-  the rest are answered 412. Wrong guesses at once use one attempt between
-  them and only one is told it was wrong.
+- Preconditions: for a challenge not yet answered, in this order, each refused
+  with 409 and a `reason`. Not past its expiry (`expired`). Fewer than five
+  wrong codes so far (`attempts`). The code matches (`wrong`). For a challenge
+  whose answer was already accepted, only that the code matches (`wrong`):
+  its expiry and its count of wrong codes no longer matter, and the challenge
+  token still has to be valid.
+- Result: 202, for the first right code and for the same code sent again.
+  The `challenge` cookie is cleared. When the challenge carries an upgrade:
+  body `context`, and cookie `access` from `session.access`, for the session
+  with the challenge's principal and account, expiring exactly when the token
+  the challenge was issued for did. A merge that had gone stale is answered
+  409 with `reason: stale-merge`, every time, and that answer does not clear
+  the cookie: a new code is needed.
+- Events: `answer` on the challenge root, numbered, in core.challenge, with
+  the time, its own number, the events the challenge carries, the upgrade and
+  the claims kept from the token the challenge was issued for. Never the
+  code. A wrong code for an unanswered challenge writes a numbered `fail`
+  there before it is refused. Then, as steps: `carried:<service>.<domain>`
+  for each store the challenge carries events for (core.principal first on a
+  merge, where the session principal's `remove-roles` is numbered, then
+  core.account and core.group), all of one store's events written together.
+  `session-upgrade`, a call to `session.upgrade`. Last `complete` on the
+  challenge root, numbered one after the answer, with `source` (the hash of
+  the `answer` event), `outcome` (`completed` or `stale-merge`), the
+  `session`, and the `principal` and `account` it was given. No code, token
+  or address is in any event or step.
+- Timing: `answer` is written first. The command is then run for that stored
+  event, see "A command that runs on an event": by the request, which waits
+  for it, and by the event's notice from Pub/Sub. Whichever is second finds
+  the work done. Only after `complete` is stored does the request call
+  `session.access` and answer. A notice signs nothing.
+- Idempotency: the same code sent again writes no second answer: it finds
+  the stored one by its number, finishes whatever work is left, and is
+  answered with a newly signed token for the same session and expiry. Each
+  step is kept once by its store.
+- Concurrency: of several first answers at once, right or wrong, one is
+  written and the rest are answered 412; a right one that lost can be sent
+  again. Wrong guesses at once use one attempt between them and only one is
+  told it was wrong. The request and the notice of one answer write the same
+  steps.
 - Failure: if the answer or the failed attempt cannot be written, nothing else
-  happens and the caller is not told whether the code was right. If a carried
-  event or the upgrade fails after the answer is written, the code is used up
-  and the sign-in is not finished: nothing takes it up again, and a new code
-  is needed. A stale merge is refused the same way with 412.
+  happens and the caller is not told whether the code was right. If anything
+  after the answer fails, the request fails with nothing answered and the
+  cookie kept; the notice is sent again until `complete` is stored, or until
+  about 20 failed tries move it to the dead letters, and the same code sent
+  again also carries on from where it stopped. If signing fails, everything
+  is written, the request fails, the cookie is kept, and the same code gets
+  the token. A stale merge writes nothing but `complete` with
+  `outcome: stale-merge`.
 - Tests: `services/core/domains/challenge/commands/answer/test/unit/consumption.js`,
   `services/core/domains/challenge/commands/answer/test/unit/main.js`,
+  `services/core/domains/challenge/commands/answer/blossm.yaml`,
   `tools/e2e/scenarios/1_visitor.mjs`, `tools/e2e/scenarios/2_member.mjs`
-- Assumed: the service stopping between the answer and the upgrade. A queued
-  carried event that is never written. Expiry at the exact moment (the unit
-  test covers at and past it with a fixed clock).
+- Assumed: Pub/Sub delivering the notice to the deployed command, and a
+  notice that ends in the dead letters. The request and the notice at one
+  moment against real stores (the unit test runs them over a model). Expiry
+  at the exact moment (the unit test covers at and past it with a fixed
+  clock). A session terminated between the answer and its upgrade: the
+  upgrade is refused with 400, so that answer's work can never finish.
 - Risks: `services/core/RISKS.md` (Session, Challenge)
 
 ### S.core.challenge
 
 - Procedure: `services/core/domains/challenge/event_store`
 - Caller: the challenge commands, inside the deployment. On no gateway.
-- Input: actions `issue`, `answer`, `fail`, `request`. A root is a challenge,
-  or a request count named after the email's HMAC, alone or with the caller's
-  address.
-- Result: `issue` and `answer` merge their payload, so a challenge's state
-  keeps the encrypted `delivery`. `fail` adds one to `attempts`. `request`
-  keeps the last 20 request times. Each saved `issue` is published to the
-  topic `issue.challenge.core`, which `comms.email.send-auth-code` is
-  subscribed to, and that command reads the event back from this store.
+- Input: actions `issue`, `answer`, `complete`, `fail`, `request`. A root is a
+  challenge, or a request count named after the email's HMAC, alone or with
+  the caller's address.
+- Result: `issue`, `answer` and `complete` merge their payload, so a
+  challenge's state keeps the encrypted `delivery`, and after `answer` its
+  `answered` time and `answerNumber`, and after `complete` its `source` (the
+  hash of the `answer` event), `outcome`, `session`, `principal` and
+  `account`. `fail` adds one to `attempts`. `request` keeps the last 20
+  request times. Each saved `issue` is published to the topic
+  `issue.challenge.core`, which `comms.email.send-auth-code` is subscribed
+  to, and each saved `answer` to `answer.challenge.core`, which
+  `challenge.answer` is subscribed to. Each reads the event back from this
+  store. The store keeps one `complete` per `answer` event for the command.
 - Failure: a number already taken is 412.
 - Tests: `services/core/domains/challenge/event_store/blossm.yaml`
 - Assumed: growth. Counts and challenges are never removed. Publication to
-  the email command: no test in this repository publishes.
+  the two commands: no test in this repository publishes.
 - Risks: `services/core/RISKS.md` (Challenge)
 
 ## Account
@@ -734,37 +772,54 @@ the caller sees for such an error is unknown.
   user's network, or 403. Inside the deployment: a command that owns the
   subject, such as `node.register`.
 - Input: `subject` (`root`, `domain`, `service`, and `network`, which must be
-  the caller's network).
+  the caller's network). An internal caller may pass the option
+  `completeOnly`.
 - Preconditions: the subject's domain is not `key`, `connection` or `account`,
-  or 400. A subject that already has a scene is refused with 409, unless the
-  caller founded it.
+  or 400. The caller has a principal or a session, or 403. A subject that
+  already has a scene is refused with 409, unless the caller's principal
+  founded it or the caller's session is the one it was registered from.
 - Result: 202. Body: `receipt.scene` and `receipt.group`. For a session with
   no principal also `receipt.principal`, the new `context`, and cookie
-  `access` from `session.upgrade`. The founder asking again gets the same
-  receipt.
+  `access` from `session.access`, expiring exactly when the caller's token
+  does. Whoever registered the scene gets the same receipt by asking again,
+  and a session that still has no principal in its token gets the context
+  and a newly signed cookie again. With `completeOnly` the receipt is the
+  same and no context or token is given.
 - Events: `register` on the scene root, numbered 0, in core.scene, which adds
-  the scene's group to the event. Principal `add-roles` (GroupMember and
-  GroupAdmin) in core.principal. Group `add-admins` and `add-networks` in
-  core.group.
-- Timing: `session.upgrade` is called first when the session has no
-  principal. Then the scene is written, and the role and group events are
-  queued after it.
+  the scene's group to the event. It holds the subject, the group, the
+  founding principal, the network the group lets in, and a hash of the
+  session it came from. Then, as steps: `founder-roles`, principal
+  `add-roles` (GroupMember and GroupAdmin) in core.principal.
+  `group-foundation`, group `add-admins` and `add-networks` in core.group,
+  written together. `session-upgrade`, a call to `session.upgrade`, only when
+  the caller had no principal. Last `complete` on the scene root, numbered
+  1, with `source` (the hash of the `register` event), `scene`, `group` and
+  `principal`.
+- Timing: `register` is written first. The command is then run for that
+  stored event, see "A command that runs on an event": by the request, which
+  waits for it, and by the event's notice from Pub/Sub. Whichever is second
+  finds the work done. Only after `complete` is stored does the request call
+  `session.access` and answer. A notice signs nothing.
 - Idempotency: the scene root is worked out from the subject, so a second
-  registration lands on the same root. The founder's repeat writes the role
-  and group events again while the group holds no more than its two first
-  events.
+  registration lands on the same root. Asking again writes no second scene:
+  it finishes whatever work is left for the stored `register` event and
+  answers as the first time. Each step is kept once by its store.
 - Concurrency: of two registrations of one subject at once, one is answered
-  412.
-- Failure: a role or group event lost after the scene is written leaves a
-  scene whose founder cannot enter it until they register again. If the scene
-  write fails after the upgrade, the session's record names a principal that
-  the caller was never given a token for.
+  412. The request and the notice of one scene write the same steps.
+- Failure: if `register` is not written, nothing is. If anything after it
+  fails, the request fails with nothing answered; the notice is sent again
+  until `complete` is stored, or until about 20 failed tries move it to the
+  dead letters, and asking again also carries on from where it stopped. If
+  signing fails, everything is written and asking again gets the token.
 - Tests: `services/core/domains/scene/commands/register/test/unit/main.js`,
+  `services/core/domains/scene/commands/register/blossm.yaml`,
   `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
 - Assumed: the route itself. No second network exists to vouch, so e2e
-  reaches this command through `node.register` only. The scene write failing
-  after the session was upgraded. A founding event lost after a later change
-  to the group.
+  reaches this command through `node.register` only. Pub/Sub delivering the
+  notice to the deployed command, and a notice that ends in the dead letters.
+  A caller that passes `completeOnly`: none exists yet. A scene deleted
+  between its group's first entries and its `complete`, which would take the
+  completion's number.
 - Risks: `services/core/RISKS.md` (Scene)
 
 ### C.core.scene.delete
@@ -817,13 +872,19 @@ the caller sees for such an error is unknown.
 - Procedure: `services/core/domains/scene/event_store`
 - Caller: `scene.register`, `scene.delete`, `session.change-scene` and the
   `deleted` fact, inside the deployment. Its events feed the `scenes`
-  projection. On no gateway.
-- Input: actions `register`, `delete`. State is `subject`, `group`, `founder`
-  and `deleted`.
-- Result: each action's payload is merged over the state.
+  projection. On no gateway. Each `register` event's notice is pushed to
+  `scene.register`.
+- Input: actions `register`, `complete`, `delete`. State is `subject`,
+  `group`, `principal` (the founder), `foundingNetwork`, `initiator` (a hash
+  of the session that registered), after `complete` its `source` (the hash of
+  the `register` event) and `scene`, and `deleted`.
+- Result: each action's payload is merged over the state. The store keeps
+  one `complete` per `register` event for the command.
 - Failure: a number already taken is 412, which is what refuses a second
-  scene for one subject and the later of two deletes at once. `delete` is
-  numbered, so it is written before `scene.delete` answers.
+  scene for one subject and the later of two deletes at once. `register` is
+  numbered 0 and `complete` 1, so both are written before `scene.register`
+  answers. `delete` is numbered, so it is written before `scene.delete`
+  answers.
 - Tests: `services/core/domains/scene/event_store/blossm.yaml`
 - Assumed: none noted.
 - Risks: `services/core/RISKS.md` (Scene)

@@ -13,15 +13,20 @@ it is closed.
   is always the scene's own. A name the token lacks is added: `scene.register`
   refuses the ones that matter today, see Scene below.
 
-- **An account merge that has gone stale costs the code.** The merge is
-  worked out when `save` is called and written when the code is answered. If
-  the session's principal gained or lost anything in between, the merge is
-  refused: the answer fails with 412 after the code is used up, and `save`
-  has to be called again.
+- **An account merge that has gone stale ends its answer, and a new code is
+  needed.** The merge is worked out when `save` is called and written when
+  the code is answered. If the session's principal gained or lost anything in
+  between, the merge is refused before anything else is written. That is
+  recorded on the challenge as how the answer ended (`complete` with
+  `outcome: stale-merge`), so nothing tries it again, and the answer is 409
+  with `reason: stale-merge` however often the code is sent. `save` has to be
+  called again. The 409 does not clear the challenge cookie: the gateway sets
+  and clears cookies only on an answer that succeeds. The cookie is replaced
+  by the next challenge, or expires within its hour.
 - **The merge is two writes to the principal store**: the account's
-  principal gains the roles, then the session's gives them up. The second is
-  the numbered one, and it is written first, so a refused merge writes
-  neither.
+  principal gains the roles and the session's gives them up. They are one
+  step, written together, and the second is numbered, so a refused merge
+  writes neither.
 - **A token's `sub` stays the first principal the session had**, also after
   the session takes an account's principal. Nothing decides anything from
   `sub`; code that starts to would read the wrong principal.
@@ -29,6 +34,9 @@ it is closed.
 - **Two commands on one session at the same moment: one answers 412.**
   Every session event is numbered, so the second to arrive is refused and
   can be sent again. That is what stops two of them from both landing.
+  `upgrade` reads the session again once when it is the one refused, because
+  the request and the notice of one answer or one registration send it at
+  the same moment; a second refusal is passed on.
 - **`terminate` and `change-scene` skip the gateway's session checks.** They
   are routed with `protection: context` so that a session in a deleted scene
   can still leave it and log out. Each refuses a terminated session itself; a
@@ -39,14 +47,6 @@ it is closed.
   other field is signed as sent, and so are the issuer, audience and subject
   of the claims. It is on no gateway: whoever may invoke it can mint a token
   for a live session. Keep its invokers to the commands that call it.
-
-- **A token made by `upgrade` outlives the one it replaces by a moment.**
-  `upgrade` works out the time the old token has left, then fetches the
-  signing key, then counts that time from after the fetch. The new token
-  expires later than the old by however long the fetch took. That is a
-  fraction of a second on a 90 day token. `change-scene` and `access` sign
-  the old expiry itself; `upgrade` doing the same, or no longer signing,
-  closes it.
 
 ## Scene
 
@@ -65,25 +65,25 @@ it is closed.
   affects only that network's subjects.
 - **A subject has one scene, and whoever registers it first founds it.** The
   scene's root is worked out from its subject, so a second registration is
-  refused. The founder asking again is answered with the scene that is
-  there, and while the group holds no more than its two first entries, the
-  founder's role and those entries are written again in case one was lost.
-  After any later change to the group nothing is rewritten, so a founding
-  entry lost and not noticed until then needs an operator. A session that had no principal when it registered can't ask again
-  unless it kept the token it was answered with: the principal made for it
-  is the founder, and a retry without that token is refused like anyone
-  else's. A command that registers a scene for something it creates should
-  do both in one go, or another caller can found the scene in between.
+  refused. Two may ask again and are answered with the scene that is there:
+  the founder, and the session the scene was registered from, which is known
+  by a hash kept in the scene and may never have got the token that names
+  the founder. Whoever holds that session's token can therefore be signed a
+  token naming the founder, which is the principal the session already has.
+  A command that registers a scene for something it creates should do both
+  in one go, or another caller can found the scene in between.
+- **A scene whose founding cannot be finished stays unfinished until someone
+  repairs it.** The scene is written first, and the founder's roles, the
+  group's first entries and the session's upgrade follow as steps, tried
+  again by the request, by asking again, and by the event's notice about 20
+  times before it is set aside in the project's dead letters, where nothing
+  alerts anyone yet. Until then the subject has a scene its founder cannot
+  enter.
 - **A scene's subject can't be called `key`, `connection` or `account`.**
   Entering a scene writes the subject into the token under its domain name.
   The gateways read the first two to tell a node from a person, and account
   commands act on the third. A new command that trusts another name a
   session can lack must add it to this check.
-
-- **A session with no principal is given one before its scene is written.**
-  `scene.register` upgrades the session first. If the scene then fails to be
-  written, the session's record names a principal the caller never got a token
-  for, and that principal founds nothing.
 
 ## Challenge
 
@@ -116,6 +116,26 @@ it is closed.
 - **A mail that cannot be sent is retried about 20 times and then set
   aside**, in the project's dead letters, where nothing alerts anyone yet. The
   person is answered 202 either way and has to ask for a new code.
+- **A sign-in that keeps failing after its code was accepted ends in the
+  dead letters.** The answer is written first, and what it sets off (the
+  carried events, the session's upgrade, the completion) is tried again by
+  the request, by the same code sent again, and by the event's notice. A
+  fault that does not pass, in the code or in how a store or command is set
+  up, fails every try: after about 20 the notice is set aside in the
+  project's dead letters, where nothing alerts anyone yet, until an operator
+  mends the fault and sends it again. The same code sent again also tries
+  again, for as long as the challenge token lasts.
+- **The code of an accepted answer can be guessed without a limit, for the
+  rest of the challenge token's hour.** Once an answer is accepted, a wrong
+  code is refused and not counted, so that a right one can always pick the
+  sign-in up: a counted attempt would take the number the completion is
+  written at. Someone who holds the challenge token of an accepted answer,
+  and not the code, can therefore try all million codes and be signed the
+  session's token. Before acceptance five wrong codes still close the
+  challenge. The challenge cookie is cleared with the answer, so this needs a
+  token taken before then or one whose answer was lost. A limit at the edge,
+  or counting attempts somewhere other than the challenge's own events,
+  closes it.
 - **The code stays in the stored challenge after it has expired.** The
   `issue` event keeps what was mailed, the address and the message with the
   code, encrypted with the `email/address` key. Whoever can read the challenge
