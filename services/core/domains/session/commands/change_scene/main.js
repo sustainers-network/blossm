@@ -56,7 +56,8 @@ export default async ({ payload, context, claims, aggregateFn }) => {
       issuer: claims.iss,
       subject: claims.sub,
       audience: claims.aud,
-      expiresIn: Date.parse(claims.exp) - deps.fineTimestamp(),
+      // The old token's own expiry, so this one can't outlive it.
+      expiresAt: claims.exp,
     },
     payload: {
       context: {

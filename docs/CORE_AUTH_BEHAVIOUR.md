@@ -213,9 +213,8 @@ the caller sees for such an error is unknown.
   or `domain`, or 400. A scene that does not exist is 404.
 - Result: 202. Cookie `access` replaced by a token for the same session that
   names the scene, its group, its subject under the subject's domain name, and
-  `domain`. The scene left behind is taken out. It is meant to expire when the
-  old token did, and expires later by however long fetching the signing key
-  took, as in `C.core.session.upgrade`.
+  `domain`. The scene left behind is taken out. It expires exactly when the
+  old token did, however long signing takes.
 - Events: `change-scene` on the session root, numbered, in core.session.
 - Timing: written before the answer.
 - Idempotency: none in effect. A repeat with the same `headers.idempotency`
@@ -225,8 +224,7 @@ the caller sees for such an error is unknown.
 - Tests: `services/core/domains/session/commands/change_scene/test/unit/main.js`,
   `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
 - Assumed: two commands on one session at once. An updates stream opened in
-  the scene that was left. How far past the old token's expiry the new one
-  runs.
+  the scene that was left.
 - Risks: `services/core/RISKS.md` (Session, Scene)
 
 ### C.core.session.upgrade

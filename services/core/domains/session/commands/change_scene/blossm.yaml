@@ -15,9 +15,9 @@ payload:
   scene: string
 
 dependencies:
-  "@blossm/jwt": "*"
+  # 0.0.75 is the first that takes `expiresAt`.
+  "@blossm/jwt": ">=0.0.75"
   "@blossm/gcp-kms": "*"
-  "@blossm/datetime": "*"
   "@blossm/errors": "*"
 
 devDependencies:
@@ -115,7 +115,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 20000
+        exp: 9999-12-31T00:00:00.000Z
       context:
         # Make sure the context principal is in the scene's group.
         principal:
@@ -150,7 +150,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 20000
+        exp: 9999-12-31T00:00:00.000Z
       context:
         # Make sure the context principal is not in the scene's group.
         principal:
@@ -205,7 +205,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 20000
+        exp: 9999-12-31T00:00:00.000Z
       context:
         # Make sure the context principal is in the scene's group.
         principal:
@@ -232,7 +232,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 20000
+        exp: 9999-12-31T00:00:00.000Z
       context:
         # Make sure the context principal is in the scene's group.
         principal:

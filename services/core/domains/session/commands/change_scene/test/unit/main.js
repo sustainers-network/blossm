@@ -50,7 +50,7 @@ const claims = {
   iss: "some-iss",
   aud: "some-aud",
   sub: "some-sub",
-  exp: deps.stringFromDate(new Date(deps.fineTimestamp() + 300)),
+  exp: "2030-01-01T00:00:00.000Z",
 };
 
 // The session, the scene and the caller's principal.
@@ -129,7 +129,7 @@ describe("Command handler unit tests", () => {
         issuer: claims.iss,
         subject: claims.sub,
         audience: claims.aud,
-        expiresIn: Date.parse(claims.exp) - deps.fineTimestamp(),
+        expiresAt: claims.exp,
       },
       payload: {
         context: {
@@ -191,6 +191,36 @@ describe("Command handler unit tests", () => {
     expect(
       (await refused({ sessionState: { terminated: "some-date" } })).message
     ).to.equal("This session is terminated.");
+  });
+  it("should keep the old expiry however long signing takes", async () => {
+    // The real token maker, with a key fetch and a signature that each take
+    // ten seconds.
+    const slowly = (value) => async () => {
+      clock.tick(10000);
+      return value;
+    };
+    replace(
+      deps,
+      "signer",
+      slowly({
+        keyId: "some-key-version",
+        signFn: slowly(Buffer.from("some-signature").toString("base64")),
+      })
+    );
+    const exp = new Date(Date.now() + 5000).toISOString();
+
+    const {
+      tokens: [{ value }],
+    } = await main({
+      payload,
+      context: { ...context },
+      claims: { ...claims, exp },
+      aggregateFn: stores(),
+    });
+
+    expect(
+      JSON.parse(Buffer.from(value.split(".")[1], "base64url")).exp
+    ).to.equal(exp);
   });
   it("should throw what signing throws", async () => {
     replace(deps, "signer", fake.resolves({}));
