@@ -257,6 +257,37 @@ the caller sees for such an error is unknown.
   has a TODO on it). How far past the old token's expiry the new one runs.
 - Risks: `services/core/RISKS.md` (Session)
 
+### C.core.session.access
+
+- Procedure: `services/core/domains/session/commands/access`
+- Caller: internal only, no gateway route. No command calls it yet. It is for
+  a command that has written a change to the session and then needs the token
+  for it. Needs `session` in the context.
+- Input: no payload. The context to sign is the context of the request, and
+  the claims of the token being replaced are its claims (`iss`, `aud`, `sub`,
+  `exp`).
+- Preconditions: the session is not terminated, or 400. The `principal` and
+  the `account` in the context are each the one the stored session holds, by
+  root, service and network, and neither is there when the session holds
+  none, or 403.
+- Result: 200. Body: the `context` as sent. Token `access` with that context,
+  the issuer and audience of the claims, and exactly their `exp`, however
+  long signing takes. Its subject is the claims' subject, or the context's
+  principal's root.
+- Events: none. It writes nothing.
+- Timing: nothing is written. The session is read once, before signing.
+- Idempotency: a repeat is answered with a new token for the same context
+  and expiry.
+- Concurrency: none of its own. A session terminated or changed after the
+  read still gets this one token.
+- Failure: if signing fails the caller gets the error and can ask again.
+- Tests: `services/core/domains/session/commands/access/test/unit/main.js`,
+  `services/core/domains/session/commands/access/blossm.yaml`
+- Assumed: the generated suite against a real store and key, which only a
+  build runs. A caller: none exists yet. Claims whose `exp` has passed are
+  signed as they are, and the token is refused wherever it is used.
+- Risks: `services/core/RISKS.md` (Session)
+
 ### F.core.session.terminated
 
 - Procedure: `services/core/domains/session/facts/terminated`

@@ -34,6 +34,12 @@ it is closed.
   can still leave it and log out. Each refuses a terminated session itself; a
   command added to that gateway the same way must do so too.
 
+- **`session.access` signs the context it is sent**, after checking only
+  that its principal and account are the session's. A scene, a group or any
+  other field is signed as sent, and so are the issuer, audience and subject
+  of the claims. It is on no gateway: whoever may invoke it can mint a token
+  for a live session. Keep its invokers to the commands that call it.
+
 - **A token made from another outlives it by a moment.** `upgrade` and
   `change-scene` work out the time the old token has left, then fetch the
   signing key, then count that time from after the fetch. The new token
