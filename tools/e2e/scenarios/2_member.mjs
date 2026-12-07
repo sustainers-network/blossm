@@ -26,17 +26,41 @@ export default async (world) => {
       check(alice.token("challenge"), "the challenge token was removed");
     });
 
-    await step("signs in with the code mailed to them", async () => {
-      const code = await ask("Code mailed to Alice's configured test address:");
+    let code;
+    await step("signs in with the code mailed to them, in one answer", async () => {
+      code = await ask("Code mailed to Alice's configured test address:");
+      // Sent with a copy of the cookies, so what this answer sets is thrown
+      // away: Alice is left as a browser that never got it.
+      const { context } = expect(
+        await alice.command(
+          "challenge.core",
+          "answer",
+          { code },
+          { auth: { cookies: { ...alice.state.cookies } } }
+        ),
+        202
+      );
+      check(context.account && context.principal, "no account in the context");
+      check(alice.token("challenge"), "the challenge token was removed");
+      check(!alice.context().account, "the lost answer signed Alice in");
+    });
+
+    await step("gets the same sign-in by sending the code again after a lost answer", async () => {
       const { context } = expect(
         await alice.command("challenge.core", "answer", { code }),
         202
       );
       check(context.account && context.principal, "no account in the context");
+      const held = alice.context();
+      check(
+        held.account?.root == context.account.root &&
+          held.principal?.root == context.principal.root,
+        "the access token does not name the account"
+      );
       check(!alice.token("challenge"), "the challenge token was kept");
     });
 
-    await step("cannot use the same code twice", async () => {
+    await step("cannot answer once the challenge cookie is cleared", async () => {
       expect(
         await alice.command("challenge.core", "answer", { code: "000000" }),
         401
