@@ -879,20 +879,38 @@ the caller sees for such an error is unknown.
 - Preconditions: the token's scene is of a node, and the node is verified, or
   403.
 - Result: 202. Body: the key's `root`, its `secret` (40 characters, shown this
-  once and kept only as a hash) and `receipt.key`.
-- Events: `create` on a new key root in system.key. `add-roles` (the roles
-  asked for over the node, and GroupMember of the scene's group) and
-  `set-subject` on a new principal in core.principal. None is numbered.
-- Timing: all queued. The secret is answered before the key is written.
-- Idempotency: none. Each call makes a new key and principal.
-- Concurrency: does not arise, the roots are new.
-- Failure: a queue failure is thrown. A queued event that is never written
-  leaves the caller holding a secret for a key that does not exist, or a key
-  with no roles.
+  once and kept only as a hash) and `receipt.key`. Answered only once the
+  key, its principal's roles and `complete` are written, so the key works for
+  the very next request.
+- Events: `create` on a new key root in system.key, numbered 0, with the hash
+  of the secret, the key's principal and the role ids asked for. Then, as the
+  step `principal-setup`, `add-roles` (the roles asked for over the node, and
+  GroupMember of the scene's group) and `set-subject` on that principal in
+  core.principal, written together. Then `complete` on the key root, numbered
+  1, with `source` (the hash of the `create` event), `key` and `principal`.
+  The secret is in no event and no step.
+- Timing: `create` is written first. The command is then run for that stored
+  event, see "A command that runs on an event": by the request, which waits
+  for it, and by the event's notice from Pub/Sub. Whichever is second finds
+  the work done. The secret is put in the answer after `complete` is stored,
+  from the request's memory.
+- Idempotency: none for a request. Each call makes a new key, principal and
+  secret, whatever idempotency value is sent. The work for one `create` event
+  is done once: its two steps are each kept once by their store.
+- Concurrency: does not arise between requests, the roots are new. The
+  request and the notice of one key write the same steps.
+- Failure: if `create` is not written, nothing is and the request fails. If
+  anything after it fails, the request fails without answering a secret, and
+  the notice is sent again until the key has its roles and `complete`. That
+  key then exists with its roles and no one holds its secret, which cannot be
+  worked out or answered again: the caller makes another key. The same holds
+  for an answer that is lost on its way to the caller.
 - Tests: `services/system/domains/key/commands/create/test/unit/main.js`,
+  `services/system/domains/key/commands/create/blossm.yaml`,
   `tools/e2e/scenarios/5_node.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
-- Assumed: a key used before its events are written. A queued event that is
-  lost. Nothing limits how many keys a node has.
+- Assumed: Pub/Sub delivering the notice to the deployed command, and a
+  notice that ends in the dead letters. Nothing limits how many keys a node
+  has, or removes a key nobody holds the secret of.
 - Risks: `services/system/RISKS.md` (Key and connection, Node)
 
 ### C.system.key.revoke
@@ -941,11 +959,14 @@ the caller sees for such an error is unknown.
 
 - Procedure: `services/system/domains/key/event_store`
 - Caller: the key commands and the `state` fact, inside the deployment. On no
-  gateway.
-- Input: actions `create`, `revoke`. State holds the hash of the secret, never
-  the secret.
-- Result: each action's payload is merged over the state.
-- Failure: a number already taken is 412. `create` is queued.
+  gateway. Each `create` event's notice is pushed to `key.create`.
+- Input: actions `create`, `complete`, `revoke`. State holds the hash of the
+  secret, never the secret, the role ids asked for, and after `complete` its
+  `source` (the hash of the `create` event) and `key`.
+- Result: each action's payload is merged over the state. The store keeps one
+  `complete` per `create` event for the command.
+- Failure: a number already taken is 412. `create` is numbered 0 and
+  `complete` 1, so both are written before `key.create` answers.
 - Tests: `services/system/domains/key/event_store/blossm.yaml`
 - Assumed: none noted.
 - Risks: `services/system/RISKS.md` (Key and connection)

@@ -621,7 +621,8 @@ needed no token grant: the first delivery arrived without one.
 
 A command that runs on events is pushed its notices as the same identity,
 from `@blossm/cli` `0.0.1989`. `comms.email.send-auth-code` is the first: it
-runs on each `issue` event of the challenge store. Its deployment lets the
+runs on each `issue` event of the challenge store. `system.key.create` is
+another, on each `create` event of the key store. Such a command's deployment lets the
 identity call it, makes its subscription, and makes the project's one
 `event-dead-letters` topic and pull subscription if they are not there, with
 the grants Pub/Sub's own account needs to move a notice to them. How to look
