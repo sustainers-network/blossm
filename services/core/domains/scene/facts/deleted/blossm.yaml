@@ -2,17 +2,23 @@ name: deleted
 domain: scene
 service: core
 
+# The fact refuses a request (403) whose context does not name a scene.
 contexts:
   - scene
 
 dependencies:
   "@blossm/errors": "*"
 
+# What the build runs against this fact before deploying it.
 testing:
+  # Not run: the base test of a fact reads only `steps`.
   normalize:
+    # An empty payload stays empty. Not run, see above.
     - payload: {}
       normalized: {}
 
+  # Procedures the build starts beside this fact: the real event stores it
+  # reads.
   dependencies:
     - domain: scene
       procedure: event-store
@@ -21,7 +27,14 @@ testing:
       procedure: event-store
       service: core
 
+  # Requests the build sends to the running fact, in order. `pre` first writes
+  # the listed events to their stores. `root` goes in the path and `query` and
+  # `context` in the query string. `response` expects 200 and a body holding at
+  # least what is listed; `code` alone expects that status. A context named
+  # under `contexts` is sent with a placeholder value unless the step gives it.
   steps:
+    # A scene with a delete event: the answer is true. No principal is needed to
+    # learn that.
     - pre:
         - domain: scene
           service: core
@@ -33,6 +46,7 @@ testing:
         scene:
           root: some-scene-root
       response: true
+    # A registered scene, asked by a member of its group: the answer is false.
     - pre:
         - domain: scene
           service: core
@@ -72,10 +86,12 @@ testing:
           service: core
           network: some.network
       code: 401
+    # The same scene asked with no principal at all: 401.
     - context:
         scene:
           root: some-other-scene-root
       code: 401
+    # A scene with no events: 404.
     - context:
         scene:
           root: some-missing-scene-root

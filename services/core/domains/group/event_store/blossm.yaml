@@ -1,8 +1,12 @@
 domain: group
 service: core
 
+# When the store builds a block, each event's payload and each state goes into
+# it as it is. `false` would encrypt them.
 isPublic: true
 
+# The actions an event in this store can have. The store refuses an event with
+# any other.
 actions:
   # Who runs the group. Members and their roles live on each principal; the
   # admins are listed here as well, so that the group's commands decide who
@@ -18,6 +22,8 @@ actions:
   - add-networks
   - remove-networks
 
+# The fields a state can hold and the type of each. The store refuses an event
+# whose payload gives one of them a value of the wrong type.
 schema:
   networks:
     - String
@@ -28,24 +34,41 @@ schema:
 dependencies:
   "@blossm/array-difference": "*"
 
+# What the build runs against this store before deploying it.
 testing:
+  # Events the build writes to the running store. It writes the first to a new
+  # root, expects 204 (stored) and reads the state back holding that payload. It
+  # writes the second to the same root and expects 204. The same two feed its
+  # checks of streams, blocks, event numbers, repeated idempotency keys and
+  # unknown actions. For each schema field it also sends a wrong value, in the
+  # first example that has the field, and expects it refused.
   examples:
+    # A network let in. Stored, and the state must then hold it.
     - action: add-networks
       payload:
         networks:
           - some.network
+    # An admin added. Written to the same root and must be stored.
     - action: add-admins
       payload:
         admins:
           - some-principal-root
+    # A network removed. The base test does not run this one: it writes only the
+    # first two examples, and every schema field here is already in an earlier
+    # example.
     - action: remove-networks
       payload:
         networks:
           - some.network
 
+  # Unit cases for handlers.js. Each example calls the handler of its `action`
+  # with `state` (empty when left out) and `payload`. The answer must equal
+  # `result`, or the payload when no result is given.
   handlers:
     - action: add-admins
       examples:
+        # Adding an admin who is one already and one who is not: only the new
+        # one is added, and the networks are kept.
         - state:
             networks:
               - some.network
@@ -61,6 +84,7 @@ testing:
             admins:
               - some-root
               - some-other-root
+        # Adding an admin to a group with no state: the list starts with them.
         - state: {}
           payload:
             admins:
@@ -70,6 +94,8 @@ testing:
               - some-root
     - action: replace-admins
       examples:
+        # The first root is an admin: the second takes its place and the other
+        # admin stays.
         - state:
             admins:
               - some-root
@@ -107,6 +133,8 @@ testing:
               - some-other-root
     - action: remove-admins
       examples:
+        # Removing an admin and someone who is not one: the admin goes and the
+        # other admin stays.
         - state:
             admins:
               - some-root
@@ -118,6 +146,7 @@ testing:
           result:
             admins:
               - some-other-root
+        # Removing from a group with no state: the admins are an empty list.
         - state: {}
           payload:
             admins:
@@ -126,6 +155,8 @@ testing:
             admins: []
     - action: add-networks
       examples:
+        # Adding a network that is in already and one that is not: only the new
+        # one is added.
         - state:
             networks:
               - some.network
@@ -139,6 +170,7 @@ testing:
               - some.other-network
     - action: remove-networks
       examples:
+        # Removing one of two networks: the other stays.
         - state:
             networks:
               - some.network
@@ -149,6 +181,7 @@ testing:
           result:
             networks:
               - some.other-network
+        # Removing from a group with no state: the networks are an empty list.
         - state: {}
           payload:
             networks:

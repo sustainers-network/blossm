@@ -1,6 +1,13 @@
 domain: node
 service: system
 
+# The commands this gateway serves, each at POST /<name>. `privileges: none`
+# asks for a valid access token and no privilege. A list under `privileges`
+# names what the caller's roles must grant on this gateway's service and domain:
+# here, update on system node. The build calls each route three times: with an
+# access token it makes for the route, with no token and with a made-up token.
+# The first must not come back 401 (unauthenticated) or 500 and up; the other
+# two must come back 401.
 commands:
   - name: register
     privileges: none
@@ -15,6 +22,7 @@ commands:
 # The build's test signs in with this group: a route scoped to a group
 # refuses a token that names none.
 testing:
+  # The context the build puts in the token it makes for each route.
   context:
     group:
       root: some-group-root

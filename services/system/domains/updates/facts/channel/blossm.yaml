@@ -6,7 +6,11 @@ dependencies:
   "@blossm/request": "*"
   "@blossm/errors": "*"
 
+# What the build runs against this fact before deploying it.
 testing:
+  # Stand-ins the build starts beside this fact. `procedure: http` is a web
+  # server at `host`, here in place of a view gateway. It answers each request
+  # listed under `mocks` with that `code` and `response`.
   dependencies:
     - procedure: http
       host: v.some-context.local.network
@@ -16,7 +20,12 @@ testing:
           code: 200
           response: some-channel
 
+  # Requests the build sends to the running fact, in order. `pre` first writes
+  # the listed events to their stores. `root` goes in the path and `query` and
+  # `context` in the query string. `response` expects 200 and a body holding at
+  # least what is listed; `code` alone expects that status.
   steps:
+    # A channel of a view in a context the caller holds, on this network: 200.
     - query:
         name: some-name
         context: some-context
@@ -27,6 +36,7 @@ testing:
           service: some-context-service
           network: some-context-network
       code: 200
+    # The same with a `source` named: 200.
     - query:
         name: some-name
         source: some-source

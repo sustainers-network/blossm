@@ -5,6 +5,7 @@ name: scenes
 # which groups the caller is in on every read.
 group: true
 
+# A read returns a list of rows. `true` would return a single row.
 one: false
 
 # What the scene is of. The scene's own root is the row's id.
@@ -17,10 +18,18 @@ schema:
 
 # The index on a row's groups is made by the store itself.
 indexes: []
+# The orders a read may ask for: none.
 sorts: []
 
+# What the build runs against this view store before deploying it.
 testing:
+  # Rows the build writes to the running store. The first is written to one id
+  # and a read of the store must return it holding its `get`. A read with no
+  # context must then come back 403. The second is written over the same id and
+  # a read of that id must hold its `get`. The row is then deleted. A wrong type
+  # sent for the first schema field must be refused.
   examples:
+    # A scene of one node. Written, then read back as the only row.
     - update:
         subject:
           root: some-node-root
@@ -34,6 +43,8 @@ testing:
             domain: node
             service: system
             network: local.network
+    # A scene of another node, written over the first: the row then holds the
+    # new subject.
     - update:
         subject:
           root: some-other-node-root

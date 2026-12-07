@@ -2,6 +2,8 @@ name: upgrade
 domain: session
 service: core
 
+# The command refuses a request (403) whose context does not name a session. The
+# build first posts with an empty context and expects that 403.
 contexts:
   - session
 
@@ -21,25 +23,42 @@ devDependencies:
   "sinon-chai": "^4.0.0"
   "chai-datetime": "^1.8.1"
 
+# What the build runs against this command before deploying it.
 testing:
+  # Payloads for this command's own validate.js, which asks that every field be
+  # a reference: a root, a service and a network.
   validate:
+    # Each of these must pass validation.
     ok:
+      # A principal given as a reference.
       - principal:
           root: some-principal-root
           service: some-principal-root
           network: some.principal-network
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409. The first is also posted to the running command,
+    # which must answer 409.
     bad:
+      # A principal that is a number.
       - principal: 1
+      # A root that is a number.
       - principal:
           root: 1
+      # A network that is not a domain name.
       - principal:
           network: some-string
+      # A service that is a number.
       - principal:
           service: 1
+      # A network that is a number.
       - principal:
           network: 1
 
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
   normalize:
+    # The reference's three fields are kept and any other field in it is
+    # dropped.
     - payload:
         principal:
           root: some-principal-root
@@ -52,14 +71,27 @@ testing:
           service: some-principal-service
           network: some.principal-network
 
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
   dependencies:
     - domain: principal
       procedure: event-store
       service: core
 
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. A context
+  # named under `contexts` is sent with a placeholder unless the step gives it.
+  # `claims` are sent as the claims of the caller's token. `tokens` asks that
+  # the body has `_tokens`, and only in a step that also has a `response`; what
+  # is listed under it is not compared. `code` is the status expected. A
+  # `response` must be held in the body; a key with no value only has to be
+  # there.
   steps:
+    # An empty payload: 204, there is nothing to upgrade.
     - payload: {}
       code: 204
+    # A started session is given a principal: 202, with tokens and a context
+    # that keeps what it had and adds the principal.
     - pre:
         - domain: session
           service: core
@@ -93,6 +125,7 @@ testing:
           type: access
           value:
       code: 202
+    # A terminated session: 400.
     - pre:
         - domain: session
           service: core

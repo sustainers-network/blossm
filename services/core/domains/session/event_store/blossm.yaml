@@ -1,14 +1,20 @@
 domain: session
 service: core
 
+# When the store builds a block, each event's payload and each state in it is
+# encrypted. `true` would write them as they are.
 isPublic: false
 
+# The actions an event in this store can have. The store refuses an event with
+# any other.
 actions:
   - start
   - upgrade
   - change-scene
   - terminate
 
+# The fields a state can hold and the type of each. The store refuses an event
+# whose payload gives one of them a value of the wrong type.
 schema:
   terminated: Date
   scene:
@@ -30,8 +36,17 @@ schema:
     platform: String
     agent: String
 
+# What the build runs against this store before deploying it.
 testing:
+  # Events the build writes to the running store. It writes the first to a new
+  # root, expects 204 (stored) and reads the state back holding that payload. It
+  # writes the second to the same root and expects 204. The same two feed its
+  # checks of streams, blocks, event numbers, repeated idempotency keys and
+  # unknown actions. For each schema field it also sends a wrong value, in the
+  # first example that has the field, and expects it refused.
   examples:
+    # A session started on a device. Stored, and the state must then hold the
+    # device.
     - action: start
       payload:
         device:
@@ -39,6 +54,7 @@ testing:
           type: mobile
           platform: ios
           agent: some-agent
+    # A second start, with a scene, to the same root. Must be stored.
     - action: start
       payload:
         previous: some-previous-session-root
@@ -51,9 +67,14 @@ testing:
           type: desktop
           platform: browser
           agent: some-other-agent
+    # A termination. Not written as it is: it is the first example with
+    # `terminated`, so the build sends it with a wrong value there and expects
+    # it refused.
     - action: terminate
       payload:
         terminated: 2020-12-31T00:00:00.000Z
+    # A change of scene. The base test does not run this one: it writes only the
+    # first two examples, and this one has no schema field.
     - action: change-scene
       payload:
         context:
@@ -61,15 +82,21 @@ testing:
           service: some-scene-service
           domain: some-scene-domain
 
+  # Unit cases for handlers.js. Each example calls the handler of its `action`
+  # with `state` (empty when left out) and `payload`. The answer must equal
+  # `result`, or the payload when no result is given.
   handlers:
     - action: start
       examples:
+        # A start with no state before it: the state is the payload.
         - payload:
             device:
               ip: some-ip
               type: mobile
               platform: ios
               agent: some-agent
+        # A start that names a principal, account and scene: the state is the
+        # whole payload.
         - state: {}
           payload:
             context:
@@ -119,6 +146,8 @@ testing:
               agent: some-agent
     - action: upgrade
       examples:
+        # An upgrade with a principal and no state before it: the state holds
+        # the principal.
         - payload:
             principal:
               root: some-principal-root
@@ -129,6 +158,7 @@ testing:
               root: some-principal-root
               service: some-principal-service
               network: some.principal-network
+        # An upgrade with a field other than a principal: it is kept as well.
         - payload:
             something:
               root: some-root
@@ -139,6 +169,8 @@ testing:
               root: some-root
               service: some-service
               network: some-network
+        # An upgrade over a session with a principal: the principal stays and
+        # the new field is added.
         - state:
             principal:
               root: some-principal-root
@@ -160,6 +192,7 @@ testing:
               network: some-network
     - action: terminate
       examples:
+        # A termination: the state holds the time.
         - state: {}
           payload:
             terminated: 2021-01-03T00:02:15.000Z
@@ -167,6 +200,7 @@ testing:
             terminated: 2021-01-03T00:02:15.000Z
     - action: change-scene
       examples:
+        # A change of scene with no state before it: the state is the payload.
         - payload:
             scene:
               root: some-scene-root

@@ -1,6 +1,11 @@
 domain: principal
 service: core
 
+# The facts this gateway serves, each at GET /<name>. `privileges: none` asks
+# for a valid access token and no privilege. The build calls each route three
+# times: with an access token it makes for the route, with no token and with a
+# made-up token. The first must not come back 401 (unauthenticated) or 500 and
+# up; the other two must come back 401.
 facts:
   - name: roles
     privileges: none

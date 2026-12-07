@@ -5,13 +5,22 @@ service: core
 dependencies:
   "@blossm/errors": "*"
 
+# What the build runs against this fact before deploying it.
 testing:
+  # Procedures the build starts beside this fact: the real event stores it
+  # reads.
   dependencies:
     - domain: role
       procedure: event-store
       service: core
 
+  # Requests the build sends to the running fact, in order. `pre` first writes
+  # the listed events to their stores. `root` goes in the path and `query` and
+  # `context` in the query string. `response` expects 200 and a body holding at
+  # least what is listed; `code` alone expects that status.
   steps:
+    # A role created in some.network, asked for by its id from that network: its
+    # permissions come back.
     - pre:
         - domain: role
           service: core
@@ -35,7 +44,7 @@ testing:
         - privilege: some-privilege
           domain: some-domain
           service: some-service
-    # Should return empty if network not found
+    # The role is in another network than the one asking: no role is found, 400.
     - pre:
         - domain: role
           service: core
@@ -56,7 +65,7 @@ testing:
       query:
         id: some-id
       code: 400
-    # Should return empty if id not found
+    # An id no role in the asking network has: 400.
     - pre:
         - domain: role
           service: core

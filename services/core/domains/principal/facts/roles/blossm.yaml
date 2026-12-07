@@ -2,6 +2,7 @@ name: roles
 domain: principal
 service: core
 
+# The fact refuses a request (403) whose context does not name a principal.
 contexts:
   - principal
 
@@ -11,7 +12,10 @@ devDependencies:
   "sinon": "^21.0.0"
   "sinon-chai": "^4.0.0"
 
+# What the build runs against this fact before deploying it.
 testing:
+  # Procedures the build starts beside this fact: the real event stores it
+  # reads.
   dependencies:
     - domain: principal
       procedure: event-store
@@ -21,7 +25,14 @@ testing:
       procedure: event-store
       service: core
 
+  # Requests the build sends to the running fact, in order. `pre` first writes
+  # the listed events to their stores. `root` goes in the path and `query` and
+  # `context` in the query string. `response` expects 200 and a body holding at
+  # least what is listed; `code` alone expects that status. A context named
+  # under `contexts` is sent with a placeholder value unless the step gives it.
   steps:
+    # A principal with roles in two networks, asked from some.network: only the
+    # role whose subject is in that network comes back.
     - pre:
         - domain: principal
           service: core
@@ -49,6 +60,7 @@ testing:
             root: some-role-subject-root
             service: some-role-subject-service
             network: some.network
+    # A principal with an empty list of roles gets an empty list.
     - pre:
         - domain: principal
           service: core
@@ -111,6 +123,8 @@ testing:
             domain: group
             service: core
             network: local.network
+    # The same member, naming the group that does not list some.network: an
+    # empty list.
     - context:
         network: some.network
         principal:
@@ -120,6 +134,7 @@ testing:
           service: core
           network: local.network
       response: []
+    # A principal with no events: 404.
     - context:
         network: some.network
         principal:

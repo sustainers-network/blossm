@@ -2,10 +2,15 @@ name: change-scene
 domain: session
 service: core
 
+# The command refuses a request (403) whose context does not name both a session
+# and a principal. The build first posts with an empty context and expects that
+# 403.
 contexts:
   - session
   - principal
 
+# The fields a payload may hold and the type of each. The command refuses a
+# payload that breaks this (409) before its handler runs.
 payload:
   scene: string
 
@@ -22,21 +27,34 @@ devDependencies:
   "sinon-chai": "^4.0.0"
   "chai-datetime": "^1.8.1"
 
+# What the build runs against this command before deploying it.
 testing:
+  # Payloads for the validation made from `payload` above.
   validate:
+    # Each of these must pass validation.
     ok:
+      # A scene named by its root.
       - scene: some-scene-root
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409. The first is also posted to the running command,
+    # which must answer 409.
     bad:
+      # A scene that is not a string.
       - scene:
           a: 1
 
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
   normalize:
+    # The scene is kept and a field that is not in `payload` is dropped.
     - payload:
         scene: some-scene-root
         something: something
       normalized:
         scene: some-scene-root
 
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
   dependencies:
     - domain: scene
       procedure: event-store
@@ -45,6 +63,12 @@ testing:
       procedure: event-store
       service: core
 
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. `claims` are
+  # sent as the claims of the caller's token. `tokens` asks that the body has
+  # `_tokens`, and only in a step that also has a `response`; what is listed
+  # under it is not compared. `code` is the status expected. A `response` must
+  # be held in the body; a key with no value only has to be there.
   steps:
     # 0. Should change scene if the context principal holds a role in the scene's group.
     - pre:

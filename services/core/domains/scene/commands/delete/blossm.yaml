@@ -2,9 +2,14 @@ name: delete
 domain: scene
 service: core
 
+# The command refuses a request (403) whose context does not name a principal.
+# The build first posts with an empty context and expects that 403.
 contexts:
   - principal
 
+# The fields a payload may hold and the type of each. The command refuses a
+# payload that breaks this (409) before its handler runs. `uuid` is a string in
+# the form of a UUID and `domain` a domain name such as some.network.
 payload:
   scene:
     root: uuid
@@ -22,15 +27,24 @@ devDependencies:
   "sinon-chai": "^4.0.0"
   "chai-datetime": "^1.8.1"
 
+# What the build runs against this command before deploying it.
 testing:
+  # Payloads for the validation made from `payload` above.
   validate:
+    # Each of these must pass validation.
     ok:
+      # A scene named by a UUID, a service and a network. No `bad` list is
+      # given, so the build tries no payload that should fail.
       - scene:
           root: cb00ed30-b743-4fda-a8a1-c27544374f2e
           service: some-service
           network: local.network
 
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
   normalize:
+    # The scene's three fields are kept and a field that is not in `payload` is
+    # dropped.
     - payload:
         scene:
           root: cb00ed30-b743-4fda-a8a1-c27544374f2e
@@ -43,12 +57,19 @@ testing:
           service: some-service
           network: local.network
 
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
   dependencies:
     - domain: group
       service: core
       procedure: event-store
 
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. `code` is the
+  # status expected. A `response` must be held in the body; a key with no value
+  # only has to be there.
   steps:
+    # An admin of the scene's group deletes the scene: 202.
     - pre:
         # The principal administers the group of the scene being deleted.
         - domain: group
@@ -130,6 +151,8 @@ testing:
           service: some-scene-service-root
           network: some.scene-network-root
       code: 403
+    # The same scene, now with a delete event before it: 204, nothing left to
+    # do.
     - pre:
         - domain: scene
           service: core

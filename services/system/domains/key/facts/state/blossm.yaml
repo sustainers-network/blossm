@@ -5,13 +5,22 @@ service: system
 dependencies:
   "@blossm/errors": "*"
 
+# What the build runs against this fact before deploying it.
 testing:
+  # Procedures the build starts beside this fact: the real event stores it
+  # reads.
   dependencies:
     - procedure: event-store
       domain: key
       service: system
 
+  # Requests the build sends to the running fact, in order. `pre` first writes
+  # the listed events to their stores. `root` goes in the path and `query` and
+  # `context` in the query string. `response` expects 200 and a body holding at
+  # least what is listed; `code` alone expects that status.
   steps:
+    # A created key, asked for by its root: its state comes back with the root
+    # added.
     - pre:
         - domain: key
           service: system
@@ -41,6 +50,7 @@ testing:
           service: some-scene-service
           network: some-scene-network
         network: some-network
+    # A key with no events: 404.
     - root: some-other-root
       code: 404
     # A revoked key authenticates nothing.

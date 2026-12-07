@@ -1,13 +1,19 @@
 domain: principal
 service: core
 
+# When the store builds a block, each event's payload and each state goes into
+# it as it is. `false` would encrypt them.
 isPublic: true
 
+# The actions an event in this store can have. The store refuses an event with
+# any other.
 actions:
   - add-roles
   - remove-roles
   - set-subject
 
+# The fields a state can hold and the type of each. The store refuses an event
+# whose payload gives one of them a value of the wrong type.
 schema:
   subject:
     domain: String
@@ -22,6 +28,7 @@ schema:
         service: String
         network: String
 
+# Fields the store can find a root by, besides the root itself.
 indexes:
   - subject.root
   - subject.domain
@@ -33,8 +40,18 @@ indexes:
 dependencies:
   "@blossm/array-difference": "*"
 
+# What the build runs against this store before deploying it.
 testing:
+  # Events the build writes to the running store. It writes the first to a new
+  # root, expects 204 (stored) and reads the state back holding that payload. It
+  # writes the second to the same root and expects 204. The same two feed its
+  # checks of streams, blocks, event numbers, repeated idempotency keys and
+  # unknown actions, and each index is asked for a value from the second example
+  # and must find a row. For each schema field it also sends a wrong value, in
+  # the first example that has the field, and expects it refused.
   examples:
+    # Two roles added to a principal with a subject. Stored, and the state must
+    # then hold the roles and the subject.
     - action: add-roles
       payload:
         roles:
@@ -71,6 +88,9 @@ testing:
           domain: some-other-subject-domain
           service: some-other-subject-service
           network: some.other-subject-network
+    # A role removed. The base test does not run this one: it writes only the
+    # first two examples, and every schema field here is already in an earlier
+    # example.
     - action: remove-roles
       payload:
         roles:
@@ -80,6 +100,9 @@ testing:
               domain: some-role-subject-domain
               service: some-role-subject-service
               network: some.role-subject-network
+    # A subject set. The base test does not run this one: it writes only the
+    # first two examples, and every schema field here is already in an earlier
+    # example.
     - action: set-subject
       payload:
         subject:
@@ -88,9 +111,14 @@ testing:
           service: yet-another-subject-service
           network: yet.another-subject-network
 
+  # Unit cases for handlers.js. Each example calls the handler of its `action`
+  # with `state` (empty when left out) and `payload`. The answer must equal
+  # `result`, or the payload when no result is given.
   handlers:
     - action: add-roles
       examples:
+        # Adding a role the principal has and one it has not: only the new one
+        # is added.
         - state:
             roles:
               - id: some-role
@@ -127,6 +155,7 @@ testing:
                   domain: some-other-role-subject-domain
                   service: some-other-role-subject-service
                   network: some.other-role-subject-network
+        # Adding a role the principal has not: it is added after the one it has.
         - state:
             roles:
               - id: some-role
@@ -157,6 +186,7 @@ testing:
                   domain: some-other-role-subject-domain
                   service: some-other-role-subject-service
                   network: some.other-role-subject-network
+        # Adding a role to a principal with no state: the list starts with it.
         - state: {}
           payload:
             roles:
@@ -176,6 +206,7 @@ testing:
                   network: some.role-subject-network
     - action: remove-roles
       examples:
+        # Removing one of two roles: the other stays.
         - state:
             roles:
               - id: some-role
@@ -206,6 +237,7 @@ testing:
                   domain: some-other-role-subject-domain
                   service: some-other-role-subject-service
                   network: some.other-role-subject-network
+        # Removing from a principal with no state: the roles are an empty list.
         - state: {}
           payload:
             roles:
@@ -219,6 +251,7 @@ testing:
             roles: []
     - action: set-subject
       examples:
+        # A subject set on a principal with no state: the state holds it.
         - state: {}
           payload:
             subject:
@@ -232,6 +265,7 @@ testing:
               domain: some-subject-domain
               service: some-subject-service
               network: some.subject-network
+        # A subject set over another: the new one replaces the old.
         - state:
             subject:
               root: some-subject-root

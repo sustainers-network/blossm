@@ -2,11 +2,17 @@ name: remove-networks
 domain: group
 service: core
 
+# The command acts on a root the caller names. Before validating, it refuses a
+# request without one (400), and the build posts one to see that.
 root: true
 
+# The command refuses a request (403) whose context does not name a principal.
+# The build first posts with an empty context and expects that 403.
 contexts:
   - principal
 
+# The fields a payload may hold and the type of each. The command refuses a
+# payload that breaks this (409) before its handler runs.
 payload:
   networks:
     - string
@@ -23,17 +29,30 @@ devDependencies:
   "sinon": "^21.0.0"
   "sinon-chai": "^4.0.0"
 
+# What the build runs against this command before deploying it.
 testing:
+  # Payloads for the validation made from `payload` above.
   validate:
+    # Each of these must pass validation.
     ok:
+      # A list of one network.
       - networks:
           - some.network
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409. The first is also posted to the running command,
+    # which must answer 409.
     bad:
+      # Networks that are a number, not a list.
       - networks: 3
+      # A list holding a number.
       - networks:
           - 3
 
+  # Not run: this command has no normalize.js, and the base test skips these
+  # without one.
   normalize:
+    # The networks are kept and a field that is not in `payload` is dropped. Not
+    # run, see above.
     - payload:
         networks:
           - some.network
@@ -42,6 +61,10 @@ testing:
         networks:
           - some.network
 
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. `root` is the
+  # group acted on. `code` is the status expected. A `response` must be held in
+  # the body; a key with no value only has to be there.
   steps:
     # An admin shuts a network out.
     - pre:

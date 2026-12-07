@@ -1,6 +1,13 @@
 domain: session
 service: core
 
+# The commands this gateway serves, each at POST /<name>. `privileges: none`
+# asks for a valid access token and no privilege. `protection: context` asks for
+# no token, and reads the context of one that is sent. The build calls each
+# route three times: with an access token it makes for the route, with no token
+# and with a made-up token. The first must not come back 401 (unauthenticated)
+# or 500 and up; the other two must come back 401. A `protection: context` route
+# is called once, with no token, and must come back neither 401 nor 500 and up.
 commands:
   - name: start
     # The same as "none", but if there **is** a token, parse out its context.

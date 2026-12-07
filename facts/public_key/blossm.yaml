@@ -7,7 +7,11 @@ dependencies:
 # The version a real key has differs by environment, so the build asks for one
 # no key has. The answers for real versions are covered by the unit tests.
 testing:
+  # Requests the build sends to the running fact, in order. Each step says what
+  # to send and the answer expected.
   steps:
+    # Asks for version 0 of the key, which no key has. `code` is the status
+    # expected: 404, not found.
     - query:
         version: "0"
       code: 404

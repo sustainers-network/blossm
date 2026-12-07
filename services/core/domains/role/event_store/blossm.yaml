@@ -1,13 +1,19 @@
 domain: role
 service: core
 
+# When the store builds a block, each event's payload and each state goes into
+# it as it is. `false` would encrypt them.
 isPublic: true
 
+# The actions an event in this store can have. The store refuses an event with
+# any other.
 actions:
   - create
   - add-permissions
   - remove-permissions
 
+# The fields a state can hold and the type of each. The store refuses an event
+# whose payload gives one of them a value of the wrong type.
 schema:
   name: String
   description: String
@@ -22,14 +28,24 @@ schema:
       domain: String
       service: String
 
+# Fields the store can find a root by, besides the root itself.
 indexes:
   - network
 
 dependencies:
   "@blossm/array-difference": "*"
 
+# What the build runs against this store before deploying it.
 testing:
+  # Events the build writes to the running store. It writes the first to a new
+  # root, expects 204 (stored) and reads the state back holding that payload. It
+  # writes the second to the same root and expects 204. The same two feed its
+  # checks of streams, blocks, event numbers, repeated idempotency keys and
+  # unknown actions, and each index is asked for a value from the second example
+  # and must find a row. For each schema field it also sends a wrong value, in
+  # the first example that has the field, and expects it refused.
   examples:
+    # A role created. Stored, and the state must then hold every field.
     - action: create
       payload:
         name: Some name
@@ -40,6 +56,9 @@ testing:
           - privilege: some-privilege
             domain: some-permission-domain
             service: some-permission-service
+    # A permission added. Written to the same root and must be stored. The
+    # `network` index is asked for the first example's value, since this one has
+    # none.
     - action: add-permissions
       payload:
         description: "Some description"
@@ -47,6 +66,9 @@ testing:
           - privilege: some-other-privilege
             domain: some-other-permission-domain
             service: some-other-permission-service
+    # A permission removed. The base test does not run this one: it writes only
+    # the first two examples, and every schema field here is already in an
+    # earlier example.
     - action: remove-permissions
       payload:
         permissions:
@@ -54,9 +76,13 @@ testing:
             domain: some-permission-domain
             service: some-permission-service
 
+  # Unit cases for handlers.js. Each example calls the handler of its `action`
+  # with `state` (empty when left out) and `payload`. The answer must equal
+  # `result`, or the payload when no result is given.
   handlers:
     - action: create
       examples:
+        # A creation with no state before it: the state is the payload.
         - payload:
             name: Some name
             network: some.network
@@ -68,6 +94,8 @@ testing:
                 service: some-permission-service
     - action: add-permissions
       examples:
+        # Adding a permission the role has and one it has not: only the new one
+        # is added. The payload's description is not kept.
         - state:
             name: Some name
             network: some.network
@@ -98,6 +126,7 @@ testing:
               - privilege: some-other-privilege
                 domain: some-other-permission-domain
                 service: some-other-permission-service
+        # Adding to a role with no state: the list starts with the permissions.
         - state: {}
           payload:
             permissions:
@@ -117,6 +146,8 @@ testing:
                 service: some-other-permission-service
     - action: remove-permissions
       examples:
+        # Removing a role's only permission: the list is empty and the rest is
+        # kept.
         - state:
             name: Some name
             network: some.network

@@ -2,6 +2,7 @@
 # Specify the name and context of the view store that this projection maps to.
 #
 name: sessions
+# The view store's context: each row belongs to one session.
 context: session
 
 #
@@ -45,11 +46,18 @@ testing:
   # You can omit the 'state' property if the event payload entirely
   # overwrites the state of the aggregate.
   #
+  #
+  # What the build does: it runs these against handlers.js. Each example
+  # calls the handler of its `event` with the aggregate's `state`, its root as
+  # `id` and the `action`. The answer must equal `result`: the row's `id`, and
+  # either an `update` to write or `del` to remove it.
   handlers:
     - event:
         domain: session
         service: core
       examples:
+        # A started session: the row gets the session's root as its id and its
+        # context, and holds the device.
         - action: start
           id: some-id
           state:
@@ -70,6 +78,8 @@ testing:
                 type: mobile
                 platform: ios
                 agent: some-agent
+        # The same with another device, to show the device is copied and not
+        # fixed.
         - action: start
           id: some-id
           state:
@@ -113,7 +123,16 @@ testing:
   # Specify a 'query' to, and either 'value' or 'values', depending on whether a
   # single object or an array of objects is expected.
   #
+  #
+  # What the build does: it runs these against the running projection, with the
+  # real event stores and view store beside it. Each step writes the event
+  # (`root`, `payload`, `groupsAdded`) to its store, tells the projection about
+  # it and expects 204. It then reads the view store with `result.query` and
+  # expects exactly as many rows as `result.values`, each holding at least what
+  # is listed.
   steps:
+    # A start event: one row with the device can be read under that session's
+    # context.
     - event:
         action: start
         domain: session

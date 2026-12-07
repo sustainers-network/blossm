@@ -1,11 +1,18 @@
 domain: updates
 service: system
 
+# The facts this gateway serves, each at GET /<name>. `privileges: none` asks
+# for a valid token and no privilege. `key: updates` checks the token against
+# the updates key instead of the access key. The build calls the route with an
+# access token it makes, with no token and with a made-up token, and all three
+# must come back 401: an access token is not signed by the updates key.
 facts:
   - name: channel
     privileges: none
     key: updates
 
+# The origins a browser may call this gateway from. `*` is any origin, since an
+# updates channel is read from other networks' pages.
 allow:
   - "*"
 

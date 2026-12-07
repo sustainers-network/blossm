@@ -1,6 +1,14 @@
 domain: challenge
 service: core
 
+# The commands this gateway serves, each at POST /<name>. `privileges: none`
+# asks for a valid access token and no privilege. `key: challenge` checks the
+# token of the answer route against the challenge key instead of the access key.
+# The build calls each route three times: with an access token it makes for the
+# route, with no token and with a made-up token. The first must not come back
+# 401 (unauthenticated) or 500 and up; the other two must come back 401. On the
+# answer route the first call must come back 401 too: an access token is not
+# signed by the challenge key.
 commands:
   - name: issue
     privileges: none
