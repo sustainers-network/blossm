@@ -4,7 +4,9 @@ import { fileURLToPath } from "node:url";
 import {
   blockers,
   conflicted,
+  chosen,
   leftOut,
+  unknown,
   order,
   plan,
   run,
@@ -133,7 +135,9 @@ test("the fixtures stay out of a deployment's scan for procedures", async () => 
   // `blossm deploy` reads every blossm.yaml in the repository and stops at one
   // it cannot parse. It does not enter a directory that has a config.yaml.
   const { existsSync } = await import("node:fs");
-  assert(existsSync(fileURLToPath(new URL("fixtures/config.yaml", import.meta.url))));
+  assert(
+    existsSync(fileURLToPath(new URL("fixtures/config.yaml", import.meta.url)))
+  );
 });
 
 test("deploys side by side, never ahead of what a procedure waits for", async () => {
@@ -151,7 +155,9 @@ test("deploys side by side, never ahead of what a procedure waits for", async ()
         assert.ok(done.has(callee), `${callee.dir} before ${p.dir}`);
       // Every earlier kind is finished, not only started.
       for (const q of ready)
-        if (kinds.indexOf(q.config.procedure) < kinds.indexOf(p.config.procedure))
+        if (
+          kinds.indexOf(q.config.procedure) < kinds.indexOf(p.config.procedure)
+        )
           assert.ok(done.has(q), `${q.dir} before ${p.dir}`);
       await new Promise((resolve) => setImmediate(resolve));
       running--;
@@ -205,4 +211,27 @@ test("leaves out a named procedure and whatever calls it", () => {
   const out = dirs(leftOut(procedures, [email]));
   assert.ok(out.includes("services/core/domains/challenge/commands/issue"));
   assert.deepEqual(dirs(leftOut(procedures, [])), []);
+});
+
+test("refuses what it does not take, so a mistyped flag deploys nothing", () => {
+  assert.deepEqual(unknown(["--help"]), ["--help"]);
+  assert.deepEqual(
+    unknown(["--dry-run", "--only", "a", "-e", "development"]),
+    []
+  );
+  // A flag's value is not read as a flag.
+  assert.deepEqual(unknown(["--from", "--plan", "--plam"]), ["--plam"]);
+});
+
+test("deploys only the procedures named, in deploy order", () => {
+  const procedures = ["a", "b", "c", "d"].map((dir) => ({ dir }));
+  const dirs = (list) => list.map((p) => p.dir);
+  assert.deepEqual(dirs(chosen(procedures, { only: ["c", "a"], start: 0 })), [
+    "a",
+    "c",
+  ]);
+  assert.deepEqual(dirs(chosen(procedures, { only: [], start: 2 })), [
+    "c",
+    "d",
+  ]);
 });

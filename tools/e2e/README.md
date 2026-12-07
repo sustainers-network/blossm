@@ -31,6 +31,7 @@ yarn e2e --email you@example.com --node-network example.com
 | `6_admins` | A founder, a deputy and a newcomer | Who may change a group: a member cannot, an admin can, a member may leave, an admin's role counts in the group's scene, and an admin leaves or steps down only when another admin says so. Needs no email. |
 | `7_scenes` | One person with two scenes | Entering one scene then the other, the token following, and a node with an unproven network being refused a key and told the DNS record it needs. Needs no email. |
 | `8_networks` | A keeper, a helper and an outsider | Which networks a group lets in: an admin adds and removes them, a member and a stranger cannot, and the network an admin acts through stays. With one network deployed it shows who may change the list, not what a listed network can then do. Needs no email. |
+| `9_views` | Two people with no account | The view of one's own session: it appears soon after the session starts, each person sees only their own, and no token is refused. Needs no email. |
 
 ## What a run prints
 

@@ -7,6 +7,7 @@
 //   node tools/deploy_all.mjs --from <dir>      start at this procedure
 //   node tools/deploy_all.mjs --jobs <n>        deploy at most n at a time, default 7
 //   node tools/deploy_all.mjs --except <dir>    leave this procedure out, and what calls it; repeatable
+//   node tools/deploy_all.mjs --only <dir>      deploy this procedure and no other; repeatable
 //   node tools/deploy_all.mjs -e <environment>  default: config.yaml's defaultEnv
 //
 // Anything but --plan runs `blossm deploy` and gcloud as the active gcloud
@@ -134,8 +135,7 @@ export const run = async (procedures, deploy, jobs) => {
 
 // Two builds that grant access on the same thing at the same moment: Google
 // refuses the second and asks for it to be tried again.
-export const conflicted = (output) =>
-  /concurrent policy changes/i.test(output);
+export const conflicted = (output) => /concurrent policy changes/i.test(output);
 
 // The procedures named, and every procedure that calls one of them. Takes
 // the procedures in deploy order.
@@ -146,6 +146,32 @@ export const leftOut = (procedures, dirs) => {
       out.add(p);
   return out;
 };
+
+// What a run takes. Anything else is refused: a mistyped flag must not
+// start a deploy of everything.
+const FLAGS = {
+  "--plan": 0,
+  "--dry-run": 0,
+  "--from": 1,
+  "--jobs": 1,
+  "--except": 1,
+  "--only": 1,
+  "-e": 1,
+};
+export const unknown = (argv) => {
+  const out = [];
+  for (let i = 0; i < argv.length; i++)
+    if (argv[i] in FLAGS) i += FLAGS[argv[i]];
+    else out.push(argv[i]);
+  return out;
+};
+
+// The procedures a run is of, in deploy order: the ones named, or all from
+// `start` on.
+export const chosen = (procedures, { only, start }) =>
+  only.length
+    ? procedures.filter((p) => only.includes(p.dir))
+    : procedures.slice(start);
 
 // The Cloud Run service name, as the CLI's caller bindings compute it.
 export const serviceName = (config, region) => {
@@ -284,17 +310,26 @@ const inspect = async (p, { project, urlId, before }) => {
 };
 
 const main = async (argv) => {
+  if (unknown(argv).length)
+    throw new Error(`deploy_all does not take ${unknown(argv).join(" ")}`);
   const flag = (name) => argv.includes(name);
   const value = (name) =>
     argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined;
   const { app, env, procedures } = plan(REPO, value("-e"));
   const from = value("--from")?.replace(/\/$/, "");
-  const except = argv
-    .filter((_, i) => argv[i - 1] == "--except")
-    .map((dir) => dir.replace(/\/$/, ""));
-  for (const dir of except)
-    if (!procedures.some((p) => p.dir == dir))
-      throw new Error(`--except ${dir} is not a procedure`);
+  const dirs = (name) =>
+    argv
+      .filter((_, i) => argv[i - 1] == name)
+      .map((dir) => dir.replace(/\/$/, ""))
+      .map((dir) => {
+        if (!procedures.some((p) => p.dir == dir))
+          throw new Error(`${name} ${dir} is not a procedure`);
+        return dir;
+      });
+  const except = dirs("--except");
+  const only = dirs("--only");
+  if (only.length && from)
+    throw new Error("--only and --from don't go together");
   const excepted = leftOut(procedures, except);
   const start = from ? procedures.findIndex((p) => p.dir == from) : 0;
   if (start < 0) throw new Error(`--from ${from} is not a procedure`);
@@ -355,18 +390,17 @@ const main = async (argv) => {
         : dry
         ? []
         : await inspect(p, { project, urlId, before });
-    for (const problem of problems)
-      console.error(`FAIL ${p.dir}: ${problem}`);
+    for (const problem of problems) console.error(`FAIL ${p.dir}: ${problem}`);
     if (problems.length) console.error(`     output: ${log}`);
     else console.log(`ok ${p.dir}`);
     return !problems.length;
   };
 
-  const chosen = procedures.slice(start);
+  const picked = chosen(procedures, { only, start });
   const omitted = (p) => p.blockers.length || excepted.has(p);
-  const skipped = chosen.filter(omitted).map((p) => p.dir);
+  const skipped = picked.filter(omitted).map((p) => p.dir);
   const unfinished = await run(
-    chosen.filter((p) => !omitted(p)),
+    picked.filter((p) => !omitted(p)),
     deploy,
     jobs
   );

@@ -516,7 +516,9 @@ same instance. That is set up once. Nothing is set up by hand for a view
 store: its deployment makes its identity and grants it the instance and the
 secret, and the store makes its own schema, table and indexes when it starts.
 
-Run each step yourself, in order.
+Run each step yourself, in order. Done on 2026-12-07 with two temporary
+operator roles, both removed afterwards: `roles/secretmanager.admin` (steps 1,
+4 and 5) and `roles/cloudsql.admin` (steps 2 and 3).
 
 1. See what lets the build identity grant a runtime identity the existing
    password secret. The views secret needs the same and no more.
@@ -538,19 +540,33 @@ Run each step yourself, in order.
      --project=blossm-network-development --account="$OPERATOR"
    ```
 
-3. The login role, in SQL as the instance's administrator, connected to
-   `blossm_views`. Made in SQL and not with `gcloud sql users create`, which
-   would join it to `cloudsqlsuperuser` (see [Database role](#database-role)).
-   `\password` asks for the password without showing it; keep it for step 4.
-   `pg_trgm` lets a search for part of a word use an index, and only an
-   administrator can add it.
+3. The login role, in SQL as the instance's administrator, with database
+   `blossm_views` chosen. Use Cloud SQL Studio in the console: `gcloud sql
+   connect` timed out from the operator's machine. Made in SQL and not with
+   `gcloud sql users create`, which would join it to `cloudsqlsuperuser` (see
+   [Database role](#database-role)). `pg_trgm` lets a search for part of a
+   word use an index, and only an administrator can add it.
 
    ```sql
    CREATE ROLE blossm_views_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-   \password blossm_views_runtime
    REVOKE ALL ON DATABASE blossm_views FROM PUBLIC;
    GRANT CONNECT, CREATE ON DATABASE blossm_views TO blossm_views_runtime;
    CREATE EXTENSION IF NOT EXISTS pg_trgm;
+   ```
+
+   Then its password, typed at the prompt; keep it for step 4. The query
+   after it confirms the role is still no superuser and a member of nothing.
+
+   ```bash
+   gcloud sql users set-password blossm_views_runtime --instance=blossm-pg \
+     --prompt-for-password \
+     --project=blossm-network-development --account="$OPERATOR"
+   ```
+
+   ```sql
+   SELECT rolsuper, rolcreatedb, rolcreaterole,
+     ARRAY(SELECT b.rolname FROM pg_auth_members m JOIN pg_roles b ON b.oid = m.roleid WHERE m.member = r.oid) AS member_of
+   FROM pg_roles r WHERE rolname = 'blossm_views_runtime';
    ```
 
 4. The password secret, typed at the prompt and never pasted anywhere else.
@@ -566,7 +582,14 @@ Run each step yourself, in order.
    ```
 
 5. The build identity's right to grant on that secret, as step 1 showed it
-   has on the other. The command depends on what step 1 returns.
+   has on the other: `roles/secretmanager.admin` on the one secret.
+
+   ```bash
+   gcloud secrets add-iam-policy-binding blossm-views-postgres-password \
+     --member="serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+     --role="roles/secretmanager.admin" \
+     --project=blossm-network-development --account="$OPERATOR"
+   ```
 
 Not done here: whether `blossm_views_runtime` can connect to database
 `blossm`. PostgreSQL lets every role connect to a database unless that is
