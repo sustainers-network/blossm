@@ -260,9 +260,9 @@ the caller sees for such an error is unknown.
 ### C.core.session.access
 
 - Procedure: `services/core/domains/session/commands/access`
-- Caller: internal only, no gateway route. Called by `challenge.answer` and
-  by `scene.register`, each once the session's upgrade and its own `complete`
-  are stored. Needs `session` in the context.
+- Caller: internal only, no gateway route. Called by `challenge.answer`, by
+  `scene.register` and by `node.register`, each once the session's upgrade
+  and its own `complete` are stored. Needs `session` in the context.
 - Input: no payload. The context to sign is the context of the request, and
   the claims of the token being replaced are its claims (`iss`, `aud`, `sub`,
   `exp`).
@@ -829,7 +829,7 @@ the caller sees for such an error is unknown.
 - Assumed: the route itself. No second network exists to vouch, so e2e
   reaches this command through `node.register` only. Pub/Sub delivering the
   notice to the deployed command, and a notice that ends in the dead letters.
-  A caller that passes `completeOnly`: none exists yet.
+  `node.register` is the one caller that passes `completeOnly`.
 - Risks: `services/core/RISKS.md` (Scene)
 
 ### C.core.scene.delete
@@ -910,29 +910,61 @@ the caller sees for such an error is unknown.
 
 - Procedure: `services/system/domains/node/commands/register`
 - Route: `services/system/domains/node/command_gateway#register`
-- Caller: any valid access token, with or without a principal. `strict`,
-  `privileges: none`, and the command asks for no context, so a token with no
-  session reaches it and is passed on to `scene.register`.
-- Input: `network` (a domain, lowercased). Nothing checks it is the caller's
-  to name: `verify` does that.
-- Preconditions: none.
-- Result: 202. Body: `receipt.node`, `receipt.scene`, `receipt.group`, and for
-  a session that had no principal `receipt.principal`, the new `context` and
-  cookie `access`.
-- Events: `register` on a new node root, not numbered, in system.node. Before
-  it, everything `scene.register` writes.
-- Timing: `scene.register` is called and waited for. Then the node event is
-  queued.
-- Idempotency: none. Each call makes a new node, scene and group.
-- Concurrency: does not arise, the root is new.
-- Failure: if `scene.register` fails nothing of the node is written. If the
-  node event is lost after it, a scene and group exist for a node that does
-  not.
+- Caller: a session, with or without a principal. `strict`,
+  `privileges: none`. Needs `session` in the token, or 403: a node's key or
+  connection can't register a node.
+- Input: `network` (a domain, lowercased) and `headers.idempotency`, a value
+  the caller makes up and sends again if it has to ask again. Nothing checks
+  the network is the caller's to name: `verify` does that.
+- Preconditions: an idempotency value, or 400 with
+  `reason: idempotency-required` and nothing written. A value this session
+  already registered another network with is refused with 409.
+- Result: 202. Body: `receipt.node`, `receipt.scene`, `receipt.group`, and
+  for a session that had no principal when it registered `receipt.principal`,
+  the new `context`, and cookie `access` from `session.access`, expiring
+  exactly when the caller's token does. Asking again with the same value and
+  network gets the same receipt, and a newly signed cookie where the first
+  answer had one.
+- Events: `register` on the node root, numbered 0, in system.node, holding
+  the network. Then, as the step `scene-register`, a call to
+  `scene.register` with `completeOnly` for a scene of the node, with the
+  context of the session that registered: everything that command writes.
+  Last `complete` on the node root, numbered 1, with `source` (the hash of
+  the `register` event), `node`, `scene`, `group`, and `principal` when the
+  session was given one.
+- Timing: `register` is written first. The command is then run for that
+  stored event, see "A command that runs on an event": by the request, which
+  waits for it, and by the event's notice from Pub/Sub. Whichever is second
+  finds the work done. Only after `complete` is stored does the request call
+  `session.access` and answer. A notice signs nothing.
+- Idempotency: the node root is worked out from the session's root and the
+  idempotency value (SHA-256, shaped as a uuid), so a second try lands on
+  the same node: it finishes whatever work is left for the stored `register`
+  event and answers as the first time. The scene's root is worked out from
+  the node's, so the step finds its scene again too. Another value, or
+  another session with the same value, registers another node. The command
+  writes the value nowhere. The runtime keeps it in the idempotency key of
+  the `register` event, see "Idempotency" above.
+- Concurrency: of two requests with the same value and network, one writes
+  `register`. The other is dropped by the store as a repeat and finishes the
+  same work, or is refused when both write at the same instant, and asking
+  again answers the node. With different networks one is answered 412. The
+  request and the notice of one node write the same steps.
+- Failure: if `register` is not written, nothing is. If anything after it
+  fails, the request fails with nothing answered; the notice is sent again
+  until `complete` is stored, or until about 20 failed tries move it to the
+  dead letters, and asking again with the same value also carries on from
+  where it stopped. If signing fails, everything is written and asking again
+  gets the token.
 - Tests: `services/system/domains/node/commands/register/test/unit/main.js`,
+  `services/system/domains/node/commands/register/blossm.yaml`,
   `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/5_node.mjs`,
   `tools/e2e/scenarios/7_scenes.mjs`
-- Assumed: a node event lost after its scene is written. A caller that is not
-  a session. Nothing limits how many nodes one session registers.
+- Assumed: Pub/Sub delivering the notice to the deployed command, and a
+  notice that ends in the dead letters. Two requests with the same value at
+  once against the real store. A caller that asks again with a value after
+  its session has ended. Nothing limits how many nodes one session
+  registers.
 - Risks: `services/system/RISKS.md` (Node)
 
 ### C.system.node.verify
@@ -943,9 +975,11 @@ the caller sees for such an error is unknown.
   `context: group`, `subject: node`, `privileges: update`. Needs `node` in the
   token.
 - Input: none. The node is the token's.
-- Preconditions: the DNS of the node's network holds
-  `_blossm.<network> TXT "blossm-node=<node root>"`, or 400 with the record
-  that is needed. No DNS is asked when `NODE_ENV` is `local`.
+- Preconditions: the node's registration is finished, or 409 with
+  `reason: registering`: a node with no scene yet. A verify there would take
+  the number its `complete` is written at. The DNS of the node's network
+  holds `_blossm.<network> TXT "blossm-node=<node root>"`, or 400 with the
+  record that is needed. No DNS is asked when `NODE_ENV` is `local`.
 - Result: 202. 204 for a node already verified.
 - Events: `verify` on the node root, numbered, in system.node.
 - Timing: written before the answer.
@@ -962,11 +996,16 @@ the caller sees for such an error is unknown.
 
 - Procedure: `services/system/domains/node/event_store`
 - Caller: the node commands and `key.create`, inside the deployment. On no
-  gateway.
-- Input: actions `register`, `verify`. State is `network`, `scene` and
-  `verified`.
-- Result: each action's payload is merged over the state.
-- Failure: a number already taken is 412. `register` is queued.
+  gateway. Each `register` event's notice is pushed to `node.register`.
+- Input: actions `register`, `complete`, `verify`. State is `network`, after
+  `complete` its `source` (the hash of the `register` event), `node`,
+  `scene`, `group` and `principal` (the one made for a session that had
+  none), and `verified`. A node registered before `complete` existed holds
+  its `scene` from `register`.
+- Result: each action's payload is merged over the state. The store keeps
+  one `complete` per `register` event for the command.
+- Failure: a number already taken is 412. `register` is numbered 0 and
+  `complete` 1, so both are written before `node.register` answers.
 - Tests: `services/system/domains/node/event_store/blossm.yaml`
 - Assumed: none noted.
 - Risks: `services/system/RISKS.md` (Node)
