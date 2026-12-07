@@ -18,7 +18,6 @@ const hashedCode = "some-hashed-code";
 const exp = "some-exp";
 const iss = "some-iss";
 const aud = "some-aud";
-const answerId = "some-answer-id";
 const challenge = {
   code: hashedCode,
   claims: {
@@ -57,10 +56,12 @@ describe("Command handler unit tests", () => {
     restore();
   });
   it("should return successfully", async () => {
+    const queued = [{ domain: "account", service: "core", action: "register" }];
     const aggregateFake = fake.returns({
       lastEventNumber: 0,
       state: {
         ...challenge,
+        events: queued,
         upgrade: challengeUpgrade,
         expires: deps.moment().add(1, "m").toDate().toISOString(),
       },
@@ -78,14 +79,6 @@ describe("Command handler unit tests", () => {
       context,
       aggregateFn: aggregateFake,
       commandFn: commandFnFake,
-      generateRootFn: fake.returns(answerId),
-    });
-
-    expect(commandFnFake).not.to.have.been.called;
-    const after = await thenFn();
-    expect(after).to.deep.equal({
-      response: { context: newContext },
-      tokens: _tokens,
     });
 
     expect(result).to.deep.equal({
@@ -95,11 +88,16 @@ describe("Command handler unit tests", () => {
           correctNumber: 1,
           payload: {
             answered: deps.stringDate(),
-            answerId,
+            answerNumber: 1,
+            events: queued,
+            upgrade: challengeUpgrade,
+            claims: { exp, iss, aud },
           },
           root: contextChallenge,
         },
       ],
+      afterCommit: { rule: "answer.challenge.core", event: 0 },
+      statusCode: 202,
       revoke: [
         {
           type: "challenge",
@@ -109,37 +107,53 @@ describe("Command handler unit tests", () => {
     });
     expect(aggregateFake).to.have.been.calledWith(contextChallenge);
     expect(compareFake).to.have.been.calledWith(code, hashedCode);
-    expect(commandFnFake).to.have.been.calledWith({
+
+    // Nothing is signed until the work for the stored answer is complete.
+    expect(commandFnFake).not.to.have.been.called;
+    const principal = { root: "some-principal-root" };
+    const account = { root: "some-account-root" };
+    const after = await thenFn({
+      completion: { payload: { outcome: "completed", principal, account } },
+    });
+    expect(after).to.deep.equal({
+      response: { context: newContext },
+      tokens: _tokens,
+    });
+    expect(commandFnFake).to.have.been.calledOnceWith({
       domain: "session",
-      name: "upgrade",
+      name: "access",
+      context: { ...context, principal, account },
       claims: {
         iss,
         exp,
         aud,
       },
-      payload: challengeUpgrade,
     });
   });
   it("should return successfully if upgrade is not provided.", async () => {
     const aggregateFake = fake.returns({
       lastEventNumber: 0,
       state: {
-        ...challenge,
+        code: hashedCode,
         expires: deps.moment().add(1, "m").toDate().toISOString(),
       },
     });
 
     const compareFake = fake.returns(true);
     replace(deps, "compare", compareFake);
+    const commandFnFake = fake();
 
     const { thenFn, ...result } = await main({
       payload,
       context,
       aggregateFn: aggregateFake,
-      generateRootFn: fake.returns(answerId),
+      commandFn: commandFnFake,
     });
 
-    await thenFn();
+    expect(
+      await thenFn({ completion: { payload: { outcome: "completed" } } })
+    ).to.be.undefined;
+    expect(commandFnFake).not.to.have.been.called;
 
     expect(result).to.deep.equal({
       events: [
@@ -148,11 +162,13 @@ describe("Command handler unit tests", () => {
           correctNumber: 1,
           payload: {
             answered: deps.stringDate(),
-            answerId,
+            answerNumber: 1,
           },
           root: contextChallenge,
         },
       ],
+      afterCommit: { rule: "answer.challenge.core", event: 0 },
+      statusCode: 202,
       revoke: [
         {
           type: "challenge",
@@ -160,6 +176,38 @@ describe("Command handler unit tests", () => {
         },
       ],
     });
+  });
+  it("should point at the stored answer, and write nothing, when the challenge is already answered", async () => {
+    const aggregateFake = fake.returns({
+      lastEventNumber: 4,
+      state: {
+        ...challenge,
+        answered: "2020-01-03T00:02:13.000Z",
+        answerNumber: 3,
+        attempts: 5,
+        expires: deps.moment().subtract(1, "h").toDate().toISOString(),
+      },
+    });
+    replace(deps, "compare", fake.returns(true));
+    const logEventsFnFake = fake();
+
+    const { thenFn, ...result } = await main({
+      payload,
+      context,
+      aggregateFn: aggregateFake,
+      logEventsFn: logEventsFnFake,
+    });
+
+    expect(thenFn).to.be.a("function");
+    expect(result).to.deep.equal({
+      afterCommit: {
+        rule: "answer.challenge.core",
+        event: { root: contextChallenge, number: 3 },
+      },
+      statusCode: 202,
+      revoke: [{ type: "challenge", network }],
+    });
+    expect(logEventsFnFake).not.to.have.been.called;
   });
   it("should throw correctly", async () => {
     const errorMessage = "some-error";

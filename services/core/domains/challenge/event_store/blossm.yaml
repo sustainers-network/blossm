@@ -27,7 +27,6 @@ schema:
   upgrade: Object
   issued: Date
   answered: String
-  answerId: String
   # The number of the `answer` event on its challenge, kept so that a repeated
   # answer can find that event again.
   answerNumber: Number

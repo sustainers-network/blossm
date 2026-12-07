@@ -1,134 +1,230 @@
 import assert from "node:assert/strict";
 import commandPost from "@blossm/command-post";
+import { run } from "@blossm/command-event";
+import rerun from "@blossm/command-event/rerun.js";
 import { fake, replace, restore, useFakeTimers } from "sinon";
 
 import main from "../../main.js";
 import deps from "../../deps.js";
 
-// What the challenge store does with the two events this command logs. The
+// What the challenge store does with the events this command writes. The
 // build of a procedure holds only that procedure's files, so the store's own
 // handlers can't be imported here.
+const merge = (state, payload) => ({ ...state, ...payload });
 const handlers = {
-  answer: (state, payload) => ({ ...state, ...payload }),
+  issue: merge,
+  answer: merge,
+  complete: merge,
   fail: (state) => ({ ...state, attempts: (state.attempts || 0) + 1 }),
 };
 
+const rule = "answer.challenge.core";
+const code = "123456";
 const now = Date.parse("2026-10-23T12:00:00.000Z");
-const future = new Date(now + 60000).toISOString();
-const context = {
-  challenge: { root: "challenge-root" },
-  session: { root: "session-root" },
+const expires = new Date(now + 60000).toISOString();
+const root = "challenge-root";
+const session = { root: "session-root", service: "core", network: "some.network" };
+const context = { challenge: { root }, session };
+const account = { root: "account-root", service: "core", network: "some.network" };
+const principal = {
+  root: "account-principal",
+  service: "core",
+  network: "some.network",
 };
-const queued = [
-  {
-    domain: "account",
-    action: "register",
-    root: "account-root",
-    payload: { principal: { root: "principal-root" } },
-  },
+const claims = { iss: "some-iss", aud: "some-aud", exp: "2027-01-01T00:00:00.000Z" };
+
+// What a session saved to an existing account carries: the account's
+// principal takes the session principal's roles, the session principal gives
+// them up at the number it had when that was worked out, and the group and
+// the account each get an event.
+const carried = [
+  { domain: "group", service: "core", action: "replace-admins", root: "group-root", payload: { admins: ["session-principal", principal.root] } },
+  { domain: "principal", service: "core", action: "add-roles", root: principal.root, payload: { roles: ["some-role"] } },
+  { domain: "principal", service: "core", action: "remove-roles", root: "session-principal", correctNumber: 3, payload: { roles: ["some-role"] } },
+  { domain: "account", service: "core", action: "note", root: account.root, payload: { noted: true } },
+];
+const steps = [
+  "carried:core.principal",
+  "carried:core.account",
+  "carried:core.group",
+  "session-upgrade",
+  "complete",
 ];
 
-// Model the store's conditional append and idempotency contract; the command
-// runtime and event construction are real, while database and queue IO are seams.
-const fixture = ({
-  state = {},
-  upgrade = true,
-  failAnswer,
-  failDispatch,
-  failUpgrade,
-} = {}) => {
-  const initial = {
-    code: "hashed-code",
-    expires: future,
-    events: queued,
-    ...(upgrade && {
-      upgrade: { account: { root: "account-root" } },
-      claims: {},
-    }),
-    ...state,
-  };
-  let current = structuredClone(initial);
-  let count = 1;
-  const seen = new Set();
-  const committed = [];
-  const dispatched = [];
+const stale = () =>
+  Object.assign(new Error("Event number incorrect."), { statusCode: 412 });
+
+const thrownBy = async (fn) => {
+  try {
+    await fn();
+  } catch (e) {
+    return e;
+  }
+};
+
+// Stores that number each root's events and keep a step once, the session
+// commands as seams, and the order things happen in. The command runtime and
+// the event runner are real. `fail` names what fails while it is set.
+const fixture = ({ issue = {}, sessionPrincipalEvents = 3, push } = {}) => {
+  const stores = new Map();
+  const kept = new Map();
+  const upgrades = new Map();
   const order = [];
-  const upgradeFn = fake(async () => {
-    order.push("upgrade");
-    if (failUpgrade) throw failUpgrade;
-    return {
-      body: {
-        _tokens: [{ type: "access", value: "signed-token" }],
-        context: { account: { root: "account-root" } },
-      },
-    };
-  });
-  const handler = commandPost({
-    mainFn: main,
-    aggregateFn: () => async () => ({
-      lastEventNumber: count - 1,
-      state: structuredClone(current),
-    }),
-    commandFn: () => upgradeFn,
-    queryAggregatesFn: () => fake(),
-    readFactFn: () => fake(),
-    streamFactFn: () => fake(),
-    countFn: () => fake(),
-    addFn: async ({ domain, eventData, async }) => {
-      if (domain !== "challenge") {
-        order.push("dispatch");
-        if (failDispatch) throw failDispatch;
-        dispatched.push({ eventData, async });
-        return;
-      }
-      if (failAnswer) throw failAnswer;
-      for (const { event, number } of eventData) {
-        if (seen.has(event.headers.idempotency)) continue;
-        if (number !== undefined && number !== count) {
-          const error = new Error("Event number incorrect.");
-          error.statusCode = 412;
-          throw error;
-        }
-        count++;
-        seen.add(event.headers.idempotency);
-        current = handlers[event.headers.action](current, event.payload);
-        committed.push({ event, number, async });
-        order.push(event.headers.action);
-      }
-    },
-  });
-  const run = async () => {
-    const reply = {};
-    const response = {
-      set() {
-        return this;
-      },
-      status(code) {
-        reply.status = code;
-        return this;
-      },
-      send(body) {
-        reply.body = body;
-        return this;
-      },
-      sendStatus(code) {
-        reply.status = code;
-        return this;
-      },
-    };
-    await handler(
-      {
-        body: {
-          payload: { code: "123456" },
-          context,
-          headers: { issued: future, idempotency: "same-request-key" },
+  const signed = [];
+  const fail = {};
+  let pushed;
+
+  const events = (store) =>
+    stores.get(store) || stores.set(store, []).get(store);
+
+  // One transaction: every number is checked before anything is added.
+  const write = (store, eventData) => {
+    const counts = {};
+    const count = (root) =>
+      (counts[root] ??= events(store).filter((e) => e.headers.root == root).length);
+    const stored = eventData.map(({ event, number }) => {
+      const allotted = count(event.headers.root);
+      if (number != undefined && number != allotted) throw stale();
+      counts[event.headers.root]++;
+      return {
+        ...event,
+        hash: `${store} ${event.headers.root} ${allotted}`,
+        headers: { ...event.headers, number: allotted },
+      };
+    });
+    events(store).push(...stored);
+    return stored;
+  };
+
+  write("core.challenge", [
+    {
+      event: {
+        headers: { root, action: "issue" },
+        payload: {
+          code: "hashed-code",
+          expires,
+          events: carried,
+          upgrade: { account, principal },
+          claims,
+          ...issue,
         },
       },
-      response
+    },
+  ]);
+  write(
+    "core.principal",
+    Array.from({ length: sessionPrincipalEvents }, () => ({
+      event: { headers: { root: "session-principal", action: "add-roles" } },
+    }))
+  );
+
+  const none = () => () => undefined;
+  const options = {
+    mainFn: main,
+    rules: [{ id: rule, action: "answer", domain: "challenge", service: "core" }],
+    readStepFn: async ({ operation, step }) => kept.get(`${operation} ${step}`) || [],
+    commitStepFn: async ({ domain, service, operation, step, eventData }) => {
+      if (fail.step == step) throw fail.error;
+      const id = `${operation} ${step}`;
+      if (kept.has(id)) return { outcome: "duplicate", events: kept.get(id) };
+      kept.set(id, write(`${service}.${domain}`, eventData));
+      order.push(step);
+      return { outcome: "committed", events: kept.get(id) };
+    },
+    aggregateFn: () => async (root) => {
+      const written = events("core.challenge").filter((e) => e.headers.root == root);
+      return {
+        lastEventNumber: written.length - 1,
+        state: written.reduce(
+          (state, e) => handlers[e.headers.action](state, e.payload),
+          {}
+        ),
+      };
+    },
+    queryAggregatesFn: none,
+    readFactFn: none,
+    streamFactFn: none,
+    countFn: none,
+    // The two session commands. The upgrade's store drops a second send with
+    // the same idempotency value, which a step always sends.
+    commandFn: (set) => async (command) => {
+      if (command.name == "upgrade") {
+        if (fail.step == "session-upgrade") throw fail.error;
+        if (!upgrades.has(set.idempotency)) {
+          upgrades.set(set.idempotency, command.payload);
+          order.push("session-upgrade");
+        }
+        return { body: { context: { ...set.context, ...command.payload } } };
+      }
+      assert.equal(command.name, "access");
+      if (fail.step == "access") throw fail.error;
+      order.push("access");
+      signed.push({ context: command.context, claims: command.claims });
+      return {
+        body: {
+          context: command.context,
+          _tokens: [{ type: "access", value: `signed-token-${signed.length}` }],
+        },
+      };
+    },
+    // The challenge's own store, written directly by a request.
+    addFn: async ({ domain, service, eventData }) => {
+      if (fail.step == "answer") throw fail.error;
+      const stored = write(`${service}.${domain}`, eventData);
+      for (const event of stored) order.push(event.headers.action);
+      // The store publishes a saved answer, and its notice reaches the command
+      // while the request is still at work.
+      if (push && stored[0].headers.action == "answer")
+        pushed = runEvent({ rule, event: stored[0] });
+      return { body: { outcomes: stored.map(() => "committed"), events: stored } };
+    },
+    eventFn: async ({ root, number }) =>
+      events("core.challenge").find(
+        (e) => e.headers.root == root && e.headers.number == number
+      ),
+  };
+  const runEvent = run(options);
+  const request = async (sent = code) => {
+    const reply = {};
+    const res = {
+      set: () => res,
+      status: (status) => ((reply.status = status), res),
+      send: (body) => {
+        order.push("answered");
+        reply.body = body;
+      },
+      sendStatus: (status) => (reply.status = status),
+    };
+    await commandPost({ ...options, runEventFn: runEvent })(
+      { body: { payload: { code: sent }, context, headers: {} } },
+      res
     );
     return reply;
   };
-  return { run, committed, dispatched, order, upgradeFn, state: () => current };
+  const answer = () =>
+    events("core.challenge").find((e) => e.headers.action == "answer");
+  const counts = async () =>
+    Object.fromEntries([
+      ...[...stores].map(([store, written]) => [store, written.length]),
+      ["upgrades", upgrades.size],
+    ]);
+  // Everything any store holds, as text.
+  const stored = () => JSON.stringify([[...stores], [...kept], [...upgrades]]);
+  return {
+    request,
+    runEvent,
+    options,
+    order,
+    signed,
+    fail,
+    events,
+    kept,
+    upgrades,
+    answer,
+    counts,
+    stored,
+    pushed: () => pushed,
+  };
 };
 
 describe("Challenge consumption through the command runtime", () => {
@@ -138,14 +234,18 @@ describe("Challenge consumption through the command runtime", () => {
     environment = { ...process.env };
     Object.assign(process.env, {
       DOMAIN: "challenge",
-      SERVICE: "some-service",
-      NETWORK: "some-network",
+      SERVICE: "core",
+      NETWORK: "some.network",
       PROCEDURE: "command",
       NAME: "answer",
       OPERATION_HASH: "answer-operation",
     });
     clock = useFakeTimers({ now, toFake: ["Date"] });
-    replace(deps, "compare", fake.resolves(true));
+    replace(
+      deps,
+      "compare",
+      fake(async (sent) => sent == code)
+    );
   });
   afterEach(() => {
     restore();
@@ -155,44 +255,319 @@ describe("Challenge consumption through the command runtime", () => {
     Object.assign(process.env, environment);
   });
 
-  it("commits the answer before dispatch and upgrade, retaining response metadata", async () => {
+  it("writes the answer, then what it carries, then the upgrade and the completion, and only then signs and answers", async () => {
     const f = fixture();
-    const reply = await f.run();
-    assert.deepEqual(f.order, ["answer", "dispatch", "upgrade"]);
-    assert.equal(f.committed[0].number, 1);
-    assert.equal(f.committed[0].async, false);
-    assert.equal(f.dispatched[0].async, true);
+
+    const reply = await f.request();
+
+    assert.deepEqual(f.order, ["answer", ...steps, "access", "answered"]);
+
+    const answer = f.answer();
+    assert.equal(answer.headers.number, 1);
+    assert.deepEqual(answer.payload, {
+      answered: new Date(now).toISOString(),
+      answerNumber: 1,
+      events: carried,
+      upgrade: { account, principal },
+      claims,
+    });
+
+    // The principal's two events are one step, and so one transaction.
+    assert.deepEqual(
+      f.kept
+        .get(`${answer.hash} carried:core.principal`)
+        .map((e) => [e.headers.root, e.headers.action, e.headers.number]),
+      [
+        [principal.root, "add-roles", 0],
+        ["session-principal", "remove-roles", 3],
+      ]
+    );
+    assert.deepEqual([...f.upgrades.values()], [{ account, principal }]);
+
+    const [complete] = f.kept.get(`${answer.hash} complete`);
+    assert.equal(complete.headers.root, root);
+    assert.equal(complete.headers.action, "complete");
+    assert.equal(complete.headers.number, 2);
+    assert.deepEqual(complete.payload, {
+      source: answer.hash,
+      outcome: "completed",
+      session,
+      principal,
+      account,
+    });
+
+    // The token is for the session as upgraded, with the claims the challenge
+    // kept from the token it was issued for.
+    assert.deepEqual(f.signed, [
+      { context: { ...context, principal, account }, claims },
+    ]);
     assert.equal(reply.status, 202);
-    assert.equal(reply.body._tokens[0].value, "signed-token");
-    assert.deepEqual(reply.body.context, { account: { root: "account-root" } });
-    assert.equal(reply.body._revoke[0].type, "challenge");
-    assert.equal(typeof reply.body._id, "string");
-    assert.equal(typeof reply.body._tx, "string");
+    assert.deepEqual(reply.body.context, { ...context, principal, account });
+    assert.deepEqual(reply.body._tokens, [
+      { type: "access", value: "signed-token-1" },
+    ]);
+    assert.deepEqual(reply.body._revoke, [
+      { type: "challenge", network: "some.network" },
+    ]);
+
+    // Neither the code nor a token is in anything stored.
+    assert(!f.stored().includes(code));
+    assert(!f.stored().includes("signed-token"));
   });
 
-  it("allows one concurrent answer even with identical idempotency keys and timestamps", async () => {
+  for (const step of steps) {
+    it(`answers nothing when ${step} fails, and the same code then finishes the sign-in once`, async () => {
+      const f = fixture();
+      f.fail.step = step;
+      f.fail.error = new Error("the store was not reached");
+
+      const error = await thrownBy(f.request);
+
+      // The answer is written, and nothing was answered: no token, and the
+      // challenge cookie is not revoked.
+      assert.equal(error, f.fail.error);
+      assert.deepEqual(f.order, ["answer", ...steps.slice(0, steps.indexOf(step))]);
+      assert.deepEqual(f.signed, []);
+
+      f.fail.step = undefined;
+      const reply = await f.request();
+
+      // No second answer, each step once, and the token in this response.
+      assert.deepEqual(f.order, ["answer", ...steps, "access", "answered"]);
+      assert.equal(f.events("core.challenge").length, 3);
+      assert.equal(f.upgrades.size, 1);
+      assert.equal(reply.status, 202);
+      assert.deepEqual(reply.body.context, { ...context, principal, account });
+      assert.equal(reply.body._tokens[0].value, "signed-token-1");
+      assert.equal(reply.body._revoke[0].type, "challenge");
+    });
+  }
+
+  it("keeps the challenge cookie when signing fails, and the same code then gets the token", async () => {
     const f = fixture();
-    const results = await Promise.allSettled([f.run(), f.run()]);
-    assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
-    assert.equal(results.filter((r) => r.status === "rejected").length, 1);
+    f.fail.step = "access";
+    f.fail.error = new Error("the signing key was not reached");
+
+    const error = await thrownBy(f.request);
+
+    // Everything is written and nothing is answered, so nothing is revoked.
+    assert.equal(error, f.fail.error);
+    assert.deepEqual(f.order, ["answer", ...steps]);
+
+    f.fail.step = undefined;
+    const reply = await f.request();
+
+    assert.deepEqual(f.order, ["answer", ...steps, "access", "answered"]);
+    assert.equal(reply.status, 202);
+    assert.equal(reply.body._tokens[0].value, "signed-token-1");
+    assert.equal(reply.body._revoke[0].type, "challenge");
+  });
+
+  it("signs again for a caller whose answer was lost, and writes nothing more", async () => {
+    const f = fixture();
+
+    await f.request();
+    const before = await f.counts();
+    const reply = await f.request();
+
+    assert.deepEqual(await f.counts(), before);
+    assert.equal(reply.status, 202);
+    assert.deepEqual(reply.body.context, { ...context, principal, account });
+    assert.equal(reply.body._tokens[0].value, "signed-token-2");
+    assert.equal(reply.body._revoke[0].type, "challenge");
+    // The same context and claims as the first time.
+    assert.deepEqual(f.signed[1], f.signed[0]);
+  });
+
+  it("picks an accepted answer up after the code's window has passed", async () => {
+    const f = fixture();
+    f.fail.step = "complete";
+    f.fail.error = new Error("the store was not reached");
+    await thrownBy(f.request);
+    f.fail.step = undefined;
+
+    clock.tick(60 * 60 * 1000);
+    const reply = await f.request();
+
+    assert.equal(reply.status, 202);
+    assert.equal(reply.body._tokens[0].value, "signed-token-1");
+  });
+
+  it("refuses a wrong code for an accepted answer and writes nothing", async () => {
+    const f = fixture();
+    await f.request();
+    const before = await f.counts();
+
+    const error = await thrownBy(() => f.request("000000"));
+
+    assert.equal(error.statusCode, 409);
+    assert.equal(error.info().reason, "wrong");
+    assert.deepEqual(await f.counts(), before);
+    assert.equal(f.signed.length, 1);
+  });
+
+  it("finishes a pushed answer without signing, and the next right code gets the token", async () => {
+    const f = fixture();
+    f.fail.step = "carried:core.principal";
+    f.fail.error = new Error("the store was not reached");
+    await thrownBy(f.request);
+    f.fail.step = undefined;
+
+    // The event's notice, with nobody waiting.
+    const completion = await f.runEvent({ rule, event: f.answer() });
+
+    assert.deepEqual(f.order, ["answer", ...steps]);
+    assert.equal(completion.payload.outcome, "completed");
+    assert.deepEqual(f.signed, []);
+
+    const reply = await f.request();
+
+    assert.deepEqual(f.order, ["answer", ...steps, "access", "answered"]);
+    assert.equal(reply.status, 202);
+    assert.equal(reply.body._tokens[0].value, "signed-token-1");
+  });
+
+  it("does the work once when the request and the notice run at the same moment", async () => {
+    const f = fixture({ push: true });
+
+    const reply = await f.request();
+    const completion = await f.pushed();
+
+    assert.deepEqual(f.order, ["answer", ...steps, "access", "answered"]);
+    assert.equal(f.upgrades.size, 1);
+    assert.equal(f.events("core.challenge").length, 3);
+    assert.deepEqual(completion, f.kept.get(`${f.answer().hash} complete`)[0]);
+    assert.equal(reply.status, 202);
+    assert.equal(reply.body._tokens[0].value, "signed-token-1");
+    // Only the request signed.
+    assert.equal(f.signed.length, 1);
+  });
+
+  it("accepts one of two right answers at the same moment, and the other picks it up", async () => {
+    const f = fixture();
+
+    const results = await Promise.allSettled([f.request(), f.request()]);
+
+    assert.deepEqual(
+      results.map((r) => r.status).sort(),
+      ["fulfilled", "rejected"]
+    );
     assert.equal(
-      results.find((r) => r.status === "rejected").reason.statusCode,
+      results.find((r) => r.status == "rejected").reason.statusCode,
       412
     );
-    assert.equal(f.committed.length, 1);
-    assert.equal(f.dispatched.length, 1);
-    assert.equal(f.upgradeFn.callCount, 1);
+    assert.equal(
+      f.events("core.challenge").filter((e) => e.headers.action == "answer").length,
+      1
+    );
+
+    const reply = await f.request();
+
+    assert.equal(reply.status, 202);
+    assert.equal(f.upgrades.size, 1);
+    assert.deepEqual(f.order.filter((entry) => steps.includes(entry)), steps);
   });
 
-  it("rejects reuse without dispatching deferred events or upgrading again", async () => {
+  it("writes the same steps when the work is run again", async () => {
     const f = fixture();
-    await f.run();
-    const comparisons = deps.compare.callCount;
-    await assert.rejects(f.run(), (e) => e.info().reason === "answered");
-    assert.equal(deps.compare.callCount, comparisons);
-    assert.equal(f.committed.length, 1);
-    assert.equal(f.dispatched.length, 1);
-    assert.equal(f.upgradeFn.callCount, 1);
+    f.fail.step = "carried:core.principal";
+    f.fail.error = new Error("the store was not reached");
+    await thrownBy(f.request);
+    f.fail.step = undefined;
+
+    await rerun({
+      options: f.options,
+      rule,
+      event: f.answer(),
+      countsFn: f.counts,
+    });
+
+    assert.deepEqual(f.order, ["answer", ...steps]);
+  });
+
+  describe("a merge that has gone stale", () => {
+    // The session's principal has changed since the merge was worked out.
+    const staleFixture = () => fixture({ sessionPrincipalEvents: 4 });
+
+    it("ends the answer as a stale merge before anything else is written, and says so with a 409", async () => {
+      const f = staleFixture();
+
+      const error = await thrownBy(f.request);
+
+      assert.equal(error.statusCode, 409);
+      assert.equal(error.info().reason, "stale-merge");
+      assert.deepEqual(f.order, ["answer", "complete"]);
+      const [complete] = f.kept.get(`${f.answer().hash} complete`);
+      assert.deepEqual(complete.payload, {
+        source: f.answer().hash,
+        outcome: "stale-merge",
+      });
+      assert.equal(f.events("core.principal").length, 4);
+      assert.equal(f.events("core.account").length, 0);
+      assert.equal(f.events("core.group").length, 0);
+      assert.equal(f.upgrades.size, 0);
+      assert.deepEqual(f.signed, []);
+    });
+
+    it("answers the same 409 every time it is asked again, and writes nothing more", async () => {
+      const f = staleFixture();
+      await thrownBy(f.request);
+      const before = await f.counts();
+
+      const error = await thrownBy(f.request);
+
+      assert.equal(error.statusCode, 409);
+      assert.equal(error.info().reason, "stale-merge");
+      assert.deepEqual(await f.counts(), before);
+      assert.deepEqual(f.signed, []);
+    });
+
+    it("is finished by the notice too, which is then not sent again", async () => {
+      const f = staleFixture();
+      f.fail.step = "complete";
+      f.fail.error = new Error("the store was not reached");
+      await thrownBy(f.request);
+      f.fail.step = undefined;
+
+      const completion = await f.runEvent({ rule, event: f.answer() });
+
+      assert.equal(completion.payload.outcome, "stale-merge");
+      assert.deepEqual(f.order, ["answer", "complete"]);
+    });
+
+    it("does not take another store's refusal, or the principal's for another reason, for a stale merge", async () => {
+      const f = fixture();
+      f.fail.step = "carried:core.account";
+      f.fail.error = stale();
+      assert.equal(await thrownBy(f.request), f.fail.error);
+
+      f.fail.step = "carried:core.principal";
+      f.fail.error = Object.assign(new Error("unavailable"), { statusCode: 503 });
+      assert.equal(await thrownBy(f.request), f.fail.error);
+
+      assert(!f.order.includes("complete"));
+    });
+  });
+
+  it("answers without a token when the challenge carries no upgrade", async () => {
+    const f = fixture({ issue: { upgrade: undefined, claims: undefined } });
+
+    const reply = await f.request();
+
+    assert.deepEqual(f.order, [
+      "answer",
+      ...steps.filter((step) => step != "session-upgrade"),
+      "answered",
+    ]);
+    assert.deepEqual(f.kept.get(`${f.answer().hash} complete`)[0].payload, {
+      source: f.answer().hash,
+      outcome: "completed",
+      session,
+    });
+    assert.equal(reply.status, 202);
+    assert.equal(reply.body._tokens, undefined);
+    assert.equal(reply.body.context, undefined);
+    assert.equal(reply.body._revoke[0].type, "challenge");
   });
 
   for (const [name, expires] of [
@@ -202,114 +577,70 @@ describe("Challenge consumption through the command runtime", () => {
     ["missing", undefined],
   ]) {
     it(`rejects ${name} expiry before persistence or side effects`, async () => {
-      const f = fixture({ state: { expires } });
-      await assert.rejects(f.run(), (e) => e.info().reason === "expired");
+      const f = fixture({ issue: { expires } });
+      const error = await thrownBy(f.request);
+      assert.equal(error.info().reason, "expired");
       assert.equal(deps.compare.callCount, 0);
-      assert.equal(f.committed.length, 0);
-      assert.equal(f.dispatched.length, 0);
-      assert.equal(f.upgradeFn.callCount, 0);
+      assert.deepEqual(f.order, []);
     });
   }
 
   it("records a wrong code before rejecting it", async () => {
-    deps.compare = fake.resolves(false);
     const f = fixture();
-    await assert.rejects(f.run(), (e) => e.info().reason === "wrong");
+    const error = await thrownBy(() => f.request("000000"));
+    assert.equal(error.info().reason, "wrong");
     assert.deepEqual(f.order, ["fail"]);
-    assert.equal(f.committed[0].number, 1);
-    assert.equal(f.committed[0].async, false);
-    assert.equal(f.state().attempts, 1);
-    assert.equal(f.state().answered, undefined);
-    assert.equal(f.dispatched.length, 0);
-    assert.equal(f.upgradeFn.callCount, 0);
+    assert.equal(f.events("core.challenge")[1].headers.number, 1);
   });
 
   it("stops accepting answers after five wrong codes, even the right one", async () => {
-    deps.compare = fake.resolves(false);
     const f = fixture();
     for (let i = 0; i < 5; i++)
-      await assert.rejects(f.run(), (e) => e.info().reason === "wrong");
-    assert.equal(f.state().attempts, 5);
+      assert.equal((await thrownBy(() => f.request("000000"))).info().reason, "wrong");
+    const compared = deps.compare.callCount;
 
-    deps.compare = fake.resolves(true);
-    await assert.rejects(f.run(), (e) => e.info().reason === "attempts");
-    assert.equal(deps.compare.callCount, 0);
-    assert.equal(f.committed.length, 5);
-    assert.equal(f.dispatched.length, 0);
-    assert.equal(f.upgradeFn.callCount, 0);
+    const error = await thrownBy(f.request);
+
+    assert.equal(error.info().reason, "attempts");
+    assert.equal(deps.compare.callCount, compared);
+    assert.deepEqual(f.order, Array(5).fill("fail"));
   });
 
   it("accepts the right code after four wrong ones", async () => {
-    deps.compare = fake.resolves(false);
     const f = fixture();
-    for (let i = 0; i < 4; i++)
-      await assert.rejects(f.run(), (e) => e.info().reason === "wrong");
+    for (let i = 0; i < 4; i++) await thrownBy(() => f.request("000000"));
 
-    deps.compare = fake.resolves(true);
-    const reply = await f.run();
+    const reply = await f.request();
+
     assert.equal(reply.status, 202);
-    assert.equal(f.committed[4].number, 5);
-    assert(f.state().answered);
+    assert.equal(f.answer().headers.number, 5);
+    assert.equal(f.answer().payload.answerNumber, 5);
+    assert.equal(f.kept.get(`${f.answer().hash} complete`)[0].headers.number, 6);
   });
 
   it("tells only one of several concurrent wrong guesses that it was wrong", async () => {
-    deps.compare = fake.resolves(false);
     const f = fixture();
-    const results = await Promise.allSettled([f.run(), f.run(), f.run()]);
+    const results = await Promise.allSettled([
+      f.request("000000"),
+      f.request("000000"),
+      f.request("000000"),
+    ]);
     assert.equal(results.filter((r) => r.status === "fulfilled").length, 0);
+    assert.equal(results.filter((r) => r.reason.statusCode === 412).length, 2);
     assert.equal(
-      results.filter((r) => r.reason.statusCode === 412).length,
-      2
-    );
-    assert.equal(
-      results.filter((r) => r.reason.statusCode !== 412)[0].reason.info()
-        .reason,
+      results.find((r) => r.reason.statusCode !== 412).reason.info().reason,
       "wrong"
     );
-    assert.equal(f.state().attempts, 1);
+    assert.deepEqual(f.order, ["fail"]);
   });
 
-  it("does not say a code is wrong when the failed attempt cannot be stored", async () => {
-    deps.compare = fake.resolves(false);
-    const failure = new Error("Persistence failed.");
-    const f = fixture({ failAnswer: failure });
-    await assert.rejects(f.run(), (e) => e === failure);
-  });
-
-  it("does not dispatch or upgrade after answer persistence fails", async () => {
-    const failure = new Error("Persistence failed.");
-    const f = fixture({ failAnswer: failure });
-    await assert.rejects(f.run(), (e) => e === failure);
-    assert.equal(f.dispatched.length, 0);
-    assert.equal(f.upgradeFn.callCount, 0);
-  });
-
-  it("keeps a challenge consumed if deferred dispatch fails", async () => {
-    const failure = new Error("Queue rejected the work.");
-    const f = fixture({ failDispatch: failure });
-    await assert.rejects(f.run(), (e) => e === failure);
-    assert(f.state().answered);
-    assert.equal(f.upgradeFn.callCount, 0);
-    await assert.rejects(f.run(), (e) => e.info().reason === "answered");
-    assert.equal(f.committed.length, 1);
-  });
-
-  it("keeps a challenge consumed if upgrade fails after queue acceptance", async () => {
-    const failure = new Error("Upgrade failed.");
-    const f = fixture({ failUpgrade: failure });
-    await assert.rejects(f.run(), (e) => e === failure);
-    assert(f.state().answered);
-    assert.equal(f.dispatched.length, 1);
-    await assert.rejects(f.run(), (e) => e.info().reason === "answered");
-    assert.equal(f.upgradeFn.callCount, 1);
-  });
-
-  it("consumes and dispatches without adding access tokens when no upgrade is requested", async () => {
-    const f = fixture({ upgrade: false });
-    const reply = await f.run();
-    assert.deepEqual(f.order, ["answer", "dispatch"]);
-    assert.equal(reply.status, 202);
-    assert.equal(reply.body._tokens, undefined);
-    assert.equal(reply.body._revoke[0].type, "challenge");
+  it("does not say whether a code is right when nothing can be written", async () => {
+    for (const sent of [code, "000000"]) {
+      const f = fixture();
+      f.fail.step = "answer";
+      f.fail.error = new Error("Persistence failed.");
+      assert.equal(await thrownBy(() => f.request(sent)), f.fail.error);
+      assert.deepEqual(f.order, []);
+    }
   });
 });
