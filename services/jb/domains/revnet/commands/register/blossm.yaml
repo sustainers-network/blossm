@@ -41,9 +41,6 @@ testing:
     - domain: principal
       service: core
       procedure: event-store
-    - domain: principal
-      procedure: event-store
-      service: core
     - domain: revnet 
       procedure: event-store
       service: jb 

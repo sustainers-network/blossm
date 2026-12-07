@@ -94,9 +94,9 @@ testing:
   # named under `contexts` is sent with a placeholder unless the step gives it.
   # A `pre` value that starts with `#` is stored as the hash of the rest, and
   # one with `type: hmac` as the HMAC of its `message` under the named secret.
-  # `tokens` only asks that the body has `_tokens`; what is listed under it is
-  # not compared. `code` is the status expected. A `response` must be held in
-  # the body; a key with no value only has to be there.
+  # `tokens` is held against the body's `_tokens` as `response` is against the
+  # body. `code` is the status expected. A `response` must be held in the body;
+  # a key with no value only has to be there.
   steps:
     # 0. Should return 400 if the password is wrong. The challenge issue command checks it.
     - pre:

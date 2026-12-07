@@ -86,12 +86,10 @@ testing:
 
   # Posts the build sends to the running command, in order and against the same
   # stores. `pre` first writes the listed events to their stores. A `pre` value
-  # that starts with `#` is stored as the hash of the rest. `tokens` only asks
-  # that the body has `_tokens`; what is listed under it is not compared, and
-  # `revoke` is not read by the base test: it looks for `revokeKeys` in the step
-  # and `_revokeKeys` in the body, while the command answers with `_revoke`.
-  # `code` is the status expected. A `response` must be held in the body; a key
-  # with no value only has to be there.
+  # that starts with `#` is stored as the hash of the rest. `tokens` is held
+  # against the body's `_tokens` and `revoke` against its `_revoke`, each as
+  # `response` is against the body. `code` is the status expected. A `response`
+  # must be held in the body; a key with no value only has to be there.
   steps:
     # The right code for an unexpired challenge, from a session: 202, and the
     # body has a context and tokens.

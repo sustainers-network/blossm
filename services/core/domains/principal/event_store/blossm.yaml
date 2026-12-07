@@ -43,14 +43,15 @@ dependencies:
 # What the build runs against this store before deploying it.
 testing:
   # Events the build writes to the running store. It writes the first to a new
-  # root, expects 204 (stored) and reads the state back holding that payload. It
-  # writes the second to the same root and expects 204. The same two feed its
-  # checks of streams, blocks, event numbers, repeated idempotency keys and
-  # unknown actions, and each index is asked for a value from the second example
-  # and must find a row. It also walks the schema fields in order, sending a
-  # wrong value for each in the first example that has the field and expecting
-  # it refused, and it stops for good at the first field no example has. Here
-  # every field is in an example, so all of them are checked.
+  # root, expects 204 (stored) and reads the state back. It writes the second to
+  # the same root and reads the state back again. On a fresh root it then writes
+  # every example in order, reading the state after each. Each time the state
+  # must hold the example's `result`, or its payload when it has no result. The
+  # first two also feed its checks of streams, blocks, event numbers, repeated
+  # idempotency keys and unknown actions, and each index is asked for a value
+  # from the second example (the first, where the second has none) and must find
+  # that root. Every schema field is sent a wrong value, in the first example
+  # that has the field or else in the first example, and must be refused.
   examples:
     # Two roles added to a principal with a subject. Stored, and the state must
     # then hold the roles and the subject.
@@ -76,6 +77,8 @@ testing:
           network: some.subject-network
     # The build looks the second example up by each index, so it has to
     # leave what it names in the state: an addition, not a removal.
+    # Its role is added to the two of the first example, so `result` gives the
+    # state to expect: three roles, and the new subject.
     - action: add-roles
       payload:
         roles:
@@ -90,9 +93,33 @@ testing:
           domain: some-other-subject-domain
           service: some-other-subject-service
           network: some.other-subject-network
-    # A role removed. The base test does not run this one: it writes only the
-    # first two examples, and every schema field here is already in an earlier
-    # example.
+      result:
+        roles:
+          - id: some-role
+            subject:
+              root: some-role-subject-root
+              domain: some-role-subject-domain
+              service: some-role-subject-service
+              network: some.role-subject-network
+          - id: some-other-role
+            subject:
+              root: some-other-role-subject-root
+              domain: some-other-role-subject-domain
+              service: some-other-role-subject-service
+              network: some.other-role-subject-network
+          - id: yet-another-role
+            subject:
+              root: yet-another-role-subject-root
+              domain: yet-another-role-subject-domain
+              service: yet-another-role-subject-service
+              network: yet.another-role-subject-network
+        subject:
+          root: some-other-subject-root
+          domain: some-other-subject-domain
+          service: some-other-subject-service
+          network: some.other-subject-network
+    # The first role removed, third in order. `result` gives the state to
+    # expect: the other two roles.
     - action: remove-roles
       payload:
         roles:
@@ -102,9 +129,21 @@ testing:
               domain: some-role-subject-domain
               service: some-role-subject-service
               network: some.role-subject-network
-    # A subject set. The base test does not run this one: it writes only the
-    # first two examples, and every schema field here is already in an earlier
-    # example.
+      result:
+        roles:
+          - id: some-other-role
+            subject:
+              root: some-other-role-subject-root
+              domain: some-other-role-subject-domain
+              service: some-other-role-subject-service
+              network: some.other-role-subject-network
+          - id: yet-another-role
+            subject:
+              root: yet-another-role-subject-root
+              domain: yet-another-role-subject-domain
+              service: yet-another-role-subject-service
+              network: yet.another-role-subject-network
+    # A subject set, fourth in order. The state must hold it.
     - action: set-subject
       payload:
         subject:

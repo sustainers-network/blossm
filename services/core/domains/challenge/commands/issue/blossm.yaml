@@ -83,8 +83,8 @@ testing:
   # stores. `pre` first writes the listed events to their stores. A `pre` value
   # that starts with `#` is stored as the hash of the rest, and one with `type:
   # hmac` as the HMAC of its `message` under the named secret. `options` is
-  # passed to the command beside the payload. `tokens` only asks that the body
-  # has `_tokens`; what is listed under it is not compared. `code` is the status
+  # passed to the command beside the payload. `tokens` is held against the
+  # body's `_tokens` as `response` is against the body. `code` is the status
   # expected. A `response` must be held in the body; a key with no value only
   # has to be there.
   steps:
