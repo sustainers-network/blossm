@@ -2,6 +2,22 @@ name: register
 domain: node
 service: system
 
+# The command refuses a request (403) whose context does not name a session:
+# a node's root is worked out from the session that registers it. The build
+# first posts with an empty context and expects that 403.
+contexts:
+  - session
+
+# The events this command also runs on. A request saves the node's `register`
+# event, and the command is then run for that event to register the node's
+# scene: by the request itself before it answers, and by the event's notice,
+# pushed until that work is stored as done.
+events:
+  - domain: node
+    service: system
+    actions:
+      - register
+
 # The fields a payload may hold and the type of each. The command refuses a
 # payload that breaks this (409) before its handler runs. `domain` is a domain
 # name such as some.network.
@@ -9,15 +25,14 @@ payload:
   network: domain
 
 dependencies:
-  "@blossm/command-rpc": "*"
-  "@blossm/uuid": "*"
-  "@blossm/gcp-token": "*"
+  "@blossm/errors": "*"
 
 devDependencies:
   "mocha": "^11.6.0"
   "chai": "^5.2.0"
   "sinon": "^21.0.0"
   "sinon-chai": "^4.0.0"
+  "@blossm/command-post": ">=0.0.315"
 
 # What the build runs against this command before deploying it.
 testing:
@@ -53,6 +68,12 @@ testing:
       domain: scene
       service: core
       procedure: command
+    # The real session access command, called for the token of a session that
+    # was given a principal, once the node is finished.
+    - name: access
+      domain: session
+      service: core
+      procedure: command
     # The real group add-principals command. main.js does not call it; why it is
     # listed is not known.
     - name: add-principals
@@ -66,14 +87,21 @@ testing:
       procedure: event-store
 
   # Posts the build sends to the running command, in order and against the same
-  # stores. `pre` first writes the listed events to their stores. `claims` are
-  # sent as the claims of the caller's token. `tokens` is held against the
-  # body's `_tokens` as `response` is against the body. `code` is the status
-  # expected. A `response` must be held in the body; a key with no value only
-  # has to be there.
+  # stores. `pre` first writes the listed events to their stores. `idempotency`
+  # is sent as the request's idempotency value. `claims` are sent as the claims
+  # of the caller's token. `tokens` is held against the body's `_tokens` as
+  # `response` is against the body. `code` is the status expected. A `response`
+  # must be held in the body; a key with no value only has to be there. A step
+  # with an `event` is no post: it saves that event to its store and pushes its
+  # notice to the command as Pub/Sub does, once, once more, then twice at the
+  # same time. Each must be answered `code`, and none after the first may add
+  # an event to any store. The work is then run again with its stored
+  # completion hidden, and must write nothing new.
   steps:
     # A session with no principal registers a node: 202, with tokens, a context
     # and a receipt naming a new principal, the node, its group and its scene.
+    # The node's root is the one worked out from this session and value. The
+    # answer comes after the node, its scene and `complete` are written.
     - pre:
         # The session that registers.
         - domain: session
@@ -82,6 +110,7 @@ testing:
           action: start
           payload:
             device: {}
+      idempotency: node-register-1
       payload:
         network: some.network
       context:
@@ -93,7 +122,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000
+        exp: 9999-12-31T00:00:00.000Z
       response:
         context:
         receipt:
@@ -102,7 +131,7 @@ testing:
             service:
             network:
           node:
-            root:
+            root: 206579da-4ec1-427f-9842-f12fdb8a4684
             service:
             network:
           group:
@@ -118,9 +147,79 @@ testing:
           type: access
           value:
       code: 202
+    # The same session asks again with the same value and the token it had
+    # before, which names no principal, as a caller that never got its answer
+    # does: 202 with the same node, a context and tokens again.
+    - idempotency: node-register-1
+      payload:
+        network: some.network
+      context:
+        network: local.network
+        session:
+          root: some-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      response:
+        context:
+        receipt:
+          principal:
+            root:
+            service:
+            network:
+          node:
+            root: 206579da-4ec1-427f-9842-f12fdb8a4684
+            service:
+            network:
+          group:
+            root:
+            service:
+            network:
+          scene:
+            root:
+            service: core
+            network:
+      tokens:
+        - network:
+          type: access
+          value:
+      code: 202
+    # The same value with another network: 409.
+    - idempotency: node-register-1
+      payload:
+        network: some.other-network
+      context:
+        network: local.network
+        session:
+          root: some-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      code: 409
+    # No idempotency value: 400.
+    - payload:
+        network: some.network
+      context:
+        network: local.network
+        session:
+          root: some-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      code: 400
     # A session that has a principal registers a node: 202, with a receipt
     # naming the node, its group and its scene.
-    - payload:
+    - idempotency: node-register-2
+      payload:
         network: some.network
       context:
         network: local.network
@@ -135,11 +234,11 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000
+        exp: 9999-12-31T00:00:00.000Z
       response:
         receipt:
           node:
-            root:
+            root: 1b57edda-d76d-4397-905c-6a66b837a3f4
             service:
             network:
           group:
@@ -151,6 +250,32 @@ testing:
             service: core
             network:
       code: 202
+    # A saved `register` event whose request never finished the work: 204 once
+    # the node's scene is registered, with all that scene's own steps, and
+    # `complete` is stored on the node. No token is signed: nobody is waiting
+    # for one.
+    - pre:
+        # The session the node was registered from.
+        - domain: session
+          service: core
+          root: some-pushed-session-root
+          action: start
+          payload:
+            device: {}
+      event:
+        action: register
+        domain: node
+        service: system
+      root: some-pushed-node-root
+      payload:
+        network: some.network
+      context:
+        network: local.network
+        session:
+          root: some-pushed-session-root
+          service: some-session-service
+          network: some.session-network
+      code: 204
 
 #don't change
 procedure: command
