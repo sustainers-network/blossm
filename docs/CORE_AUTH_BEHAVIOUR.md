@@ -1008,10 +1008,9 @@ the caller sees for such an error is unknown.
 - Caller: any valid access token. `strict`, `privileges: none`.
 - Input: none.
 - Result: 200. Body: `token`, signed with `jwt/updates`, with the caller's
-  context, issuer, subject and audience. It is meant to last one hour, or
-  until the access token expires if that is sooner. The time left is worked
-  out before the signing key is fetched and counted from after, so the token
-  outlives that bound by however long the fetch took. No cookie is set.
+  context, issuer, subject and audience. It expires one hour after the
+  request is read, or exactly when the access token does if that is sooner,
+  however long signing takes. No cookie is set.
 - Preconditions: none.
 - Events: none.
 - Timing: nothing is written.
@@ -1020,8 +1019,7 @@ the caller sees for such an error is unknown.
 - Failure: if signing fails no token is answered.
 - Tests: `services/system/domains/updates/commands/create_token/test/unit/main.js`
 - Assumed: the route itself, no e2e scenario calls it. The token is not ended
-  when its session is. How far past the access token's expiry it runs: the
-  unit tests stand in for the clock and the signer, so none measures it.
+  when its session is.
 - Risks: `services/system/RISKS.md` (Updates)
 
 ### C.system.updates.push
