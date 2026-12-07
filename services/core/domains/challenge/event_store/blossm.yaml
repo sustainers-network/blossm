@@ -15,6 +15,9 @@ actions:
   # token only after it.
   - complete
   - fail
+  # A try at picking up an accepted answer. `challenge.answer` writes one
+  # before it compares the code again, and stops at five.
+  - pickup
   - request
 
 # The fields a state can hold and the type of each. The store refuses an event
@@ -49,6 +52,7 @@ schema:
     network: String
   attempts: Number
   attemptId: String
+  pickupAttempts: Number
   # Only on a request count, see handlers.js.
   requested: Date
   requestId: String
@@ -140,6 +144,13 @@ testing:
           root: some-account-root
           service: some-account-service
           network: some.account-network
+    # A try at picking up the answer, sixth in order. The handler counts it and
+    # does not keep its id, so `result` gives the state to expect: one try.
+    - action: pickup
+      payload:
+        attemptId: some-pickup-id
+      result:
+        pickupAttempts: 1
 
   # Unit cases for handlers.js. Each example calls the handler of its `action`
   # with `state` (empty when left out) and `payload`. The answer must equal
@@ -206,6 +217,22 @@ testing:
           result:
             code: some-code
             attempts: 2
+    - action: pickup
+      examples:
+        # A first try: pickupAttempts becomes 1 and the try's id is not kept.
+        - payload:
+            attemptId: some-pickup-id
+          result:
+            pickupAttempts: 1
+        # A second try: pickupAttempts goes from 1 to 2 and the answer is kept.
+        - state:
+            answerNumber: 1
+            pickupAttempts: 1
+          payload:
+            attemptId: some-other-pickup-id
+          result:
+            answerNumber: 1
+            pickupAttempts: 2
 
     - action: request
       examples:
