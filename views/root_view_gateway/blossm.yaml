@@ -11,6 +11,7 @@
 # expecting 200, and reads GET /scenes with no token and with a made-up token,
 # expecting 401 from both.
 views:
+  # GET /scenes, served by the scenes view store: any valid access token.
   - name: scenes
     procedure: view-store
     privileges: none

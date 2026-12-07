@@ -10,8 +10,10 @@ service: core
 # answer route the first call must come back 401 too: an access token is not
 # signed by the challenge key.
 commands:
+  # POST /issue: any valid access token, no privilege asked.
   - name: issue
     privileges: none
+  # POST /answer: a valid token signed by the challenge key, no privilege asked.
   - name: answer
     privileges: none
     key: challenge

@@ -2,6 +2,7 @@
 # for no token, so anyone can read the public key. The build calls the route
 # once with no token and expects neither 401 (unauthenticated) nor 500 and up.
 facts:
+  # GET /public-key: no token asked.
   - name: public-key
     protection: none
 

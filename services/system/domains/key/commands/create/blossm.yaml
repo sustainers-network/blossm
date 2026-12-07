@@ -77,9 +77,11 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The principal store, where the key's own principal gets its roles.
     - domain: principal
       service: core
       procedure: event-store
+    # The node store, read to see that the node is verified.
     - domain: node
       service: system
       procedure: event-store
@@ -93,12 +95,14 @@ testing:
     # A verified node makes a key: 202, with the key's root, its secret and a
     # receipt naming the key.
     - pre:
+        # A registered node.
         - domain: node
           service: system
           root: some-node-root
           action: register
           payload:
             network: some.node-network
+        # Its verification.
         - domain: node
           service: system
           root: some-node-root
@@ -138,6 +142,7 @@ testing:
       code: 403
     # A node that hasn't proven its network gets no key.
     - pre:
+        # A node that is registered and not verified.
         - domain: node
           service: system
           root: some-unverified-node-root

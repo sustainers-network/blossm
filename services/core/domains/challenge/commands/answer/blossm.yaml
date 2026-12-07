@@ -58,9 +58,13 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The challenge store, the command's own: it holds the challenge being
+    # answered.
     - domain: challenge
       procedure: event-store
       service: core
+    # The real session upgrade command, which answer calls to give the session
+    # the challenge's principal.
     - domain: session
       name: upgrade
       procedure: command
@@ -70,6 +74,7 @@ testing:
     - domain: account
       procedure: event-store
       service: core
+    # The principal store, for the same queued events.
     - domain: principal
       procedure: event-store
       service: core
@@ -83,13 +88,16 @@ testing:
   # stores. `pre` first writes the listed events to their stores. A `pre` value
   # that starts with `#` is stored as the hash of the rest. `tokens` only asks
   # that the body has `_tokens`; what is listed under it is not compared, and
-  # `revoke` is not read by the base test at all. `code` is the status expected.
-  # A `response` must be held in the body; a key with no value only has to be
-  # there.
+  # `revoke` is not read by the base test: it looks for `revokeKeys` in the step
+  # and `_revokeKeys` in the body, while the command answers with `_revoke`.
+  # `code` is the status expected. A `response` must be held in the body; a key
+  # with no value only has to be there.
   steps:
     # The right code for an unexpired challenge, from a session: 202, and the
     # body has a context and tokens.
     - pre:
+        # A challenge with code 123456 that does not expire, carrying an event
+        # to write and a principal to upgrade the session to.
         - domain: challenge
           service: core
           root: some-root
@@ -120,6 +128,7 @@ testing:
               iss: some-iss
               aud: some-aud
               exp: 9999-12-31T00:00:00.000Z
+        # The session that answers.
         - domain: session
           service: core
           root: some-session-root
@@ -150,6 +159,7 @@ testing:
       code: 202
     # The same for a second challenge, whose claims name a subject: 202.
     - pre:
+        # A second challenge, with code 234567 and a subject in its claims.
         - domain: challenge
           service: core
           root: some-other-root
@@ -167,6 +177,7 @@ testing:
               aud: some-aud
               sub: some-sub
               exp: 9999-12-31T00:00:00.000Z
+        # The session that answers it.
         - domain: session
           service: core
           root: some-other-session-root
@@ -197,6 +208,7 @@ testing:
       code: 202
     # The right code for a challenge that expired in 2019: 409.
     - pre:
+        # A challenge that expired in 2019.
         - domain: challenge
           service: core
           root: another-root
@@ -214,6 +226,7 @@ testing:
       code: 409
     # A wrong code: 409.
     - pre:
+        # A challenge whose code is 345678, not the 11111 sent.
         - domain: challenge
           service: core
           root: yet-another-root
@@ -244,6 +257,7 @@ testing:
       code: 409
     # A challenge with five wrong answers refuses the right code.
     - pre:
+        # A challenge with code 456789.
         - domain: challenge
           service: core
           root: some-locked-root
@@ -251,30 +265,35 @@ testing:
           payload:
             code: "#456789"
             expires: 9999-12-31T00:00:00.000Z
+        # A first failed attempt on it.
         - domain: challenge
           service: core
           root: some-locked-root
           action: fail
           payload:
             attemptId: some-attempt-1
+        # A second.
         - domain: challenge
           service: core
           root: some-locked-root
           action: fail
           payload:
             attemptId: some-attempt-2
+        # A third.
         - domain: challenge
           service: core
           root: some-locked-root
           action: fail
           payload:
             attemptId: some-attempt-3
+        # A fourth.
         - domain: challenge
           service: core
           root: some-locked-root
           action: fail
           payload:
             attemptId: some-attempt-4
+        # A fifth, which locks it.
         - domain: challenge
           service: core
           root: some-locked-root

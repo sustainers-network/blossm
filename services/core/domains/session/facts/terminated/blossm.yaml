@@ -17,6 +17,7 @@ testing:
   # Procedures the build starts beside this fact: the real event stores it
   # reads.
   dependencies:
+    # The session store, the fact's own domain: read for the session.
     - domain: session
       procedure: event-store
       service: core
@@ -29,6 +30,7 @@ testing:
   steps:
     # A session with a terminate event: the answer is true.
     - pre:
+        # A session with a terminate event.
         - domain: session
           service: core
           root: some-session-root
@@ -41,6 +43,7 @@ testing:
       response: true
     # A session that only started: the answer is false.
     - pre:
+        # A session that only started.
         - domain: session
           service: core
           root: some-other-session-root

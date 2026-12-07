@@ -25,13 +25,19 @@ test("reports each place in the fixture tree with no comment above it", () => {
     `${bare} testing.validate.bad[1]`,
     `${bare} testing.validate.ok`,
     `${bare} testing.validate.ok[0]`,
+    // Entries: a stand-in, an event a step writes first, a route, a sort.
+    `${bare} testing.dependencies[1]`,
+    `${bare} testing.steps[0].pre[1]`,
+    `no-comment ${d}/command_gateway/blossm.yaml commands[1]`,
+    "no-comment views/stores/v/view_store/blossm.yaml testing.sorts[1]",
+    "no-comment views/stores/v/view_store/blossm.yaml testing.sorts[2]",
     `${store} schema`,
     `${store} testing.examples[1]`,
     `${store} testing.handlers[0].examples[1]`,
   ].sort());
   // commands/ok has nothing to report. The wallet and sms commands are not
   // covered, so they are not looked at.
-  assert.match(notes[0], / in 3 blossm.yaml files$/);
+  assert.match(notes[0], / in 5 blossm.yaml files$/);
 });
 
 test("the repository's covered blossm.yaml files are commented", () => {

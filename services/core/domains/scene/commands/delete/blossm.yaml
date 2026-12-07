@@ -60,6 +60,8 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The group store, read to see whether the caller administers the scene's
+    # group.
     - domain: group
       service: core
       procedure: event-store
@@ -87,6 +89,7 @@ testing:
           payload:
             admins:
               - some-other-principal-root
+        # The scene to delete, in the group the principal administers.
         - domain: scene
           service: core
           root: cb00ed30-b743-4fda-a8a1-c27544374f2e
@@ -109,6 +112,7 @@ testing:
       code: 202
     # A scene of a group the principal isn't in.
     - pre:
+        # A scene in a group with no admins on record.
         - domain: scene
           service: core
           root: db00ed30-b743-4fda-a8a1-c27544374f2e
@@ -131,6 +135,7 @@ testing:
       code: 403
     # A scene of a group the principal is in but doesn't administer.
     - pre:
+        # A scene in the group someone else administers.
         - domain: scene
           service: core
           root: eb00ed30-b743-4fda-a8a1-c27544374f2e
@@ -154,6 +159,7 @@ testing:
     # The same scene, now with a delete event before it: 204, nothing left to
     # do.
     - pre:
+        # A delete event on the scene of step 0.
         - domain: scene
           service: core
           root: cb00ed30-b743-4fda-a8a1-c27544374f2e

@@ -41,12 +41,14 @@ testing:
   # Posts the build sends to the running command, in order and against the same
   # stores. `pre` first writes the listed events to their stores. A context
   # named under `contexts` is sent with a placeholder unless the step gives it.
-  # `revoke` is not read by the base test. `code` is the status expected. A
-  # `response` must be held in the body; a key with no value only has to be
-  # there.
+  # `revoke` is not read by the base test: it looks for `revokeKeys` in the step
+  # and `_revokeKeys` in the body, while the command answers with `_revoke`.
+  # `code` is the status expected. A `response` must be held in the body; a key
+  # with no value only has to be there.
   steps:
     # A started session is terminated: 202.
     - pre:
+        # A started session.
         - domain: session
           service: core
           root: some-root
@@ -62,6 +64,7 @@ testing:
     # The same session, with a terminate event before it: 400, it is already
     # terminated.
     - pre:
+        # A terminate event on the same session.
         - domain: session
           service: core
           root: some-root

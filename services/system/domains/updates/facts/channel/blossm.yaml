@@ -12,6 +12,8 @@ testing:
   # server at `host`, here in place of a view gateway. It answers each request
   # listed under `mocks` with that `code` and `response`.
   dependencies:
+    # Stands in for the view gateway of some-context on this network: GET / gets
+    # 200 and `some-channel`.
     - procedure: http
       host: v.some-context.local.network
       mocks:

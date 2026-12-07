@@ -30,6 +30,7 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The principal store, where the key's principal loses its roles.
     - domain: principal
       service: core
       procedure: event-store
@@ -46,6 +47,7 @@ testing:
   steps:
     # 0. A node revokes one of its keys.
     - pre:
+        # A key of some-node-root, with a principal of its own.
         - domain: key
           service: system
           root: some-key-root

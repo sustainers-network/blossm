@@ -107,13 +107,17 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The real session upgrade command, called to give the session its principal
+    # and scene.
     - name: upgrade
       domain: session
       procedure: command
       service: core
+    # The principal store, where the founder's roles are written.
     - domain: principal
       procedure: event-store
       service: core
+    # The group store, where the scene's group gets its admin and networks.
     - domain: group
       procedure: event-store
       service: core
@@ -128,6 +132,7 @@ testing:
     # A session with no principal registers a scene: 202, with a receipt naming
     # a new principal and the scene, a context and tokens.
     - pre:
+        # The session that registers.
         - domain: session
           service: core
           root: some-session-root

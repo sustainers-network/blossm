@@ -16,6 +16,7 @@ commands:
   - name: register
     privileges: none
     vouched: true
+  # POST /delete: a valid access token whose roles grant delete on core scene.
   - name: delete
     privileges:
       - delete

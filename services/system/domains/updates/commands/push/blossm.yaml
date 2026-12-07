@@ -71,6 +71,7 @@ testing:
   # server at `host`, here in place of Pushpin. It answers each request listed
   # under `mocks` with that `code` and `response`; `path: "*"` is any path.
   dependencies:
+    # Stands in for Pushpin: a POST to any path gets 200 and `Published`.
     - procedure: http
       host: pushpin
       mocks:

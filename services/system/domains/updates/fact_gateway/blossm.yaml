@@ -7,6 +7,7 @@ service: system
 # access token it makes, with no token and with a made-up token, and all three
 # must come back 401: an access token is not signed by the updates key.
 facts:
+  # GET /channel: a valid token signed by the updates key, no privilege asked.
   - name: channel
     privileges: none
     key: updates

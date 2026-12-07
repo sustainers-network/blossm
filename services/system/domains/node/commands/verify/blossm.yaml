@@ -31,6 +31,7 @@ testing:
     # build's own first check covers a session that isn't in a node.
     # 0. A node is verified.
     - pre:
+        # A registered node that is not verified.
         - domain: node
           service: system
           root: some-node-root

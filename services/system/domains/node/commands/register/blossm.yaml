@@ -48,14 +48,19 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The real scene register command, called to register the node's scene.
     - name: register
       domain: scene
       service: core
       procedure: command
+    # The real group add-principals command. main.js does not call it; why it is
+    # listed is not known.
     - name: add-principals
       domain: group
       service: core
       procedure: command
+    # The principal store, which the scene register command writes the founder's
+    # roles to.
     - domain: principal
       service: core
       procedure: event-store
@@ -70,6 +75,7 @@ testing:
     # A session with no principal registers a node: 202, with tokens, a context
     # and a receipt naming a new principal, the node, its group and its scene.
     - pre:
+        # The session that registers.
         - domain: session
           service: core
           root: some-session-root

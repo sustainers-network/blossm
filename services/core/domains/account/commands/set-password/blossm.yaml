@@ -52,6 +52,8 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The account store, which the command reads and writes. It is the command's
+    # own, so it would be started unlisted too.
     - domain: account
       procedure: event-store
       service: core
@@ -63,6 +65,7 @@ testing:
   steps:
     # Should return 400 if account already has a password
     - pre:
+        # An account that has a password.
         - domain: account
           service: core
           root: some-account-root
@@ -85,6 +88,7 @@ testing:
 
     # Should return 400 for a password shorter than 8 bytes, on an account with none
     - pre:
+        # An account registered with no password.
         - domain: account
           service: core
           root: some-passwordless-account-root
@@ -106,6 +110,7 @@ testing:
 
     # Should return 400 for a password longer than 72 bytes, on an account with none
     - pre:
+        # The same passwordless account, registered again.
         - domain: account
           service: core
           root: some-passwordless-account-root
@@ -128,6 +133,7 @@ testing:
     # Should return successfully if account doesn't have a password. The steps
     # share one store, so this uses the account that still has none.
     - pre:
+        # The same passwordless account, registered again.
         - domain: account
           service: core
           root: some-passwordless-account-root

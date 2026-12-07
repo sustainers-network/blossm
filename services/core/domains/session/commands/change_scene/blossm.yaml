@@ -56,9 +56,11 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The scene store, read for the scene and its group.
     - domain: scene
       procedure: event-store
       service: core
+    # The principal store, read for the caller's roles.
     - domain: principal
       procedure: event-store
       service: core
@@ -176,6 +178,7 @@ testing:
               root: some-deleted-scene-group-root
               service: core
               network: local.network
+        # And is deleted.
         - domain: scene
           service: core
           root: some-deleted-scene-root

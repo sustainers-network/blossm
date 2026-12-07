@@ -17,6 +17,7 @@ testing:
   # Procedures the build starts beside this fact: the real event stores it
   # reads.
   dependencies:
+    # The principal store, read for the principal's roles.
     - domain: principal
       procedure: event-store
       service: core
@@ -29,6 +30,7 @@ testing:
   steps:
     # A principal with two roles in one group gets that group once.
     - pre:
+        # A principal with the member and admin roles in one group.
         - domain: principal
           service: core
           root: some-principal-root

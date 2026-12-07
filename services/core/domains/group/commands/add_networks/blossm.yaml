@@ -69,6 +69,7 @@ testing:
   steps:
     # An admin lets another network in.
     - pre:
+        # A group that lets two networks in.
         - domain: group
           service: core
           root: some-group-root
@@ -77,6 +78,7 @@ testing:
             networks:
               - some.group-network
               - some.third-network
+        # Its one admin.
         - domain: group
           service: core
           root: some-group-root

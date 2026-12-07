@@ -141,6 +141,7 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The principal store, where each member's roles in the group are removed.
     - domain: principal
       service: core
       procedure: event-store
@@ -152,6 +153,7 @@ testing:
   steps:
     # 0. An admin removes a member.
     - pre:
+        # A group that lets one network in.
         - domain: group
           service: core
           root: some-group-root
@@ -159,6 +161,7 @@ testing:
           payload:
             networks:
               - some.group-network
+        # Its two admins, on the group's own list.
         - domain: group
           service: core
           root: some-group-root
@@ -167,6 +170,7 @@ testing:
             admins:
               - some-admin-root
               - some-deputy-root
+        # The first admin's member and admin roles.
         - domain: principal
           service: core
           root: some-admin-root
@@ -185,6 +189,7 @@ testing:
                   domain: group
                   service: core
                   network: local.network
+        # A plain member, removed in step 0.
         - domain: principal
           service: core
           root: some-principal-root
@@ -197,6 +202,7 @@ testing:
                   domain: group
                   service: core
                   network: local.network
+        # A plain member, who leaves in step 5.
         - domain: principal
           service: core
           root: some-leaver-root
@@ -209,6 +215,7 @@ testing:
                   domain: group
                   service: core
                   network: local.network
+        # The second admin's member and admin roles.
         - domain: principal
           service: core
           root: some-deputy-root
@@ -342,6 +349,7 @@ testing:
       code: 403
     # 8. A group that isn't in the caller's network is refused.
     - pre:
+        # A second group, which lets no network in.
         - domain: group
           service: core
           root: some-other-group-root

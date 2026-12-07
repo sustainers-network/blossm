@@ -1,10 +1,14 @@
 // Fails when a covered blossm.yaml has setup or a test with no comment on the
 // line directly above it. A comment is asked for above:
 //   - every top-level key, except the ones in EXEMPT;
+//   - every route of a gateway: each entry of `commands`, `facts` or `views`;
 //   - every member of `testing`, and every member of `testing.validate`;
+//   - every entry of `testing.dependencies`;
 //   - every test case: each entry of `testing.steps`, `testing.normalize`,
-//     `testing.validate.ok`, `testing.validate.bad`, `testing.examples` and of
-//     the `examples` of each entry of `testing.handlers`.
+//     `testing.validate.ok`, `testing.validate.bad`, `testing.examples`,
+//     `testing.sorts` and of the `examples` of each entry of
+//     `testing.handlers`;
+//   - every event a step writes first: each entry of its `pre`.
 // Covered are the files check-behaviour covers: not wallet, jb, shop or sms.
 // Usage: node tools/check_comments.mjs
 //
@@ -31,8 +35,14 @@ const EXEMPT = [
   "devDependencies",
 ];
 
-// Where the test cases of a `testing` block are.
+// A gateway's lists of routes.
+const ROUTE_LISTS = ["commands", "facts", "views"];
+
+// Where the test cases of a `testing` block are, and the procedures the build
+// starts for them.
 const CASE_LISTS = [
+  ["dependencies"],
+  ["sorts"],
   ["steps"],
   ["normalize"],
   ["validate", "ok"],
@@ -53,12 +63,18 @@ export const places = (doc) => {
     seq.items.forEach((item, i) => out.push([`${prefix}[${i}]`, item]));
   };
   members(doc.contents, "", EXEMPT);
+  for (const list of ROUTE_LISTS) entries(doc.get(list), list);
   const testing = doc.get("testing");
   if (!isMap(testing)) return out;
   members(testing, "testing.");
   members(testing.get("validate"), "testing.validate.");
   for (const list of CASE_LISTS)
     entries(testing.getIn(list), `testing.${list.join(".")}`);
+  const steps = testing.get("steps");
+  if (isSeq(steps))
+    steps.items.forEach((step, i) =>
+      entries(isMap(step) && step.get("pre"), `testing.steps[${i}].pre`)
+    );
   const handlers = testing.get("handlers");
   if (isSeq(handlers))
     handlers.items.forEach((handler, i) =>

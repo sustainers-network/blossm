@@ -10,6 +10,7 @@ testing:
   # Procedures the build starts beside this fact: the real event stores it
   # reads.
   dependencies:
+    # The key store, the fact's own domain: read for the key.
     - procedure: event-store
       domain: key
       service: system
@@ -22,6 +23,7 @@ testing:
     # A created key, asked for by its root: its state comes back with the root
     # added.
     - pre:
+        # A created key.
         - domain: key
           service: system
           root: some-key-root
@@ -55,6 +57,7 @@ testing:
       code: 404
     # A revoked key authenticates nothing.
     - pre:
+        # A second key.
         - domain: key
           service: system
           root: some-revoked-key-root
@@ -62,6 +65,7 @@ testing:
           payload:
             secret: some-secret
             network: some-network
+        # Its revocation.
         - domain: key
           service: system
           root: some-revoked-key-root

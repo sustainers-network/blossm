@@ -72,12 +72,18 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The principal store, read for the session's principal and written to when
+    # roles move to the account's principal.
     - domain: principal
       procedure: event-store
       service: core
+    # The account store, searched for an account with the email and written to
+    # for a new one.
     - domain: account
       procedure: event-store
       service: core
+    # The real challenge issue command, called to issue the challenge that
+    # confirms the email.
     - domain: challenge
       name: issue
       procedure: command

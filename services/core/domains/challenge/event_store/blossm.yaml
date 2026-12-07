@@ -50,8 +50,10 @@ testing:
   # root, expects 204 (stored) and reads the state back holding that payload. It
   # writes the second to the same root and expects 204. The same two feed its
   # checks of streams, blocks, event numbers, repeated idempotency keys and
-  # unknown actions. For each schema field it also sends a wrong value, in the
-  # first example that has the field, and expects it refused.
+  # unknown actions. It also walks the schema fields in order, sending a wrong
+  # value for each in the first example that has the field and expecting it
+  # refused, and it stops for good at the first field no example has. Here that
+  # is `code`, the first field, so no wrong value is sent for any field.
   examples:
     # A challenge issued. Stored, and the state must then hold every field.
     - action: issue
@@ -75,15 +77,15 @@ testing:
       payload:
         answered: "2020-01-03T00:02:13.000Z"
         answerId: some-answer-id
-    # A failed attempt. Not written as it is: it is the first example with
-    # `attemptId`, so the build sends it with a wrong value there and expects it
-    # refused.
+    # A failed attempt. The base test runs nothing with this one: it writes only
+    # the first two examples, and the wrong-value walk stops at `code` before it
+    # reaches `attemptId`.
     - action: fail
       payload:
         attemptId: some-attempt-id
-    # A request counted. Not written as it is: it is the first example with
-    # `requested`, so the build sends it with a wrong value there and expects it
-    # refused.
+    # A request counted. The base test runs nothing with this one: it writes
+    # only the first two examples, and the wrong-value walk stops at `code`
+    # before it reaches `requested`.
     - action: request
       payload:
         requested: "2020-01-03T00:02:12.000Z"

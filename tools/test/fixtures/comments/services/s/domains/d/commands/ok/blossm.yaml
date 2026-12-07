@@ -35,10 +35,29 @@ testing:
         a: some
       normalized:
         a: some
+  # Started beside the command.
+  dependencies:
+    # The store it reads.
+    - domain: d
+      service: s
+      procedure: event-store
+    # Its answers are made up.
+    - procedure: http
+      host: some-host
+      mocks: []
   # Posts, in order.
   steps:
     # Accepted.
-    - payload:
+    - pre:
+        # A first event.
+        - domain: d
+          service: s
+          action: a
+        # A second.
+        - domain: d
+          service: s
+          action: b
+      payload:
         a: some
       code: 202
 

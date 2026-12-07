@@ -20,9 +20,11 @@ testing:
   # Procedures the build starts beside this fact: the real event stores it
   # reads.
   dependencies:
+    # The scene store, the fact's own domain: read for the scene.
     - domain: scene
       procedure: event-store
       service: core
+    # The principal store, read for the caller's roles in the scene's group.
     - domain: principal
       procedure: event-store
       service: core
@@ -36,6 +38,7 @@ testing:
     # A scene with a delete event: the answer is true. No principal is needed to
     # learn that.
     - pre:
+        # A scene with only a delete event.
         - domain: scene
           service: core
           root: some-scene-root
@@ -48,6 +51,7 @@ testing:
       response: true
     # A registered scene, asked by a member of its group: the answer is false.
     - pre:
+        # A registered scene in some-group-root.
         - domain: scene
           service: core
           root: some-other-scene-root
@@ -57,6 +61,7 @@ testing:
               root: some-group-root
               service: core
               network: some.network
+        # A principal with the member role in that group.
         - domain: principal
           service: core
           root: some-principal-root

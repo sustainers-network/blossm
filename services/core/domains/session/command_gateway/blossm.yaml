@@ -9,16 +9,21 @@ service: core
 # or 500 and up; the other two must come back 401. A `protection: context` route
 # is called once, with no token, and must come back neither 401 nor 500 and up.
 commands:
+  # POST /start.
   - name: start
     # The same as "none", but if there **is** a token, parse out its context.
     protection: context
+  # POST /save: any valid access token, no privilege asked.
   - name: save
     privileges: none
   # These two take any valid session token and check the session themselves.
   # A strict route refuses a token whose scene has been deleted, which would
   # leave a session that is in a deleted scene unable to leave it or log out.
+  # POST /terminate.
   - name: terminate
     protection: context
+  # POST /change-scene: no token asked, and one that is sent is read for its
+  # context.
   - name: change-scene
     protection: context
 

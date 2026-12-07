@@ -118,6 +118,7 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The principal store, where each member's roles in the group are written.
     - domain: principal
       service: core
       procedure: event-store
@@ -130,6 +131,7 @@ testing:
   steps:
     # 0. An admin adds a principal to the group.
     - pre:
+        # A group that lets one network in.
         - domain: group
           service: core
           root: some-group-root
@@ -137,6 +139,7 @@ testing:
           payload:
             networks:
               - some.group-network
+        # Its one admin, on the group's own list.
         - domain: group
           service: core
           root: some-group-root
@@ -144,6 +147,7 @@ testing:
           payload:
             admins:
               - some-admin-root
+        # The same admin's member and admin roles, on the principal.
         - domain: principal
           service: core
           root: some-admin-root
@@ -264,6 +268,7 @@ testing:
       code: 202
     # 6. A group that isn't in the caller's network is refused.
     - pre:
+        # A second group, which lets no network in.
         - domain: group
           service: core
           root: some-other-group-root

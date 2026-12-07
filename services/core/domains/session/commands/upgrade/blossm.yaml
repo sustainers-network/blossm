@@ -74,6 +74,8 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The principal store. main.js does not read or write it; why it is listed
+    # is not known.
     - domain: principal
       procedure: event-store
       service: core
@@ -93,6 +95,7 @@ testing:
     # A started session is given a principal: 202, with tokens and a context
     # that keeps what it had and adds the principal.
     - pre:
+        # A started session.
         - domain: session
           service: core
           root: some-root
@@ -127,6 +130,7 @@ testing:
       code: 202
     # A terminated session: 400.
     - pre:
+        # A session with only a terminate event.
         - domain: session
           service: core
           root: yet-another-root

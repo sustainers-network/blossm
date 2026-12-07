@@ -7,6 +7,8 @@ service: core
 # made-up token. The first must not come back 401 (unauthenticated) or 500 and
 # up; the other two must come back 401.
 facts:
+  # GET /principals/<root>: any valid access token, no privilege asked. The fact
+  # checks that the caller is in the group.
   - name: principals
     privileges: none
     # The group to list, as /principals/<root>. Without it the gateway

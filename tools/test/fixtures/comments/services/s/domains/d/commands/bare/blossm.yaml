@@ -26,9 +26,26 @@ testing:
       normalized:
         a: some
   store: false
+  # Started beside the command.
+  dependencies:
+    # The store it reads.
+    - domain: d
+      service: s
+      procedure: event-store
+    - procedure: http
+      host: some-host
+      mocks: []
   steps:
     # Accepted.
-    - payload:
+    - pre:
+        # A first event.
+        - domain: d
+          service: s
+          action: a
+        - domain: d
+          service: s
+          action: b
+      payload:
         a: some
       code: 202
     - payload:

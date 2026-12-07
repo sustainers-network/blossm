@@ -10,9 +10,11 @@ testing:
   # Procedures the build starts beside this fact: the real event stores it
   # reads.
   dependencies:
+    # The group store, read for the networks the group lets in.
     - domain: group
       procedure: event-store
       service: core
+    # The principal store, searched for those holding a role in the group.
     - domain: principal
       procedure: event-store
       service: core
@@ -25,6 +27,7 @@ testing:
     # A group that lets some.network in, with one member. The member asks and
     # gets the list: itself, with its role in the group.
     - pre:
+        # A group that lets some.network in.
         - domain: group
           service: core
           root: some-group-root
@@ -32,6 +35,7 @@ testing:
           payload:
             networks:
               - some.network
+        # A principal with the member role in that group.
         - domain: principal
           service: core
           root: some-principal-root

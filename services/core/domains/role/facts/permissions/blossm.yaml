@@ -10,6 +10,7 @@ testing:
   # Procedures the build starts beside this fact: the real event stores it
   # reads.
   dependencies:
+    # The role store, searched for the role by network and id.
     - domain: role
       procedure: event-store
       service: core
@@ -22,6 +23,7 @@ testing:
     # A role created in some.network, asked for by its id from that network: its
     # permissions come back.
     - pre:
+        # A role with id some-id in some.network, holding one permission.
         - domain: role
           service: core
           root: some-root
@@ -46,6 +48,7 @@ testing:
           service: some-service
     # The role is in another network than the one asking: no role is found, 400.
     - pre:
+        # The same root made a role of some.other-network.
         - domain: role
           service: core
           root: some-root
@@ -67,6 +70,7 @@ testing:
       code: 400
     # An id no role in the asking network has: 400.
     - pre:
+        # The same root made a role of yet.another-network.
         - domain: role
           service: core
           root: some-root

@@ -1,0 +1,10 @@
+domain: d
+service: s
+# The routes.
+commands:
+  # Any valid token.
+  - name: ok
+    privileges: none
+  - name: bare
+    privileges: none
+procedure: command-gateway

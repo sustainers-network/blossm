@@ -64,12 +64,16 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The account store, searched for the account with the email.
     - domain: account
       procedure: event-store
       service: core
+    # The challenge store, the command's own: the challenge and the count of
+    # requests are written to it.
     - domain: challenge
       procedure: event-store
       service: core
+    # The real email command, which issue calls with the code.
     - name: send-auth-code
       domain: email
       procedure: command
@@ -118,6 +122,8 @@ testing:
     # 2. Should return 400 if the context principal is
     # different from the principal in the account.
     - pre:
+        # An account for some@email.com, with a password, whose principal is not
+        # the caller's.
         - domain: account
           service: core
           root: some-account-root
@@ -141,6 +147,7 @@ testing:
       code: 400
     # 3. Should return successfully if challenging an existing account correctly, without a password.
     - pre:
+        # An account for some@otheremail.com with no password.
         - domain: account
           service: core
           root: some-other-account-root
@@ -171,6 +178,7 @@ testing:
       code: 202
     # 4. Should return successfully if challenging an existing account correctly, with a password.
     - pre:
+        # The same account registered again, now with a password.
         - domain: account
           service: core
           root: some-other-account-root
@@ -202,6 +210,7 @@ testing:
       code: 202
     # 5. Should return 400 if the password is not correct.
     - pre:
+        # An account for yet@anotheremail.com whose password is some-password.
         - domain: account
           service: core
           root: yet-another-account-root
@@ -247,6 +256,7 @@ testing:
       code: 409
     # 10. Should return 400, not 500, if the account has a password and none is sent.
     - pre:
+        # An account for passworded@email.com that has a password.
         - domain: account
           service: core
           root: a-passworded-account-root
