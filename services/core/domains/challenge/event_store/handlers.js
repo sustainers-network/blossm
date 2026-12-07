@@ -25,6 +25,20 @@ export default {
       ...payload,
     };
   },
+  complete: (state, payload) => {
+    return {
+      ...state,
+      ...payload,
+    };
+  },
+  // A try at picking up an accepted answer, counted before its code is
+  // compared.
+  pickup: (state) => {
+    return {
+      ...state,
+      pickupAttempts: (state.pickupAttempts || 0) + 1,
+    };
+  },
   fail: (state) => {
     return {
       ...state,

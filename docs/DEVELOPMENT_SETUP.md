@@ -44,7 +44,7 @@ re-checked since.
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1959` | Verified locally on 2026-11-20; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1990` | Verified locally on 2026-12-07; run the install in your checkout too |
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
@@ -59,13 +59,17 @@ repurposed for it:
 The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 164 and release PR 165 are merged, and all 29 npm packages of the release are
 verified in the registry against release source
-`bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It includes `@blossm/cli`
-`0.0.1959` and `@blossm/postgres-event-store` `0.0.2`.
+`bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
+`0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
+since is `@blossm/cli` `0.0.1990`, published from Toolbox source
+`36bcecf55d1ab5be73b1c9d54027c30db8977417`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.1986` on
-2026-12-07, and `0.0.1959` when this guide was first run. Do not deploy with an
-earlier CLI than `0.0.1959`. Earlier versions generate MongoDB event stores only and ignore the
-fields this profile depends on: `defaults.eventStore: postgres`,
+`package.json` pins `@blossm/cli` to an exact version: `0.0.1990` on
+2026-12-07. Do not deploy with an earlier CLI than `0.0.1990`: commands that
+run on events and finish a request's work before answering
+(`challenge.answer`, `scene.register`) need it. Versions before `0.0.1959`
+generate MongoDB event stores only and ignore the fields this profile depends
+on: `defaults.eventStore: postgres`,
 `vendors.eventStore.postgres`, `environmentPrefixes`, `registries`,
 `buildServiceAccounts`, `runtimeServiceAccounts`, `vpcConnectors`, `ingress`,
 `maxInstances` and `minInstances`.
@@ -317,7 +321,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1959` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1990` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
@@ -389,7 +393,7 @@ gcloud iam service-accounts add-iam-policy-binding "$EXECUTER" \
   --member="serviceAccount:$BUILD" --role=roles/iam.serviceAccountUser \
   --project=blossm-network-development --account="$OPERATOR"
 
-for ROLE in roles/run.developer roles/cloudtasks.queueAdmin roles/pubsub.editor \
+for ROLE in roles/run.developer roles/cloudtasks.queueAdmin roles/pubsub.admin \
   roles/cloudscheduler.admin; do
   gcloud projects add-iam-policy-binding blossm-network-development \
     --member="serviceAccount:$BUILD" --role="$ROLE" --condition=None \
@@ -405,11 +409,14 @@ What each grant is for, from the generated build steps:
 | `cloudkms.viewer` on the ring | Describe the ring and keys, find them present and skip creation |
 | `run.developer`, `serviceAccountUser` on `blossm-session` | `gcloud run deploy --service-account` |
 | `cloudtasks.queueAdmin` | Describe, create and update both queues |
-| `pubsub.editor` | Describe and create the five topics |
+| `pubsub.admin` | Describe and create the five topics. For a command that runs on events: make its subscription and the project's `event-dead-letters` topic and subscription, and set who may publish to and read from them, which `pubsub.editor` cannot do |
 | `cloudscheduler.admin`, `serviceAccountUser` on `executer` | Describe, create and update both jobs with an `executer` OIDC token |
 
 The four roles in the loop are project-wide because the build creates the
-resources they act on. Everything else is bound on one resource.
+resources they act on. Everything else is bound on one resource. The
+project's policy, as seen on 2026-12-07, has the build identity holding
+`roles/pubsub.admin`, as the read in
+[SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md) also found.
 
 ### 8. Runtime identity, before deployment
 
@@ -622,8 +629,10 @@ needed no token grant: the first delivery arrived without one.
 A command that runs on events is pushed its notices as the same identity,
 from `@blossm/cli` `0.0.1989`. `comms.email.send-auth-code` is the first: it
 runs on each `issue` event of the challenge store. `system.key.create` is
-another, on each `create` event of the key store. Such a command's deployment lets the
-identity call it, makes its subscription, and makes the project's one
+another, on each `create` event of the key store, and so are
+`core.challenge.answer` on each `answer` event of the challenge store and
+`core.scene.register` on each `register` event of the scene store. Such a
+command's deployment lets the identity call it, makes its subscription, and makes the project's one
 `event-dead-letters` topic and pull subscription if they are not there, with
 the grants Pub/Sub's own account needs to move a notice to them. How to look
 at a dead letter and send it again is under "Dead letters" in the
@@ -645,8 +654,19 @@ signature: the `producer` key of each store, and `jwt/access`,
   with until its next instance.
 - To revoke what a version signed, disable it. Verifiers stop accepting it
   within five minutes.
+- A deployment grants the keys a procedure declares and never takes one
+  away. `session.upgrade` no longer signs: after it is deployed, remove its
+  runtime identity's `cloudkms.signer` and `cloudkms.viewer` on `jwt/access`
+  by hand. Only `session.access` signs access tokens.
 
 ```bash
+# Take away the signing grant `session.upgrade` no longer uses.
+for ROLE in roles/cloudkms.signer roles/cloudkms.viewer; do
+  gcloud kms keys remove-iam-policy-binding access --keyring=jwt --location=global \
+    --member=serviceAccount:blossm-session-upgrade@blossm-network-development.iam.gserviceaccount.com \
+    --role="$ROLE" --project=blossm-network-development --account="$OPERATOR"
+done
+
 # Rotate: add a version. It takes the key's default algorithm.
 gcloud kms keys versions create --key=access --keyring=jwt --location=global \
   --project=blossm-network-development --account="$OPERATOR"

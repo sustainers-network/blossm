@@ -9,6 +9,10 @@ isPublic: true
 # any other.
 actions:
   - register
+  # Written once a registered scene's founder has their roles, its group has
+  # its first admin and network, and a session that had no principal has one.
+  # `scene.register` answers only after it.
+  - complete
   - delete
 
 # The fields a state can hold and the type of each. The store refuses an event
@@ -24,8 +28,27 @@ schema:
     root: String
     service: String
     network: String
-  # The root of the principal that registered the scene.
+  # The principal that registered the scene, its founder.
+  principal:
+    root: String
+    service: String
+    network: String
+  # The founder's root, as scenes registered before `principal` hold it. Nothing
+  # writes it now. It stays listed because a block is refused when a state
+  # holds a field the schema lacks.
   founder: String
+  # The network the founder's session came through, which the group lets in.
+  foundingNetwork: String
+  # A hash of the session that registered the scene, so that this session can
+  # ask again before it holds a token naming the founder.
+  initiator: String
+  # Set by `complete`: the hash of the `register` event it finished, and the
+  # scene.
+  source: String
+  scene:
+    root: String
+    service: String
+    network: String
 
 # What the build runs against this store before deploying it.
 testing:
@@ -39,8 +62,7 @@ testing:
   # value, in the first example that has the field or else in the first example,
   # and must be refused.
   examples:
-    # A scene registered. Stored, and the state must then hold its subject and
-    # group.
+    # A scene registered. Stored, and the state must then hold every field.
     - action: register
       payload:
         subject:
@@ -52,6 +74,12 @@ testing:
           root: some-group-root
           service: some-group-service
           network: some.group-network
+        principal:
+          root: some-principal-root
+          service: some-principal-service
+          network: some.principal-network
+        foundingNetwork: some.founding-network
+        initiator: some-session-hash
     # A second registration to the same root. The state must hold its subject
     # and group.
     - action: register
@@ -65,6 +93,15 @@ testing:
           root: some-other-group-root
           service: some-other-group-service
           network: some.other-group-network
+    # A registration's work finished, third in order. The state must hold what
+    # it finished and the scene.
+    - action: complete
+      payload:
+        source: some-register-event-hash
+        scene:
+          root: some-scene-root
+          service: some-scene-service
+          network: some.scene-network
 
   # Unit cases for handlers.js. Each example calls the handler of its `action`
   # with `state` (empty when left out) and `payload`. The answer must equal
@@ -83,6 +120,28 @@ testing:
               root: some-group-root
               service: some-group-service
               network: some.group-network
+        # A registration from before `principal`: its founder is kept.
+        - payload:
+            subject:
+              domain: some-domain
+              root: some-scene-root
+              service: some-service
+              network: some.network
+            group:
+              root: some-group-root
+              service: some-group-service
+              network: some.group-network
+            founder: some-principal-root
+    - action: complete
+      examples:
+        # A completion over a registered scene: the registration is kept.
+        - state:
+            foundingNetwork: some.founding-network
+          payload:
+            source: some-register-event-hash
+          result:
+            foundingNetwork: some.founding-network
+            source: some-register-event-hash
     - action: delete
       examples:
         # A deletion with no state before it: the state is the time it was

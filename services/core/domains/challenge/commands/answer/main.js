@@ -1,9 +1,82 @@
 import deps from "./deps.js";
 
-// Wrong codes allowed before a challenge stops accepting answers.
+// Wrong codes allowed before a challenge stops accepting answers. An accepted
+// answer can be asked for again as many times.
 const maxFailedAttempts = 5;
 
+const rule = "answer.challenge.core";
+
+// A step with a numbered event is refused whole when that number is taken.
+const numbered = (events) =>
+  events.some((event) => event.correctNumber != undefined);
+
+// Run because a challenge's `answer` event was saved: by the request that saved
+// it, before it answers, and by that event's notice until the work is stored as
+// done. `operation.source` is the stored event and `operation.id` its hash.
+// Everything written is taken from that event, so a second run writes the
+// same. No token is signed here: a notice has nobody to hand one to.
+const complete = async ({
+  operation: { id, source },
+  context,
+  commandFn,
+  logEventsFn,
+}) => {
+  const { events = [], upgrade } = source.payload;
+
+  const done = (outcome, given) => ({
+    events: [
+      {
+        action: "complete",
+        root: source.headers.root,
+        // Not numbered: a pickup can be written to the challenge while this
+        // work runs. The step keeps it once all the same.
+        // References only.
+        payload: { source: id, outcome, ...given },
+      },
+    ],
+  });
+
+  // The events the challenge carried, one step for each store they go to. A
+  // store with a numbered event goes first: that is the session principal
+  // giving up its roles in an account merge, numbered from when the merge was
+  // worked out. The rest follow in the order of their names.
+  const stores = Object.entries(
+    Object.groupBy(events, ({ service, domain }) => `${service}.${domain}`)
+  ).sort(
+    ([a, x], [b, y]) => numbered(y) - numbered(x) || (a < b ? -1 : 1)
+  );
+
+  for (const [index, [store, carried]] of stores.entries()) {
+    try {
+      await logEventsFn(carried, { step: `carried:${store}` });
+    } catch (error) {
+      // The session's principal changed after the merge was worked out, so the
+      // merge is out of date and will stay so. Nothing else has been written.
+      // Recorded as how this answer ended, so that it is not tried forever.
+      if (index || !numbered(carried) || error.statusCode != 412) throw error;
+      return done("stale-merge");
+    }
+  }
+
+  // Writes the session's new principal and account. It signs nothing.
+  if (upgrade)
+    await commandFn({
+      domain: "session",
+      name: "upgrade",
+      payload: upgrade,
+      step: "session-upgrade",
+    });
+
+  const { principal, account } = upgrade || {};
+  return done("completed", {
+    ...(context.session && { session: context.session }),
+    ...(principal && { principal }),
+    ...(account && { account }),
+  });
+};
+
 export default async ({
+  operation,
   payload,
   context,
   aggregateFn,
@@ -11,31 +84,112 @@ export default async ({
   logEventsFn,
   generateRootFn,
 }) => {
+  if (operation) return complete({ operation, context, commandFn, logEventsFn });
+
   // Get the root from the challenge context.
   const root = context.challenge.root;
 
   // Look for the challenge being answered.
   const challengeAggregate = await aggregateFn(root);
+  const { state } = challengeAggregate;
 
-  // Make sure the challenge hasn't already been answered.
-  if (challengeAggregate.state.answered)
-    throw deps.invalidArgumentError.message(
-      "This code has already been used.",
+  // What an accepted answer is answered with, the first time and every time
+  // it is asked again. `thenFn` runs once the work above is stored as done,
+  // whoever did it, and `completion` is that stored `complete` event.
+  const accepted = {
+    statusCode: 202,
+    // Revoke the challenge token. Sent only with the answer, so a request
+    // that fails below keeps its cookie and can ask again.
+    revoke: [
+      { type: "challenge", network: context.network || process.env.NETWORK },
+    ],
+    thenFn: async ({ completion }) => {
+      const { outcome, principal, account } = completion.payload;
+
+      if (outcome == "stale-merge")
+        throw deps.invalidArgumentError.message(
+          "This sign-in is out of date. Ask for a new code.",
+          {
+            info: { reason: "stale-merge" },
+          }
+        );
+
+      // If the context wasn't upgraded, no need to return a token.
+      if (!principal && !account) return;
+
+      // Sign a token for the session as it is now stored. Nothing is written,
+      // so asking again signs another for the same session and expiry.
+      const {
+        body: { _tokens, context: newContext },
+      } = await commandFn({
+        domain: "session",
+        name: "access",
+        context: {
+          ...context,
+          ...(principal && { principal }),
+          ...(account && { account }),
+        },
+        claims: state.claims,
+      });
+
+      return {
+        response: { context: newContext },
+        tokens: _tokens,
+      };
+    },
+  };
+
+  // An answer that was already accepted is picked up where it is: by a caller
+  // that never got its answer, or whose request failed partway. The code is
+  // compared again, and its expiry and the count of wrong codes before the
+  // answer no longer matter.
+  if (state.answered) {
+    // An accepted answer is asked for again a few times at most, right code
+    // or wrong, so its code can't be found by trying them all.
+    if ((state.pickupAttempts || 0) >= maxFailedAttempts)
+      throw deps.invalidArgumentError.message(
+        "This sign-in could not be recovered. Ask for a new code.",
+        {
+          info: { reason: "pickup-attempts" },
+        }
+      );
+
+    // Count this try before the code is compared. The event is numbered, so
+    // tries at the same moment compete for one slot, and one that doesn't get
+    // it fails on the event number without a comparison.
+    await logEventsFn([
       {
-        info: { reason: "answered" },
-      }
-    );
+        root,
+        action: "pickup",
+        correctNumber: challengeAggregate.lastEventNumber + 1,
+        payload: {
+          // Distinct tries must reach the event-number check even when the
+          // caller reuses an idempotency key.
+          attemptId: generateRootFn(),
+        },
+      },
+    ]);
+
+    if (!(await deps.compare(payload.code, state.code)))
+      throw deps.invalidArgumentError.message("This code is wrong.", {
+        info: { reason: "wrong" },
+      });
+    return {
+      afterCommit: { rule, event: { root, number: state.answerNumber } },
+      ...accepted,
+    };
+  }
 
   // Make sure the challenge isn't expired. This comes before the code is
   // compared so an expired challenge says nothing about the code.
-  const expiresAt = Date.parse(challengeAggregate.state.expires);
+  const expiresAt = Date.parse(state.expires);
   if (Number.isNaN(expiresAt) || expiresAt <= Date.now())
     throw deps.invalidArgumentError.message("This code expired.", {
       info: { reason: "expired" },
     });
 
   // Make sure the code hasn't been guessed wrong too many times.
-  if ((challengeAggregate.state.attempts || 0) >= maxFailedAttempts)
+  if ((state.attempts || 0) >= maxFailedAttempts)
     throw deps.invalidArgumentError.message(
       "This code has been tried too many times.",
       {
@@ -44,7 +198,7 @@ export default async ({
     );
 
   // Make sure the code is correct.
-  if (!(await deps.compare(payload.code, challengeAggregate.state.code))) {
+  if (!(await deps.compare(payload.code, state.code))) {
     // Record the failed attempt before saying the code is wrong. The event is
     // numbered, so concurrent guesses compete for one slot and a guess that
     // isn't recorded fails on the event number without learning anything.
@@ -65,51 +219,27 @@ export default async ({
     });
   }
 
-  const upgrade = challengeAggregate.state.upgrade;
+  const answerNumber = challengeAggregate.lastEventNumber + 1;
 
   return {
     events: [
+      // The answer, written before anything else. It holds everything the
+      // work above needs, and never the code.
       {
         root,
         action: "answer",
-        correctNumber: challengeAggregate.lastEventNumber + 1,
+        correctNumber: answerNumber,
         payload: {
           answered: deps.stringDate(),
-          // Distinct attempts must reach the event-number check even when the
-          // caller reuses an idempotency key at the same timestamp.
-          answerId: generateRootFn(),
+          answerNumber,
+          ...(state.events && { events: state.events }),
+          ...(state.upgrade && { upgrade: state.upgrade }),
+          ...(state.claims && { claims: state.claims }),
         },
       },
     ],
-    // Revoke the challenge token.
-    revoke: [
-      { type: "challenge", network: context.network || process.env.NETWORK },
-    ],
-    // The runtime invokes this only after the numbered answer commits.
-    thenFn: async () => {
-      // Unnumbered events await queue acceptance, not persistence. A later
-      // failure leaves the challenge consumed; it cannot replay this work.
-      // Dispatch the events queued in the challenge.
-      if (challengeAggregate.state.events?.length)
-        await logEventsFn(challengeAggregate.state.events);
-
-      // If there isn't a need to upgrade the context, no need to return a token.
-      if (!upgrade) return;
-
-      // Upgrade the session with the upgrade specified in the challenge.
-      const {
-        body: { _tokens, context: newContext },
-      } = await commandFn({
-        domain: "session",
-        name: "upgrade",
-        claims: challengeAggregate.state.claims,
-        payload: upgrade,
-      });
-
-      return {
-        response: { context: newContext },
-        tokens: _tokens,
-      };
-    },
+    // The work above runs for the stored answer before the request answers.
+    afterCommit: { rule, event: 0 },
+    ...accepted,
   };
 };

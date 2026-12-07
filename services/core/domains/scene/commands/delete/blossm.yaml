@@ -112,6 +112,55 @@ testing:
           service: some-scene-service-root
           network: some.scene-network-root
       code: 202
+    # A scene that `scene.register` has written and not yet finished: 409, and
+    # nothing is written. Its completion is numbered right after its `register`.
+    - pre:
+        # A scene in the group the principal administers, registered with its
+        # founder and no `complete` yet.
+        - domain: scene
+          service: core
+          root: fb00ed30-b743-4fda-a8a1-c27544374f2e
+          action: register
+          payload:
+            group:
+              root: some-group-root
+              service: core
+              network: local.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+      context:
+        principal:
+          root: some-principal-root
+          service: core
+          network: local.network
+      payload:
+        scene:
+          root: fb00ed30-b743-4fda-a8a1-c27544374f2e
+          service: some-scene-service-root
+          network: some.scene-network-root
+      code: 409
+    # The same scene once its registration is finished: 202.
+    - pre:
+        # The registration's completion.
+        - domain: scene
+          service: core
+          root: fb00ed30-b743-4fda-a8a1-c27544374f2e
+          action: complete
+          payload:
+            source: some-register-event-hash
+      context:
+        principal:
+          root: some-principal-root
+          service: core
+          network: local.network
+      payload:
+        scene:
+          root: fb00ed30-b743-4fda-a8a1-c27544374f2e
+          service: some-scene-service-root
+          network: some.scene-network-root
+      code: 202
     # A scene of a group the principal isn't in.
     - pre:
         # A scene in a group with no admins on record.

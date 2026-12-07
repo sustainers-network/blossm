@@ -7,23 +7,28 @@ service: core
 contexts:
   - challenge
 
+# The events this command also runs on. A request saves the challenge's `answer`
+# event, and the command is then run for that event to write the events the
+# challenge carried and the session's upgrade: by the request itself before it
+# answers, and by the event's notice, pushed until that work is stored as done.
+events:
+  - domain: challenge
+    service: core
+    actions:
+      - answer
+
 # The fields a payload may hold and the type of each. The command refuses a
 # payload that breaks this (409) before its handler runs.
 payload:
   code: string
 
 dependencies:
-  # At least the runtime that writes a numbered event before queuing the
-  # others: the events a challenge carries rely on a refused numbered one
-  # stopping the rest. A caret on a 0.0.x version would allow only that
-  # exact release.
-  "@blossm/command": ">=0.0.338"
   "@blossm/errors": "*"
   "@blossm/datetime": "*"
   "@blossm/crypt": "*"
 
 devDependencies:
-  "@blossm/command-post": ">=0.0.309"
+  "@blossm/command-post": ">=0.0.315"
   "mocha": "^11.6.0"
   "chai": "^5.2.0"
   "sinon": "^21.0.0"
@@ -63,18 +68,25 @@ testing:
     - domain: challenge
       procedure: event-store
       service: core
-    # The real session upgrade command, which answer calls to give the session
-    # the challenge's principal.
+    # The real session upgrade command, which answer calls to write the
+    # challenge's principal and account to the session.
     - domain: session
       name: upgrade
       procedure: command
       service: core
-    # Answering writes the events the challenge was issued with. Signing in
-    # queues these for the account, its principal and the principal's groups.
+    # The real session access command, which answer calls for the token once
+    # the upgrade is written.
+    - domain: session
+      name: access
+      procedure: command
+      service: core
+    # Answering writes the events the challenge was issued with, one step for
+    # each store. Signing in writes these for the account, its principal and
+    # the principal's groups.
     - domain: account
       procedure: event-store
       service: core
-    # The principal store, for the same queued events.
+    # The principal store, for the same carried events.
     - domain: principal
       procedure: event-store
       service: core
@@ -89,10 +101,16 @@ testing:
   # that starts with `#` is stored as the hash of the rest. `tokens` is held
   # against the body's `_tokens` and `revoke` against its `_revoke`, each as
   # `response` is against the body. `code` is the status expected. A `response`
-  # must be held in the body; a key with no value only has to be there.
+  # must be held in the body; a key with no value only has to be there. A step
+  # with an `event` is no post: it saves that event to its store and pushes its
+  # notice to the command as Pub/Sub does, once, once more, then twice at the
+  # same time. Each must be answered `code`, and none after the first may add
+  # an event to any store. The work is then run again with its stored
+  # completion hidden, and must write nothing new.
   steps:
     # The right code for an unexpired challenge, from a session: 202, and the
-    # body has a context and tokens.
+    # body has a context and tokens. The answer comes after the carried event,
+    # the session's upgrade and `complete` are written.
     - pre:
         # A challenge with code 123456 that does not expire, carrying an event
         # to write and a principal to upgrade the session to.
@@ -240,9 +258,34 @@ testing:
       payload:
         code: "11111"
       code: 409
-    # An answered challenge can't be answered again.
+    # The same code again for the first challenge, as from a caller that never
+    # got its answer: 202 with a context and tokens again. Only a `pickup` is
+    # written, the first of five.
     - payload:
         code: "123456"
+      context:
+        challenge:
+          root: some-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-session-root
+          service: some-service
+          network: some.network
+      response:
+        context:
+      tokens:
+        - network:
+          type: access
+          value:
+      revoke:
+        - type: challenge
+          network:
+      code: 202
+    # A wrong code for that answered challenge: 409, and a second pickup is
+    # used.
+    - payload:
+        code: "11111"
       context:
         challenge:
           root: some-root
@@ -306,6 +349,58 @@ testing:
           service: some-service
           network: some.network
       code: 409
+    # A saved `answer` event whose request never finished the work: 204 once
+    # the carried event, the session's upgrade and `complete` are stored. No
+    # token is signed: nobody is waiting for one.
+    - pre:
+        # The session the answer came from.
+        - domain: session
+          service: core
+          root: some-pushed-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      event:
+        action: answer
+        domain: challenge
+        service: core
+      root: some-pushed-root
+      payload:
+        answered: "2020-01-03T00:02:13.000Z"
+        answerNumber: 0
+        events:
+          - domain: principal
+            service: core
+            action: add-roles
+            root: some-pushed-principal-root
+            payload:
+              roles:
+                - id: some-role
+                  subject:
+                    root: some-account-root
+                    domain: account
+                    service: core
+                    network: some.network
+        upgrade:
+          principal:
+            root: some-pushed-principal-root
+            service: core
+            network: some.principal-network
+        claims:
+          iss: some-iss
+          aud: some-aud
+          exp: 9999-12-31T00:00:00.000Z
+      context:
+        challenge:
+          root: some-pushed-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-pushed-session-root
+          service: some-service
+          network: some.network
+      code: 204
 
 #don't change
 procedure: command

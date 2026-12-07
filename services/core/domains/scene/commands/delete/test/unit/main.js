@@ -118,6 +118,57 @@ describe("Command handler unit tests", () => {
     expect(order).to.deep.equal([204]);
     expect(addFn).to.not.have.been.called;
   });
+  it("refuses a scene whose registration isn't finished, writes nothing, and deletes it once it is", async () => {
+    // The scene store, as scene.register leaves it paused after the group's
+    // first entries: `register` at 0, and no `complete` yet.
+    const written = [{ group, principal: { root: "some-founder-root" } }];
+    const aggregateFn = fake(async (_root, { domain } = {}) =>
+      domain == "group"
+        ? { state: { admins: [principal.root] } }
+        : {
+            state: Object.assign({}, ...written),
+            lastEventNumber: written.length - 1,
+          }
+    );
+    const addFn = fake(({ eventData }) => {
+      for (const { event, number } of eventData) {
+        expect(number).to.equal(written.length);
+        written.push(event.payload);
+      }
+    });
+
+    let error;
+    try {
+      await post({ aggregateFn, addFn });
+    } catch (e) {
+      error = e;
+    }
+    expect(error.statusCode).to.equal(409);
+    expect(error.info().reason).to.equal("registering");
+    // Refused before the group was read, and nothing was written.
+    expect(aggregateFn).to.have.been.calledOnce;
+    expect(addFn).to.not.have.been.called;
+
+    // The registration stores its completion at the number after `register`.
+    written.push({ source: "some-register-event-hash" });
+
+    expect(await post({ aggregateFn, addFn })).to.deep.equal(["written", 202]);
+    expect(written).to.have.lengthOf(3);
+    expect(written[2].deleted).to.be.a("string");
+  });
+  it("deletes a scene stored before registrations were finished in steps", async () => {
+    const result = await main({
+      context,
+      payload: { scene },
+      aggregateFn: fake(async (_root, { domain } = {}) =>
+        domain == "group"
+          ? { state: { admins: [principal.root] } }
+          : { state: { group, founder: principal.root }, lastEventNumber: 0 }
+      ),
+    });
+    expect(result.events[0].action).to.equal("delete");
+    expect(result.events[0].correctNumber).to.equal(1);
+  });
   it("should return nothing if the scene has already been deleted", async () => {
     expect(
       await main({
