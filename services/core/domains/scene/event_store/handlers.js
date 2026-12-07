@@ -3,6 +3,10 @@ export default {
     ...state,
     ...payload,
   }),
+  complete: (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
   delete: (state, payload) => ({
     ...state,
     ...payload,

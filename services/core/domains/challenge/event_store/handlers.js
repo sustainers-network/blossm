@@ -25,6 +25,12 @@ export default {
       ...payload,
     };
   },
+  complete: (state, payload) => {
+    return {
+      ...state,
+      ...payload,
+    };
+  },
   fail: (state) => {
     return {
       ...state,

@@ -10,6 +10,10 @@ isPublic: false
 actions:
   - issue
   - answer
+  # Written once everything an accepted answer sets off is written: the events
+  # the challenge carried and the session's upgrade. `challenge.answer` signs a
+  # token only after it.
+  - complete
   - fail
   - request
 
@@ -24,6 +28,26 @@ schema:
   issued: Date
   answered: String
   answerId: String
+  # The number of the `answer` event on its challenge, kept so that a repeated
+  # answer can find that event again.
+  answerNumber: Number
+  # Set by `complete`: the hash of the `answer` event it finished, how it ended
+  # (`completed`, or `stale-merge` when the merge the challenge carried was out
+  # of date), and the session with the principal and account it was given.
+  source: String
+  outcome: String
+  session:
+    root: String
+    service: String
+    network: String
+  principal:
+    root: String
+    service: String
+    network: String
+  account:
+    root: String
+    service: String
+    network: String
   attempts: Number
   attemptId: String
   # Only on a request count, see handlers.js.
@@ -79,11 +103,11 @@ testing:
           sub: some-subject
           iss: 2020-01-03T00:02:15.000Z
     # The challenge answered, on the same root. The state must hold the time and
-    # the answer's id.
+    # the answer's number.
     - action: answer
       payload:
         answered: "2020-01-03T00:02:13.000Z"
-        answerId: some-answer-id
+        answerNumber: 1
     # A failed attempt, third in order. The handler counts it and does not keep
     # its id, so `result` gives the state to expect: one attempt.
     - action: fail
@@ -99,6 +123,24 @@ testing:
       result:
         requests:
           - "2020-01-03T00:02:12.000Z"
+    # An answer's work finished, fifth in order. The state must hold what it
+    # finished, how, and the session with what it was given.
+    - action: complete
+      payload:
+        source: some-answer-event-hash
+        outcome: completed
+        session:
+          root: some-session-root
+          service: some-session-service
+          network: some.session-network
+        principal:
+          root: some-root
+          service: some-principal-service
+          network: some.principal-network
+        account:
+          root: some-account-root
+          service: some-account-service
+          network: some.account-network
 
   # Unit cases for handlers.js. Each example calls the handler of its `action`
   # with `state` (empty when left out) and `payload`. The answer must equal
@@ -128,7 +170,25 @@ testing:
         # An answer with no state before it: the state is the payload.
         - payload:
             answered: "2020-01-03T00:02:13.000Z"
-            answerId: some-answer-id
+            answerNumber: 1
+    - action: complete
+      examples:
+        # A completion with no state before it: the state is the payload.
+        - payload:
+            source: some-answer-event-hash
+            outcome: completed
+        # A completion over an answered challenge: the answer is kept.
+        - state:
+            answered: "2020-01-03T00:02:13.000Z"
+            answerNumber: 1
+          payload:
+            source: some-answer-event-hash
+            outcome: stale-merge
+          result:
+            answered: "2020-01-03T00:02:13.000Z"
+            answerNumber: 1
+            source: some-answer-event-hash
+            outcome: stale-merge
     - action: fail
       examples:
         # A first failed attempt: attempts becomes 1 and the attempt's id is not
