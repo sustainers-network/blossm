@@ -508,6 +508,70 @@ and the check-in attempt succeeds. Schema `core_session` with five tables should
 exist in database `blossm`. The first scheduled block at 05:00 exercises the KMS
 bindings. Only this evidence makes the service ready.
 
+## Views
+
+Views are kept in PostgreSQL too (`defaults.viewStore: postgres`), apart from
+events: a database, a login role and a password secret of their own on the
+same instance. That is set up once. Nothing is set up by hand for a view
+store: its deployment makes its identity and grants it the instance and the
+secret, and the store makes its own schema, table and indexes when it starts.
+
+Run each step yourself, in order.
+
+1. See what lets the build identity grant a runtime identity the existing
+   password secret. The views secret needs the same and no more.
+
+   ```bash
+   gcloud secrets get-iam-policy blossm-postgres-password \
+     --project=blossm-network-development --account="$OPERATOR"
+   gcloud projects get-iam-policy blossm-network-development \
+     --flatten="bindings[].members" \
+     --filter="bindings.members:serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+     --format="table(bindings.role,bindings.condition.title)" \
+     --billing-project=blossm-network-development --account="$OPERATOR"
+   ```
+
+2. The database.
+
+   ```bash
+   gcloud sql databases create blossm_views --instance=blossm-pg \
+     --project=blossm-network-development --account="$OPERATOR"
+   ```
+
+3. The login role, in SQL as the instance's administrator, connected to
+   `blossm_views`. Made in SQL and not with `gcloud sql users create`, which
+   would join it to `cloudsqlsuperuser` (see [Database role](#database-role)).
+   `\password` asks for the password without showing it; keep it for step 4.
+   `pg_trgm` lets a search for part of a word use an index, and only an
+   administrator can add it.
+
+   ```sql
+   CREATE ROLE blossm_views_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+   \password blossm_views_runtime
+   REVOKE ALL ON DATABASE blossm_views FROM PUBLIC;
+   GRANT CONNECT, CREATE ON DATABASE blossm_views TO blossm_views_runtime;
+   CREATE EXTENSION IF NOT EXISTS pg_trgm;
+   ```
+
+4. The password secret, typed at the prompt and never pasted anywhere else.
+
+   ```bash
+   gcloud secrets create blossm-views-postgres-password \
+     --replication-policy=user-managed --locations=us-east1 \
+     --project=blossm-network-development --account="$OPERATOR"
+   read -rs BLOSSM_VIEWS_PG_PASSWORD
+   printf '%s' "$BLOSSM_VIEWS_PG_PASSWORD" | gcloud secrets versions add blossm-views-postgres-password \
+     --data-file=- --project=blossm-network-development --account="$OPERATOR"
+   unset BLOSSM_VIEWS_PG_PASSWORD
+   ```
+
+5. The build identity's right to grant on that secret, as step 1 showed it
+   has on the other. The command depends on what step 1 returns.
+
+Not done here: whether `blossm_views_runtime` can connect to database
+`blossm`. PostgreSQL lets every role connect to a database unless that is
+revoked from `PUBLIC`, and it can read nothing there without grants.
+
 ## Signing keys
 
 Every signing key is ML-DSA-65 (`pq-sign-ml-dsa-65`), the NIST post-quantum
