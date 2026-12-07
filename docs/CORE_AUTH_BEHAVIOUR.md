@@ -901,8 +901,9 @@ the caller sees for such an error is unknown.
   request and the notice of one key write the same steps.
 - Failure: if `create` is not written, nothing is and the request fails. If
   anything after it fails, the request fails without answering a secret, and
-  the notice is sent again until the key has its roles and `complete`. That
-  key then exists with its roles and no one holds its secret, which cannot be
+  the notice is sent again until the key has its roles and `complete`, or
+  until about 20 failed tries move it to the dead letters. A key that is
+  completed this way has its roles and no one holds its secret, which cannot be
   worked out or answered again: the caller makes another key. The same holds
   for an answer that is lost on its way to the caller.
 - Tests: `services/system/domains/key/commands/create/test/unit/main.js`,
