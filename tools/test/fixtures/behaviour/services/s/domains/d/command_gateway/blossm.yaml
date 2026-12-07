@@ -1,8 +1,13 @@
+domain: d
+service: s
 commands:
   - name: ok
   - name: twice
   - name: unlisted
-  # Served by another network: not this repository's to describe.
+  # Served in the gateway's own process: still a public route.
+  - name: here
+    local: true
+  # Passed on to another network: not this repository's to describe.
   - name: elsewhere
     network: other.network
 procedure: command-gateway

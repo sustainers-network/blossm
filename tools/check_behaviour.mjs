@@ -1,11 +1,13 @@
-// Fails when docs/CORE_AUTH_BEHAVIOUR.md and the procedures disagree: a
-// procedure or gateway route with no row or with two, a row for something
-// that does not exist, a row with a part missing, or a named test file that
-// is not there.
+// Fails when docs/CORE_AUTH_BEHAVIOUR.md, the procedures and the RISKS.md
+// files disagree: a procedure or gateway route with no row or with two, a row
+// for something that does not exist or under another id than its procedure's,
+// a route on the row of another procedure, a row with a part missing, a named
+// test that is not a file with tests in it, a risks section that no row names
+// or that a row names and is not there.
 // Usage: node tools/check_behaviour.mjs [--all]
 //
-// It checks that every behaviour has a row and that the row's files exist.
-// Whether a row says what the code does is for review.
+// It checks that every behaviour has a row and that what the row points at
+// exists. Whether a row or a risk says what the code does is for review.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -19,11 +21,45 @@ export const DOC = "docs/CORE_AUTH_BEHAVIOUR.md";
 const NOT_COVERED = [...OUT_OF_SCOPE, "services/comms/domains/sms/"];
 
 // A gateway has no row of its own: each of its routes is named by the row of
-// the procedure behind it.
+// the procedure behind it. Per gateway kind: its list of routes and the kinds
+// of procedure a route can be to.
 const ROUTE_LISTS = {
-  "command-gateway": "commands",
-  "fact-gateway": "facts",
-  "view-gateway": "views",
+  "command-gateway": ["commands", ["command"]],
+  "fact-gateway": ["facts", ["fact"]],
+  "view-gateway": ["views", ["view-store", "view-composite"]],
+};
+
+// A row's id says what it is a row of: the kind, then whichever of service,
+// domain, context and name the procedure has.
+const LETTERS = {
+  command: "C",
+  fact: "F",
+  "event-store": "S",
+  projection: "P",
+  "view-store": "V",
+  "view-composite": "V",
+};
+export const idFor = ({ procedure, service, domain, context, name }) =>
+  [LETTERS[procedure] || procedure, service, domain, context, name]
+    .filter(Boolean)
+    .join(".");
+
+const same = (a, b) => (a ?? null) === (b ?? null);
+
+const walkFor = (dir, name, out = []) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (["node_modules", ".git", "tools", "tasks"].includes(e.name)) continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walkFor(p, name, out);
+    else if (e.name === name) out.push(p);
+  }
+  return out;
+};
+
+// A risks file's sections, or the file as one when it has none.
+const sections = (text) => {
+  const found = [...text.matchAll(/^## +(.*\S)\s*$/gm)].map((m) => m[1]);
+  return found.length ? found : [""];
 };
 
 // What every row says, and what a command's row says besides.
@@ -76,19 +112,69 @@ export const check = (root, { doc = DOC } = {}) => {
   const add = (code, detail, message) =>
     findings.push({ key: `${code} ${detail}`, path: doc, message });
 
-  const procedures = loadProcedures(root).filter(
+  const all = loadProcedures(root);
+  const procedures = all.filter(
     (p) => !NOT_COVERED.some((prefix) => `${p.dir}/`.startsWith(prefix))
   );
   const owned = new Map();
+  for (const p of procedures)
+    if (!ROUTE_LISTS[p.config.procedure]) owned.set(p.dir, p.config);
+  // Each route with the directory of the one procedure it is to. A route
+  // served in the gateway's own process (`local`) is still a public route.
+  // One passed on to another network is that network's to describe.
   const routes = new Map();
-  for (const p of procedures) {
-    const list = ROUTE_LISTS[p.config.procedure];
-    if (!list) owned.set(p.dir, p.config);
-    else
-      for (const route of p.config[list] || [])
-        if (!route.network && !route.local)
-          routes.set(`${p.dir}#${route.name}`, route.name);
+  for (const g of procedures) {
+    const [list, kinds] = ROUTE_LISTS[g.config.procedure] || [];
+    for (const route of (list && g.config[list]) || []) {
+      if (route.network) continue;
+      const to = [...owned].find(
+        ([, c]) =>
+          (route.procedure ? [route.procedure] : kinds).includes(c.procedure) &&
+          c.name === route.name &&
+          (list == "views"
+            ? same(c.context, g.config.context)
+            : same(c.domain, g.config.domain) &&
+              same(c.service, route.service || g.config.service))
+      );
+      routes.set(`${g.dir}#${route.name}`, to && to[0]);
+    }
   }
+
+  // The sections of every risks file here, each to be named by some row.
+  const risks = new Map();
+  for (const found of walkFor(root, "RISKS.md")) {
+    const relative = path.relative(root, found);
+    if (!NOT_COVERED.some((prefix) => relative.startsWith(prefix)))
+      risks.set(relative, sections(fs.readFileSync(found, "utf8")));
+  }
+  const risksNamed = new Set();
+
+  // A file of this repository, named from its root and no other way.
+  const isFile = (named) => {
+    const full = path.join(root, named);
+    return (
+      !path.isAbsolute(named) &&
+      !named.split("/").some((step) => !step || step == "." || step == "..") &&
+      fs.existsSync(full) &&
+      fs.statSync(full).isFile()
+    );
+  };
+  // A blossm.yaml is a test only for the cases its `testing` holds, which the
+  // procedure's build runs.
+  const hasTests = (named) => {
+    if (path.basename(named) != "blossm.yaml") return true;
+    const procedure = all.find(
+      (p) => p.dir == (path.dirname(named) || ".")
+    );
+    const testing = procedure && procedure.config.testing;
+    return Boolean(
+      testing &&
+        typeof testing == "object" &&
+        Object.values(testing).some(
+          (cases) => cases && typeof cases == "object" && Object.keys(cases).length
+        )
+    );
+  };
 
   const file = path.join(root, doc);
   if (!fs.existsSync(file)) {
@@ -118,6 +204,12 @@ export const check = (root, { doc = DOC } = {}) => {
     else {
       count(dir, id);
       kinds[config.procedure] = (kinds[config.procedure] || 0) + 1;
+      if (id != idFor(config))
+        add(
+          "row-id-not-its-procedure",
+          `${id} ${idFor(config)}`,
+          `${id}: the row of ${dir} is called ${idFor(config)}`
+        );
     }
 
     for (const route of quoted(parts.Route)) {
@@ -127,11 +219,13 @@ export const check = (root, { doc = DOC } = {}) => {
           `${id} ${route}`,
           `${id}: names the route ${route}, which no gateway has`
         );
-      else if (config && routes.get(route) != config.name)
+      else if (config && routes.get(route) != dir)
         add(
           "route-of-another-procedure",
           `${id} ${route}`,
-          `${id}: the route ${route} is not to this row's procedure, ${config.name}`
+          `${id}: the route ${route} is to ${
+            routes.get(route) || "no procedure here"
+          }, not to this row's`
         );
       else count(route, id);
     }
@@ -152,14 +246,55 @@ export const check = (root, { doc = DOC } = {}) => {
         `${id}: Tests names no file and does not say ASSUMED`
       );
     if (parts.Tests && !tests.length) untested.push(id);
-    for (const named of [...tests, ...quoted(parts.Risks)])
-      if (named.includes("/") && !fs.existsSync(path.join(root, named)))
+    for (const named of tests)
+      if (!isFile(named))
         add(
           "file-not-found",
           `${id} ${named}`,
-          `${id}: names ${named}, which does not exist`
+          `${id}: names ${named}, which is not a file of this repository`
         );
+      else if (!hasTests(named))
+        add(
+          "test-without-cases",
+          `${id} ${named}`,
+          `${id}: names ${named} as a test, and its \`testing\` holds no case`
+        );
+
+    // Risks are named as `file` (Section, Section), or the file alone when it
+    // has no sections. A row with none says so in words.
+    for (const [, named, listed] of (parts.Risks || "").matchAll(
+      /`([^`]+)`(?:\s*\(([^)]*)\))?/g
+    )) {
+      if (!risks.has(named)) {
+        add(
+          "file-not-found",
+          `${id} ${named}`,
+          `${id}: names ${named}, which is not a risks file of this repository`
+        );
+        continue;
+      }
+      const wanted = listed ? listed.split(",").map((s) => s.trim()) : [""];
+      for (const section of wanted)
+        if (!risks.get(named).includes(section))
+          add(
+            "risk-not-found",
+            `${id} ${named} ${section}`,
+            `${id}: names ${
+              section ? `the section "${section}" of ${named}` : `${named} whole`
+            }, which ${section ? "it does not have" : "has sections to name"}`
+          );
+        else risksNamed.add(`${named} ${section}`);
+    }
   }
+
+  for (const [named, found] of risks)
+    for (const section of found)
+      if (!risksNamed.has(`${named} ${section}`))
+        add(
+          "risk-without-row",
+          `${named} ${section}`.trim(),
+          `${section ? `the section "${section}" of ${named}` : named} is named by no row`
+        );
 
   for (const [key, what] of [
     ...[...owned.keys()].map((dir) => [dir, "procedure"]),

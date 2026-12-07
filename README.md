@@ -15,25 +15,33 @@ source identifiers.
 
 ## Status
 
-As of 2026-12-07 the core auth network is deployed in the `development`
-environment (project `blossm-network-development`, region `us-east1`, network
-`blossm.network`, served at `development.blossm.network`). That is every
-procedure `yarn deploy-all --plan` lists except
-`services/comms/domains/sms/commands/send`, which has no provider: the event
-stores, commands, facts and gateways of `services/core`, `services/system` and
-the email domain, the `public-key` fact with its gateway, and two views on
-PostgreSQL, `sessions` and `scenes`, with their projections and view gateways.
-The end-to-end run of that day had 67 steps pass and 1 wait.
-`services/wallet`, `services/jb` and `services/shop` are left out of every
-check and deploy. `config.yaml` holds that one environment: there is no
-staging or production profile.
+This repository holds the core auth network: the event stores, commands,
+facts and gateways of `services/core`, `services/system` and the email domain,
+the `public-key` fact with its gateway, and two views on PostgreSQL,
+`sessions` and `scenes`, with their projections and view gateways.
+`config.yaml` holds one environment, `development` (project
+`blossm-network-development`, region `us-east1`, network `blossm.network`,
+served at `development.blossm.network`): there is no staging or production
+profile. `yarn deploy-all --plan` lists every procedure as ready for it.
+
+What is running is not recorded here. As the operator reported on 2026-12-07,
+all of the above is deployed in `development`, the SMS command
+(`services/comms/domains/sms/commands/send`) was left out of that deployment,
+and the end-to-end run of that day had 67 steps pass and 1 wait. Neither the
+deployment nor the run leaves a record in this repository.
+
+`services/wallet`, `services/jb` and `services/shop` are outside the checks
+that are enforced and outside what `deploy-all` deploys: the checks read them
+and count what they find without failing on it.
 
 - **How it behaves.** [docs/CORE_AUTH_BEHAVIOUR.md](docs/CORE_AUTH_BEHAVIOUR.md)
-  has a row for every command, fact, store, projection and view, with the
-  tests that prove it. `yarn check-behaviour` fails a pull request that adds a
-  procedure or route without one. What each service knowingly leaves open is
-  in its `RISKS.md`: [core](services/core/RISKS.md),
-  [system](services/system/RISKS.md), [views](views/RISKS.md).
+  has a row for every command, fact, store, projection and view. Each names
+  the tests that bear on it and marks what none of them proves. What each
+  service knowingly leaves open is in its `RISKS.md`:
+  [core](services/core/RISKS.md), [system](services/system/RISKS.md),
+  [views](views/RISKS.md). `yarn check-behaviour` fails a pull request that
+  adds a procedure or route without a row, or a risks section that no row
+  names. It does not check that a row or a risk is true.
 - **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.1987`.
   Install with Node 24.22.1, Yarn Classic 1.22.22 and
   `yarn install --frozen-lockfile`.

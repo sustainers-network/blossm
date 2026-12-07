@@ -1,2 +1,4 @@
 name: x
+domain: w
+service: wallet
 procedure: command

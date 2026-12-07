@@ -1,0 +1,5 @@
+domain: d
+service: s
+procedure: event-store
+testing:
+  examples: []

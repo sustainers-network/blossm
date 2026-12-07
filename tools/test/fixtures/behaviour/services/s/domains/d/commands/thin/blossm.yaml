@@ -1,2 +1,4 @@
 name: thin
+domain: d
+service: s
 procedure: command

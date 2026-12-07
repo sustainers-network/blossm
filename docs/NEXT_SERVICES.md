@@ -1,15 +1,16 @@
 # What a service needs from the environment
 
-As of 2026-12-07 every procedure of the core auth network is deployed in
-`development`, see the [README](../README.md#status). This page lists what a
+As the operator reported on 2026-12-07, every procedure of the core auth
+network is deployed in `development`: see the [README](../README.md#status)
+for what that rests on. This page lists what a
 procedure needs from the environment, measured against the setup in the
 inherited [Toolbox README](https://github.com/blossm-network/toolbox#setup-deployment-infrastructure),
 and where this project deliberately differs from it. Read it before the first
 deploy of a new procedure, or of any procedure into a new environment.
 
-**The operator runs every gcloud command here.** In `development` the
+**The operator runs every gcloud command here.** For `development` the
 `secrets-bucket` and `email` key rings, the `email/address` key and both
-buckets exist, and `config.yaml` names the buckets.
+buckets were made on 2026-12-04, and `config.yaml` names the buckets.
 
 `yarn deploy-all --plan` lists every procedure in the order it has to be
 deployed, with what on this page still blocks each one. It reads only this
@@ -182,7 +183,7 @@ No known case remains.
 ## 5. Session gateway routes
 
 The session command gateway routes `start`, `save`, `terminate` and
-`change-scene`, and all four are deployed. What each does is in
+`change-scene`. What each does is in
 [CORE_AUTH_BEHAVIOUR.md](CORE_AUTH_BEHAVIOUR.md).
 
 ## 6. Environments
@@ -195,8 +196,8 @@ until those environments get a project, registry and identities.
 
 Views are kept in PostgreSQL (`@blossm/postgres-view-store`,
 `vendors.viewStore` in `config.yaml`), in a database of their own: see "Views"
-in [DEVELOPMENT_SETUP.md](DEVELOPMENT_SETUP.md) for the one-time setup. Two
-are deployed, each with its projection: `sessions`, behind the view gateway
+in [DEVELOPMENT_SETUP.md](DEVELOPMENT_SETUP.md) for the one-time setup. There
+are two, each with its projection: `sessions`, behind the view gateway
 scoped to the `session` context, and `scenes`, shown by group, behind the root
 view gateway. A view with another context needs its own gateway. What they
 leave open is in [views/RISKS.md](../views/RISKS.md).

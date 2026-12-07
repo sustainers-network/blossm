@@ -2,7 +2,8 @@
 
 One row for every command, fact, event store, projection and view store of the
 core auth network, and through them every gateway route. A row says what the
-code does today, read from the code, and names the tests that prove it.
+code does today, read from the code, names the tests that bear on it, and
+marks what none of them proves.
 
 - **Scope.** `services/core`, `services/system`, `services/comms/domains/email`,
   `views`, and the `public-key` fact with its gateway. Not `services/wallet`,
@@ -14,13 +15,15 @@ code does today, read from the code, and names the tests that prove it.
 - **What a row leaves open on purpose** is in the service's `RISKS.md`, named
   in the row's `Risks` part. This page does not repeat it.
 - **`yarn check-behaviour`** fails when a procedure or route has no row or has
-  two, when a row names a procedure, route, test or risks file that does not
-  exist, or when a row lacks a part. It cannot tell whether a row is true:
-  change the row in the same pull request as the behaviour.
+  two, when a row is not called what its procedure is, when a route is on the
+  row of another procedure, when a row lacks a part, when a named test is not
+  a file with tests in it, and when a `RISKS.md` section is named by no row or
+  a row names one that is not there. It cannot tell whether a row or a risk is
+  true: change both in the same pull request as the behaviour.
 
 A row's heading is its id: `C` command, `F` fact, `S` event store,
-`P` projection, `V` view store, then service, domain and name. Ids are not
-reused.
+`P` projection, `V` view store, then whichever of service, domain, context and
+name the procedure has. The check works the id out from the procedure.
 
 ## Rules every row shares
 
@@ -122,7 +125,7 @@ the caller sees for such an error is unknown.
 - Assumed: a store failure after signing, a retry after an answer that never
   arrived, the token at the moment it expires. Nothing limits how many
   sessions one caller starts.
-- Risks: `services/core/RISKS.md` (Session, Token signing keys)
+- Risks: `services/core/RISKS.md` (Session, Token signing keys, Retries)
 
 ### C.core.session.save
 
@@ -270,9 +273,10 @@ the caller sees for such an error is unknown.
 
 - Procedure: `services/core/domains/challenge/commands/issue`
 - Route: `services/core/domains/challenge/command_gateway#issue`
-- Caller: a session, through the route (`strict`, `privileges: none`), or
-  `session.save` internally, which also passes the events and upgrade the
-  challenge is to carry.
+- Caller: through the route (`strict`, `privileges: none`) any valid access
+  token. The command asks for no context, so a token with no session, such as
+  a node's connection, reaches it too. Internally `session.save`, which also
+  passes the events and upgrade the challenge is to carry.
 - Input: `email` (an email, lowercased), `password` (string, optional).
 - Preconditions: in this order. Fewer than 5 requests for this email from this
   caller's address in 15 minutes, and fewer than 20 for the email from anyone,
@@ -299,9 +303,10 @@ the caller sees for such an error is unknown.
 - Tests: `services/core/domains/challenge/commands/issue/test/unit/main.js`,
   `tools/e2e/scenarios/2_member.mjs`
 - Assumed: the route itself (e2e reaches this command through `session.save`
-  only). The `issue` event failing after the mail is queued. The limits at
-  the gateway, where the address is the one Google saw.
-- Risks: `services/core/RISKS.md` (Challenge)
+  only). A caller that is not a session. The `issue` event failing after the
+  mail is queued. The limits at the gateway, where the address is the one
+  Google saw.
+- Risks: `services/core/RISKS.md` (Challenge, Retries)
 
 ### C.core.challenge.answer
 
@@ -405,7 +410,11 @@ the caller sees for such an error is unknown.
   group.
 - Input: `principals`, each with `root`, `service`, `network` and `roles`
   (GroupAdmin, GroupMember). At most 100 a request, or 400. An empty root,
-  service or role list is 400. A principal named twice is added once.
+  service or role list is 400. An entry repeated with the same root, service
+  and network is added once, with all its roles. Entries that share a root and
+  differ in service or network stay apart, though a principal is its root
+  alone everywhere else: each gets an event on that one root, and for a new
+  group the caller's roles are taken from the first such entry only.
 - Preconditions: someone to be promoted who is off the list and still holds
   the admin role is refused with 409: their last change is still being
   written.
@@ -417,9 +426,11 @@ the caller sees for such an error is unknown.
   The group events are in core.group.
 - Timing: in a group that exists the admin list is written before the answer
   and the roles are queued after it. For a new group everything is queued.
-- Idempotency: a repeat with the same key is dropped event by event. Without a
-  key a repeat finds the roles held and changes nothing. A repeat that makes a
-  new group makes another: the root is new each time.
+- Idempotency: a repeat with the same `headers.idempotency` is dropped event
+  by event. Without one, a repeat changes nothing only once the queued roles
+  are written: before that it finds them missing and queues them again, which
+  adds nothing twice. A repeat that makes a new group makes another: the root
+  is new each time.
 - Concurrency: of two changes to one group's admins at once, one is answered
   412 and writes nothing. Additions that promote no one are not numbered and
   do not compete.
@@ -430,8 +441,9 @@ the caller sees for such an error is unknown.
   `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/6_admins.mjs`,
   `tools/e2e/scenarios/8_networks.mjs`
 - Assumed: an addition and a removal of one person crossing. A queued role
-  that is lost. A caller on a second network.
-- Risks: `services/core/RISKS.md` (Group, Principal)
+  that is lost. A repeat before the queued roles are written. One root named
+  with two services or networks. A caller on a second network.
+- Risks: `services/core/RISKS.md` (Group, Principal, Retries)
 
 ### C.core.group.remove-principals
 
@@ -452,7 +464,10 @@ the caller sees for such an error is unknown.
   core.group.
 - Timing: the admin list is written before the answer. The roles are queued
   after it, so a scene token of someone put out works for a moment longer.
-- Idempotency: a repeat finds nothing to change and answers 204.
+- Idempotency: once the queued removals are written, a repeat finds nothing to
+  change and answers 204. Before that it finds the roles still held, writes
+  the admin list again and queues the removals again, which takes nothing
+  twice.
 - Concurrency: of two changes to one group's admins at once, one is answered
   412 and writes nothing.
 - Failure: if the list is refused nothing is queued. A role removal that is
@@ -461,7 +476,8 @@ the caller sees for such an error is unknown.
 - Tests: `services/core/domains/group/commands/remove_principals/test/unit/main.js`,
   `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/6_admins.mjs`
 - Assumed: a removal and an addition crossing. A queued removal that is lost.
-  A request that names very many principals.
+  A repeat before the queued removals are written. A request that names very
+  many principals.
 - Risks: `services/core/RISKS.md` (Group, Principal)
 
 ### C.core.group.add-networks
@@ -491,7 +507,9 @@ the caller sees for such an error is unknown.
 - Procedure: `services/core/domains/group/commands/remove_networks`
 - Route: `services/core/domains/group/command_gateway#remove-networks`
 - Caller: as for `add-networks`.
-- Input: `networks` (strings). At most 20 a request, or 400.
+- Input: `networks` (strings). At most 20 a request, or 400. Unlike
+  `add-networks` nothing checks that each is a domain: one that is not is
+  simply not in the group.
 - Preconditions: the network the admin is acting through is not among them, or
   400.
 - Result: 202, or 204 when none of them is in.
@@ -504,7 +522,8 @@ the caller sees for such an error is unknown.
 - Failure: a store failure is thrown and nothing changes.
 - Tests: `services/core/domains/group/commands/remove_networks/test/unit/main.js`,
   `tools/e2e/scenarios/8_networks.mjs`
-- Assumed: a request from the removed network in the five minutes after.
+- Assumed: a request from the removed network in the five minutes after. A
+  network that is not a domain.
 - Risks: `services/core/RISKS.md` (Group)
 
 ### F.core.group.principals
@@ -595,13 +614,16 @@ the caller sees for such an error is unknown.
   and a subject (root, domain, service, network). Indexed by subject and by
   `roles.subject.root`.
 - Result: `add-roles` skips roles held, `remove-roles` skips roles not held,
-  `set-subject` replaces the subject. A role is compared as its five parts
-  joined by colons.
+  `set-subject` replaces the subject. To compare them a role's five parts are
+  joined by colons, and a role that is added, or kept through a removal, is
+  rebuilt by splitting at the colons again. A part that holds a colon is
+  therefore stored cut short and shifted, and two different roles can join to
+  the same text and be taken for one. Nothing refuses such a part.
 - Failure: a number already taken is 412 (only a merge numbers its event).
   Everything else is queued and lands in the order the queue delivers it.
 - Tests: `services/core/domains/principal/event_store/blossm.yaml`
-- Assumed: an addition and a removal of one role crossing in the queue. A role
-  part that holds a colon.
+- Assumed: an addition and a removal of one role crossing in the queue. A
+  colon in a role part: no part written today holds one, and no test tries.
 - Risks: `services/core/RISKS.md` (Principal)
 
 ## Role
@@ -674,8 +696,9 @@ the caller sees for such an error is unknown.
 - Tests: `services/core/domains/scene/commands/register/test/unit/main.js`,
   `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
 - Assumed: the route itself. No second network exists to vouch, so e2e
-  reaches this command through `node.register` only. A founding event lost
-  after a later change to the group.
+  reaches this command through `node.register` only. The scene write failing
+  after the session was upgraded. A founding event lost after a later change
+  to the group.
 - Risks: `services/core/RISKS.md` (Scene)
 
 ### C.core.scene.delete
@@ -741,8 +764,9 @@ the caller sees for such an error is unknown.
 
 - Procedure: `services/system/domains/node/commands/register`
 - Route: `services/system/domains/node/command_gateway#register`
-- Caller: a session, with or without a principal. `strict`,
-  `privileges: none`.
+- Caller: any valid access token, with or without a principal. `strict`,
+  `privileges: none`, and the command asks for no context, so a token with no
+  session reaches it and is passed on to `scene.register`.
 - Input: `network` (a domain, lowercased). Nothing checks it is the caller's
   to name: `verify` does that.
 - Preconditions: none.
@@ -761,8 +785,8 @@ the caller sees for such an error is unknown.
 - Tests: `services/system/domains/node/commands/register/test/unit/main.js`,
   `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/5_node.mjs`,
   `tools/e2e/scenarios/7_scenes.mjs`
-- Assumed: a node event lost after its scene is written. Nothing limits how
-  many nodes one session registers.
+- Assumed: a node event lost after its scene is written. A caller that is not
+  a session. Nothing limits how many nodes one session registers.
 - Risks: `services/system/RISKS.md` (Node)
 
 ### C.system.node.verify
@@ -1030,7 +1054,7 @@ the caller sees for such an error is unknown.
 
 ## Views
 
-### P.sessions
+### P.session.sessions
 
 - Procedure: `views/stores/sessions/projection`
 - Caller: Pub/Sub, with each `start` event of core.session. A replay plays
@@ -1047,7 +1071,7 @@ the caller sees for such an error is unknown.
   A row is never removed, also after its session ends.
 - Risks: `views/RISKS.md`
 
-### V.sessions
+### V.session.sessions
 
 - Procedure: `views/stores/sessions/view_store`
 - Route: `views/view_gateway#sessions`
@@ -1073,7 +1097,7 @@ the caller sees for such an error is unknown.
   row for a deleted scene, whichever event is being played. After a write, an
   update is pushed to each principal of the row's groups.
 - Failure: a failed play is not acknowledged and Pub/Sub delivers it again:
-  how often is unknown, as for `P.sessions`. If a group's principals cannot be
+  how often is unknown, as for `P.session.sessions`. If a group's principals cannot be
   listed, or the push fails, the row stays written and that push is lost. A
   delete pushes nothing.
 - Tests: `views/stores/scenes/projection/blossm.yaml`,
@@ -1089,7 +1113,7 @@ the caller sees for such an error is unknown.
 - Caller: a session. `strict`. It is shown the rows of the groups its
   principal is in, asked of `principal.groups` on every read. A session with
   no principal is shown none.
-- Input: the view query, as for `V.sessions`.
+- Input: the view query, as for `V.session.sessions`.
 - Result: 200. The scenes of the caller's groups. 401 with no token.
 - Failure: if `principal.groups` fails the read fails: nothing is shown
   without the answer.
