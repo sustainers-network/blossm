@@ -34,13 +34,19 @@ it is closed.
   can still leave it and log out. Each refuses a terminated session itself; a
   command added to that gateway the same way must do so too.
 
-- **A token made from another outlives it by a moment.** `upgrade` and
-  `change-scene` work out the time the old token has left, then fetch the
-  signing key, then count that time from after the fetch. The new token
-  expires later than the old by however long the fetch took, each time. That
-  is a fraction of a second on a 90 day token, and it adds up over many
-  changes of scene. Working the time out after the key is fetched, or signing
-  the old expiry itself, closes it.
+- **`session.access` signs the context it is sent**, after checking only
+  that its principal and account are the session's. A scene, a group or any
+  other field is signed as sent, and so are the issuer, audience and subject
+  of the claims. It is on no gateway: whoever may invoke it can mint a token
+  for a live session. Keep its invokers to the commands that call it.
+
+- **A token made by `upgrade` outlives the one it replaces by a moment.**
+  `upgrade` works out the time the old token has left, then fetches the
+  signing key, then counts that time from after the fetch. The new token
+  expires later than the old by however long the fetch took. That is a
+  fraction of a second on a 90 day token. `change-scene` and `access` sign
+  the old expiry itself; `upgrade` doing the same, or no longer signing,
+  closes it.
 
 ## Scene
 

@@ -1,0 +1,152 @@
+name: access
+domain: session
+service: core
+
+# The command refuses a request (403) whose context does not name a session. The
+# build first posts with an empty context and expects that 403.
+contexts:
+  - session
+
+# The command takes no payload fields. What it signs is the context it is sent.
+payload: {}
+
+dependencies:
+  # 0.0.75 is the first that takes `expiresAt`.
+  "@blossm/jwt": ">=0.0.75"
+  "@blossm/gcp-kms": "*"
+  "@blossm/errors": "*"
+
+devDependencies:
+  "mocha": "^11.6.0"
+  "chai": "^5.2.0"
+  "sinon": "^21.0.0"
+  "sinon-chai": "^4.0.0"
+
+# What the build runs against this command before deploying it.
+testing:
+  # Payloads for the validation made from `payload` above.
+  validate:
+    # Each of these must pass validation.
+    ok:
+      # An empty payload. No `bad` list is given, so the build tries no payload
+      # that should fail.
+      - {}
+
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
+  normalize:
+    # An empty payload stays empty.
+    - payload: {}
+      normalized: {}
+
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. `claims` are
+  # sent as the claims of the caller's token. `tokens` is held against the
+  # body's `_tokens` as `response` is against the body. `code` is the status
+  # expected. A `response` must be held in the body; a key with no value only
+  # has to be there.
+  steps:
+    # A session that was given a principal, and a context that names it: 200,
+    # with the context as sent and a token.
+    - pre:
+        # A started session.
+        - domain: session
+          service: core
+          root: some-root
+          action: start
+          payload: {}
+        # The session is given a principal.
+        - domain: session
+          service: core
+          root: some-root
+          action: upgrade
+          payload:
+            principal:
+              root: some-principal-root
+              service: some-principal-service
+              network: some.principal-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      context:
+        some: context
+        session:
+          root: some-root
+          service: core
+          network: dianet.work
+        principal:
+          root: some-principal-root
+          service: some-principal-service
+          network: some.principal-network
+      response:
+        context:
+          some: context
+          principal:
+            root: some-principal-root
+            service: some-principal-service
+            network: some.principal-network
+      tokens:
+        - network:
+          type: access
+          value:
+      code: 200
+    # The same session, and a context that names a principal it does not
+    # hold: 403.
+    - claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      context:
+        session:
+          root: some-root
+          service: core
+          network: dianet.work
+        principal:
+          root: some-other-principal-root
+          service: some-principal-service
+          network: some.principal-network
+      code: 403
+    # The same session, and a context that leaves its principal out: 403.
+    - claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      context:
+        session:
+          root: some-root
+          service: core
+          network: dianet.work
+      code: 403
+    # A terminated session: 400.
+    - pre:
+        # A session with only a terminate event.
+        - domain: session
+          service: core
+          root: yet-another-root
+          action: terminate
+          payload:
+            terminated: 2019-12-31T00:00:00.000Z
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      context:
+        session:
+          root: yet-another-root
+          service: core
+          network: dianet.work
+      code: 400
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-session-access@blossm-network-development.iam.gserviceaccount.com
+
+# Granted to the runtime identity by the deployment.
+keys:
+  - ring: jwt
+    name: access
+    use: sign

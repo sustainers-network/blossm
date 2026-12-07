@@ -29,7 +29,7 @@ name the procedure has. The check works the id out from the procedure.
 
 ## Rules every row shares
 
-Read from the Toolbox packages that `@blossm/cli` 0.0.1989 builds with. None of
+Read from the Toolbox packages that `@blossm/cli` 0.0.1990 builds with. None of
 this is tested in this repository except where an end-to-end scenario is named.
 
 **Addresses.** A command route is `POST https://c.<domain>.<service>.<network>/<name>`
@@ -213,9 +213,8 @@ the caller sees for such an error is unknown.
   or `domain`, or 400. A scene that does not exist is 404.
 - Result: 202. Cookie `access` replaced by a token for the same session that
   names the scene, its group, its subject under the subject's domain name, and
-  `domain`. The scene left behind is taken out. It is meant to expire when the
-  old token did, and expires later by however long fetching the signing key
-  took, as in `C.core.session.upgrade`.
+  `domain`. The scene left behind is taken out. It expires exactly when the
+  old token did, however long signing takes.
 - Events: `change-scene` on the session root, numbered, in core.session.
 - Timing: written before the answer.
 - Idempotency: none in effect. A repeat with the same `headers.idempotency`
@@ -225,8 +224,7 @@ the caller sees for such an error is unknown.
 - Tests: `services/core/domains/session/commands/change_scene/test/unit/main.js`,
   `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
 - Assumed: two commands on one session at once. An updates stream opened in
-  the scene that was left. How far past the old token's expiry the new one
-  runs.
+  the scene that was left.
 - Risks: `services/core/RISKS.md` (Session, Scene)
 
 ### C.core.session.upgrade
@@ -255,6 +253,37 @@ the caller sees for such an error is unknown.
 - Assumed: a stop between the event and the answer, and what a caller's retry
   then gets. A payload with no principal for a token with no subject (the code
   has a TODO on it). How far past the old token's expiry the new one runs.
+- Risks: `services/core/RISKS.md` (Session)
+
+### C.core.session.access
+
+- Procedure: `services/core/domains/session/commands/access`
+- Caller: internal only, no gateway route. No command calls it yet. It is for
+  a command that has written a change to the session and then needs the token
+  for it. Needs `session` in the context.
+- Input: no payload. The context to sign is the context of the request, and
+  the claims of the token being replaced are its claims (`iss`, `aud`, `sub`,
+  `exp`).
+- Preconditions: the session is not terminated, or 400. The `principal` and
+  the `account` in the context are each the one the stored session holds, by
+  root, service and network, and neither is there when the session holds
+  none, or 403.
+- Result: 200. Body: the `context` as sent. Token `access` with that context,
+  the issuer and audience of the claims, and exactly their `exp`, however
+  long signing takes. Its subject is the claims' subject, or the context's
+  principal's root.
+- Events: none. It writes nothing.
+- Timing: nothing is written. The session is read once, before signing.
+- Idempotency: a repeat is answered with a new token for the same context
+  and expiry.
+- Concurrency: none of its own. A session terminated or changed after the
+  read still gets this one token.
+- Failure: if signing fails the caller gets the error and can ask again.
+- Tests: `services/core/domains/session/commands/access/test/unit/main.js`,
+  `services/core/domains/session/commands/access/blossm.yaml`
+- Assumed: the generated suite against a real store and key, which only a
+  build runs. A caller: none exists yet. Claims whose `exp` has passed are
+  signed as they are, and the token is refused wherever it is used.
 - Risks: `services/core/RISKS.md` (Session)
 
 ### F.core.session.terminated
@@ -1005,10 +1034,9 @@ the caller sees for such an error is unknown.
 - Caller: any valid access token. `strict`, `privileges: none`.
 - Input: none.
 - Result: 200. Body: `token`, signed with `jwt/updates`, with the caller's
-  context, issuer, subject and audience. It is meant to last one hour, or
-  until the access token expires if that is sooner. The time left is worked
-  out before the signing key is fetched and counted from after, so the token
-  outlives that bound by however long the fetch took. No cookie is set.
+  context, issuer, subject and audience. It expires one hour after the
+  request is read, or exactly when the access token does if that is sooner,
+  however long signing takes. No cookie is set.
 - Preconditions: none.
 - Events: none.
 - Timing: nothing is written.
@@ -1017,8 +1045,7 @@ the caller sees for such an error is unknown.
 - Failure: if signing fails no token is answered.
 - Tests: `services/system/domains/updates/commands/create_token/test/unit/main.js`
 - Assumed: the route itself, no e2e scenario calls it. The token is not ended
-  when its session is. How far past the access token's expiry it runs: the
-  unit tests stand in for the clock and the signer, so none measures it.
+  when its session is.
 - Risks: `services/system/RISKS.md` (Updates)
 
 ### C.system.updates.push

@@ -3,7 +3,8 @@ domain: updates
 service: system
 
 dependencies:
-  "@blossm/jwt": "*"
+  # 0.0.75 is the first that takes `expiresAt`.
+  "@blossm/jwt": ">=0.0.75"
   "@blossm/gcp-kms": "*"
   "@blossm/duration-consts": "*"
   "@blossm/datetime": "*"
