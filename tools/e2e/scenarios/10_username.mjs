@@ -2,11 +2,33 @@
 // signs in to it again. A username is taken for good, so each run makes a new
 // one. They set up an authenticator app as a second proof, sign in with its
 // codes and with a recovery code, and turn it off, all with no mail. They
-// then add an email to it, sign in with that, and replace a
+// then add an email to an account, sign in with that, and replace a
 // forgotten password through it, and last turn on a second proof, sign in
 // with both and turn it off. An address is an account's for good too, so
 // each run adds a new plus-address of the inbox given with --email. Those
 // steps come last: without an inbox, everything before them still runs.
+//
+// Three accounts are made, each from a session of its own, because of one
+// limit: `challenge.password` counts every password sent for a username,
+// right or wrong, and refuses the sixth from one address within 15 minutes
+// (409, `reason: requests`). The runner is one address, so no username here
+// may be sent more than five passwords. Count them again when a step is
+// added or changed; a password that answers a second challenge
+// (`challenge.answer`) is not one of these.
+//
+//   The first account, 5: the sign-in whose answer is lost, the same again,
+//   a wrong password, the old password after it was replaced, the new one.
+//   The app's account, 5: the password alone before the app is on, the
+//   password before the app's code, the same again, the session that sends
+//   a used code and then a recovery code, the session that sends used
+//   recovery codes.
+//   The mail's account, 4: the password alone after its app is turned off,
+//   the password before the mailed code, the same again, the password
+//   alone after the second proof is turned off.
+//
+// A username nobody has is sent one password, and counts apart. Registering
+// is limited too, to five new accounts from one address in 15 minutes: this
+// makes three.
 import { createHmac, randomBytes } from "node:crypto";
 
 import { start } from "../sign_in.mjs";
@@ -132,11 +154,41 @@ export default async (world) => {
 
   const signIn = (who, sent, options) =>
     who.command("session.core", "save", sent, options);
-  // Whether a reply signed its session in to the account made above.
-  const signedIn = (body) =>
-    body.receipt.account.root == first.receipt.account.root &&
-    body.context.account?.root == first.receipt.account.root &&
-    body.context.principal?.root == first.context.principal.root;
+  // Whether a reply signed its session in to an account: the one made
+  // above, unless another is given.
+  const signedIn = (
+    body,
+    to = {
+      root: first.receipt.account.root,
+      principal: first.context.principal.root,
+    }
+  ) =>
+    body.receipt.account.root == to.root &&
+    body.context.account?.root == to.root &&
+    body.context.principal?.root == to.principal;
+  // Another username account, registered from a session of its own and
+  // signed in there: a username is sent five passwords at most, see the top.
+  const another = async (name) => {
+    const who = actor(name);
+    await start(world, who);
+    const made = {
+      who,
+      username: `e2e-${randomBytes(6).toString("hex")}`,
+      password: randomBytes(18).toString("base64url"),
+    };
+    const reply = await who.command("account.core", "register", {
+      username: made.username,
+      password: made.password,
+    });
+    if (reply.body?.info?.reason == "requests")
+      wait("the registration limit for this address to reset, about 15 minutes");
+    const { receipt } = expect(reply, 202);
+    return {
+      ...made,
+      root: receipt.account.root,
+      principal: receipt.principal.root,
+    };
+  };
 
   await step("ends the session, and signs in to a new one with the username and password, in one answer", async () => {
     expect(await person.command("session.core", "terminate"), 200, 202, 204);
@@ -231,8 +283,11 @@ export default async (world) => {
   // root left out: every challenge has one of its own.
   const recovery = ({ receipt: { challenge }, ...body }) =>
     JSON.stringify({ ...body, challenge: { ...challenge, root: undefined } });
-  const recover = (who, newPassword) =>
-    who.command("account.core", "recover-password", { username, newPassword });
+  const recover = (who, newPassword, of = username) =>
+    who.command("account.core", "recover-password", {
+      username: of,
+      newPassword,
+    });
   let withoutEmail;
 
   await step("asks to recover the password of an account with no email, is answered as for any username, and no code answers it", async () => {
@@ -292,7 +347,6 @@ export default async (world) => {
   // step and none for an earlier one, so the app here shows the code of the
   // step after the last it gave, and waits when that step is still more
   // than one away.
-  let app;
   const authenticator = (secret) => {
     const key = Buffer.from(
       [...secret]
@@ -320,20 +374,40 @@ export default async (world) => {
       return String((mac.readUInt32BE(at) & 0x7fffffff) % 1e6).padStart(6, "0");
     };
   };
-  // A new session that has sent the password, and what it was answered.
-  const proved = async (name) => {
+  // A new session that has sent an account's password, and what it was
+  // answered. Each is one of the five passwords its username is sent.
+  const proved = async (name, { username, password }) => {
     const who = actor(name);
     await start(world, who);
-    const body = expect(
-      await signIn(who, { username, password: replaced }),
-      202
-    );
+    const body = expect(await signIn(who, { username, password }), 202);
     return { who, body };
   };
-  // The recovery codes the account has, as they were answered.
+  // An app set up for an account by its own session: the app, and the
+  // recovery codes as they were answered.
+  const enrol = async ({ who }) => {
+    const { secret } = expect(
+      await who.command("account.core", "begin-authenticator"),
+      202
+    );
+    const app = authenticator(secret);
+    const { recoveryCodes } = expect(
+      await who.command("account.core", "confirm-authenticator", {
+        code: await app(),
+      }),
+      202
+    );
+    return { app, recoveryCodes };
+  };
+  // The account the app is set up for, its app, and the recovery codes it
+  // has, as they were answered.
+  let owner;
+  let app;
   let recoveryCodes;
 
   await step("sets up an authenticator app: the secret is answered once, and nothing is on until a code made from it is sent", async () => {
+    owner = await another("username-app-owner");
+    const person = owner.who;
+    const { username } = owner;
     const early = expect(
       await person.command("account.core", "confirm-authenticator", {
         code: "123456",
@@ -364,8 +438,11 @@ export default async (world) => {
     );
     check(info.reason == "wrong", `reason is ${info.reason}`);
     // Not on yet: the password alone still signs in.
-    const { body } = await proved("username-before-app");
-    check(!body.required && signedIn(body), "a second proof was asked for early");
+    const { body } = await proved("username-before-app", owner);
+    check(
+      !body.required && signedIn(body, owner),
+      "a second proof was asked for early"
+    );
 
     const confirmed = expect(
       await person.command("account.core", "confirm-authenticator", {
@@ -393,7 +470,7 @@ export default async (world) => {
   // The code that last signed someone in.
   let used;
   await step("is not signed in by the password alone, and is by the app's code after it, with no mail", async () => {
-    const { who, body } = await proved("username-app");
+    const { who, body } = await proved("username-app", owner);
     check(body.required?.method == "app", "no code of the app was asked for");
     check(
       !body.context && !body.receipt.account,
@@ -402,7 +479,10 @@ export default async (world) => {
     check(!who.context().account, "the password alone signed the session in");
     // Sent again, as after a lost answer: the same challenge.
     const again = expect(
-      await signIn(who, { username, password: replaced }),
+      await signIn(who, {
+        username: owner.username,
+        password: owner.password,
+      }),
       202
     );
     check(
@@ -420,14 +500,20 @@ export default async (world) => {
       202
     );
     check(
-      context.account?.root == first.receipt.account.root &&
+      context.account?.root == owner.root &&
         who.context().account?.root == context.account.root,
       "the two proofs did not sign in to the account"
     );
   });
 
+  // A session that sent the password and has not yet answered its second
+  // challenge. A challenge takes five wrong answers and lasts three
+  // minutes, so one such session serves the steps below that send a code
+  // the account refuses, and the username is sent no password for each.
+  let waiting;
   await step("is refused the same code of the app a second time, from another session", async () => {
-    const { who, body } = await proved("username-app-replay");
+    waiting = await proved("username-app-replay", owner);
+    const { who, body } = waiting;
     check(body.required?.method == "app", "no code of the app was asked for");
     const { info } = expect(
       await who.command("challenge.core", "answer", { code: used }),
@@ -438,7 +524,8 @@ export default async (world) => {
   });
 
   await step("signs in with a recovery code in place of the app, once", async () => {
-    const lost = await proved("username-app-lost");
+    // From the session that was just refused the used code.
+    const lost = waiting;
     const { context } = expect(
       await lost.who.command("challenge.core", "answer", {
         code: recoveryCodes[0],
@@ -446,21 +533,22 @@ export default async (world) => {
       202
     );
     check(
-      context.account?.root == first.receipt.account.root,
+      context.account?.root == owner.root,
       "the recovery code did not sign in to the account"
     );
-    const second = await proved("username-app-lost-again");
+    waiting = await proved("username-app-lost-again", owner);
     const { info } = expect(
-      await second.who.command("challenge.core", "answer", {
+      await waiting.who.command("challenge.core", "answer", {
         code: recoveryCodes[0],
       }),
       409
     );
     check(info.reason == "wrong", `reason is ${info.reason}`);
-    check(!second.who.context().account, "a used recovery code signed in");
+    check(!waiting.who.context().account, "a used recovery code signed in");
   });
 
   await step("gets new recovery codes with a code of the app, and the old ones stop working", async () => {
+    const person = owner.who;
     const refused = expect(
       await person.command("account.core", "regenerate-recovery-codes", {
         code: recoveryCodes[1],
@@ -479,18 +567,28 @@ export default async (world) => {
       recoveryCodes?.length == 10 && !recoveryCodes.includes(old),
       "ten new recovery codes were not answered"
     );
-    const { who } = await proved("username-app-old-code");
+    // From the session that was refused the used recovery code: its second
+    // wrong answer of five.
+    const { who } = waiting;
     const { info } = expect(
       await who.command("challenge.core", "answer", { code: old }),
       409
     );
     check(info.reason == "wrong", `reason is ${info.reason}`);
+    check(!who.context().account, "an old recovery code signed in");
   });
 
+  // The account the steps with mail are about. It is made here, and its
+  // app is turned off here, so that the app's account above is sent no
+  // sixth password.
+  let mailOwner;
   await step("turns the app off with a recovery code, not with the password, and the password alone then signs in", async () => {
+    mailOwner = await another("username-mail-owner");
+    const person = mailOwner.who;
+    const { recoveryCodes } = await enrol(mailOwner);
     const { info } = expect(
       await person.command("account.core", "disable-two-factor", {
-        password: replaced,
+        password: mailOwner.password,
       }),
       409
     );
@@ -501,9 +599,9 @@ export default async (world) => {
       }),
       202
     );
-    const { body } = await proved("username-app-off");
+    const { body } = await proved("username-app-off", mailOwner);
     check(
-      !body.required && signedIn(body),
+      !body.required && signedIn(body, mailOwner),
       "a second proof was still asked for"
     );
   });
@@ -513,11 +611,11 @@ export default async (world) => {
   await step("asks to add an email, and is mailed a code", async () => {
     email = world.emailFor(`username-${randomBytes(4).toString("hex")}`);
     const { receipt } = expect(
-      await person.command("account.core", "add-email", { email }),
+      await mailOwner.who.command("account.core", "add-email", { email }),
       202
     );
     check(receipt.challenge.root, "no challenge in the receipt");
-    check(person.token("challenge"), "no challenge cookie was set");
+    check(mailOwner.who.token("challenge"), "no challenge cookie was set");
   });
 
   await step("answers the code, and the address is then the account's", async () => {
@@ -525,21 +623,21 @@ export default async (world) => {
       "Code mailed to the username account's new test address:"
     );
     const body = expect(
-      await person.command("challenge.core", "answer", { code }),
+      await mailOwner.who.command("challenge.core", "answer", { code }),
       202
     );
     check(!body?.receipt?.account, "the answer named an account");
     check(
-      person.context().account?.root == first.receipt.account.root,
+      mailOwner.who.context().account?.root == mailOwner.root,
       "the session lost its account"
     );
     // Asked for again, there is nothing to do.
-    expect(await person.command("account.core", "add-email", { email }), 204);
+    expect(await mailOwner.who.command("account.core", "add-email", { email }), 204);
   });
 
   await step("is refused a second address", async () => {
     const { info } = expect(
-      await person.command("account.core", "add-email", {
+      await mailOwner.who.command("account.core", "add-email", {
         email: world.emailFor(`username-${randomBytes(4).toString("hex")}`),
       }),
       409
@@ -563,8 +661,8 @@ export default async (world) => {
       202
     );
     check(
-      context.account?.root == first.receipt.account.root &&
-        context.principal?.root == first.context.principal.root,
+      context.account?.root == mailOwner.root &&
+        context.principal?.root == mailOwner.principal,
       "the code signed in to another account"
     );
   });
@@ -574,7 +672,7 @@ export default async (world) => {
   const recovered = randomBytes(18).toString("base64url");
   await step("recovers the password with a code mailed to that address, answered as before the address was added, and is signed in", async () => {
     await start(world, forgot);
-    const body = expect(await recover(forgot, recovered), 202);
+    const body = expect(await recover(forgot, recovered, mailOwner.username), 202);
     check(
       recovery(body) == withoutEmail,
       "an account with an email is answered differently from one without"
@@ -587,11 +685,11 @@ export default async (world) => {
       202
     );
     check(
-      context.account?.root == first.receipt.account.root,
+      context.account?.root == mailOwner.root,
       "the code signed in to another account"
     );
     check(
-      forgot.context().account?.root == first.receipt.account.root,
+      forgot.context().account?.root == mailOwner.root,
       "the access token does not name the account"
     );
   });
@@ -617,7 +715,7 @@ export default async (world) => {
     const both = actor("username-both");
     await start(world, both);
     const first = expect(
-      await signIn(both, { username, password: recovered }),
+      await signIn(both, { username: mailOwner.username, password: recovered }),
       202
     );
     check(first.required?.method == "email", "no mailed code was asked for");
@@ -625,7 +723,7 @@ export default async (world) => {
     check(!both.context().account, "the password alone signed the session in");
     // Sent again, as after a lost answer: the same challenge, and no new code.
     const again = expect(
-      await signIn(both, { username, password: recovered }),
+      await signIn(both, { username: mailOwner.username, password: recovered }),
       202
     );
     check(
@@ -693,7 +791,7 @@ export default async (world) => {
     const alone = actor("username-alone");
     await start(world, alone);
     const body = expect(
-      await signIn(alone, { username, password: recovered }),
+      await signIn(alone, { username: mailOwner.username, password: recovered }),
       202
     );
     check(!body.required && body.context.account, "a second proof was still asked for");
