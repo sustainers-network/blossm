@@ -414,9 +414,10 @@ export default async ({ network, stores, commands, standIns = {} }) => {
     // A store by its service and domain, as `core.scene`.
     store: (name) => storeOf[name],
     // A request to a command. Answers its status and body, or the error.
+    // `ip` is the caller's address, as a gateway passes it on.
     request: (
       id,
-      { payload = {}, context, claims, idempotency, options: sent } = {}
+      { payload = {}, context, claims, idempotency, options: sent, ip } = {}
     ) =>
       commandOf[id]
         .post({
@@ -425,6 +426,7 @@ export default async ({ network, stores, commands, standIns = {} }) => {
           context,
           claims,
           options: sent,
+          ...(ip && { tx: { ip } }),
         })
         .catch((error) => ({ statusCode: error.statusCode, error })),
     notify,
