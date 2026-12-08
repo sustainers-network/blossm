@@ -299,12 +299,14 @@ export default async ({ network, stores, commands, standIns = {} }) => {
           domain,
           service: to = service,
           payload = {},
+          options,
           root,
           context: sentContext = context,
           claims: sentClaims = claims,
         }) =>
           commandOf[`${name}.${domain}.${to}`].post({
             payload,
+            ...(options && { options }),
             headers: { issued: new Date().toISOString(), idempotency },
             tx: { ip, id: txId, path },
             root,
