@@ -857,6 +857,70 @@ the caller sees for such an error is unknown.
   deployment.
 - Risks: `services/core/RISKS.md` (Account, Challenge)
 
+### C.core.account.recover-password
+
+- Procedure: `services/core/domains/account/commands/recover-password`
+- Route: `services/core/domains/account/command_gateway#recover-password`
+- Caller: a session, usually one with no account. `strict`,
+  `privileges: none`. Needs `session` in the token, or 403.
+- Input: exactly `username` and `newPassword`, both strings, or 409 from the
+  framework's validation. The username is lowercased and nothing else is
+  asked of it: one that could never be an account's is answered as one
+  nobody has. The new password is taken as sent and must be at least 10
+  characters (Unicode code points) and at most 72 bytes, or 400 with
+  `reason: password_length`, asked before anything is read so that it says
+  nothing about the username. The gateway adds the caller's address.
+- Preconditions: those of `challenge.issue`, counted against the username:
+  fewer than 5 requests for this username from this caller's address in 15
+  minutes, and fewer than 20 for the username from anyone, or 409 with
+  `reason: requests`. The count is on a root worked out from the username,
+  so it is the same count, and the same refusal, whether or not the
+  username has an account or the account an email.
+- Result: 202, always. Body: `message` ("If this account has a recovery
+  email, a code was sent.") and `receipt.challenge`. Cookie `challenge`.
+  The same status and body for a username with an account and an email, one
+  with an account and no email, and one nobody has. Only for the first is
+  a code mailed, to the email the account has. For the other two the
+  challenge is stored, mailed to nobody and carries nothing: every code
+  sent for it is answered as a wrong one, as for any challenge. Nothing is
+  replaced until the code is answered. The answer, by `challenge.answer`,
+  writes the new password's hash, and for a session with no principal also
+  gives the session the account: 202 with `context` and cookie `access`. A
+  session that has a principal is answered 202 with no token and signs in
+  with the username and the new password, see Risks. An account with no
+  email cannot be recovered.
+- Events: none of its own. For an account with an email it works out the
+  event the challenge carries, for one step in core.account: `set-password`
+  on the account's root, numbered as its next event from when it was read,
+  with the bcrypt hash of the new password and nothing else. And the
+  upgrade, the account and its principal, when the session has no
+  principal. The password is in no event, step, notice, log or error as it
+  was sent, and neither is the address.
+- Timing: the hash is made for every request. The account's address is
+  decrypted with the `email/address` key and handed to `challenge.issue`,
+  which this command waits for. See that row.
+- Idempotency: none. Each call counts and issues another challenge.
+- Concurrency: two recoveries of one account that are both answered, or one
+  answered after the password was replaced or an email added: the
+  account's number is taken once, and the later answer's step is refused
+  and ends as `stale-account`, with nothing written and the session given
+  nothing. See `challenge.answer`. Run at one moment in
+  `tools/test/concurrent_runs.test.mjs`.
+- Failure: a failure reading the account or KMS is thrown before any
+  challenge. Whatever `challenge.issue` refuses is passed on.
+- Tests: `services/core/domains/account/commands/recover-password/test/unit/main.js`,
+  `services/core/domains/account/commands/recover-password/blossm.yaml`,
+  `tools/e2e/scenarios/10_username.mjs`
+- Assumed: the generated steps against real stores and commands, which only
+  a build runs. An account with an email is not in a generated step: its
+  address would have to be encrypted by the build, which is granted only
+  the uses the command declares, and the command has no use for
+  encrypting. It is in the unit suite and the tools test. That the three
+  kinds of username take the same time: they do not do the same work, see
+  Risks. The limit at the gateway, where the address is the one Google
+  saw. The e2e scenario has not been run against a deployment.
+- Risks: `services/core/RISKS.md` (Account, Challenge)
+
 ### S.core.account
 
 - Procedure: `services/core/domains/account/event_store`
