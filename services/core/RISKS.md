@@ -214,8 +214,12 @@ it is closed.
   reached with its password once a command signs in with one, and until
   then is out of reach like any username account whose session ended. A
   token the session already holds for the older account keeps working until
-  it expires, and is refused a new one. To close: one guard on every
-  assignment of an account to a session, written with the assignment, which
+  it expires. `session.access` refuses it a new one; `session.change-scene`
+  does not compare the token to the stored session and can sign it again,
+  with the expiry it already had. To close: one guard on every assignment
+  of an account to a session (username registration, the code's answer,
+  password sign-in), written with the assignment and read again after a
+  lost number: the same account is accepted again, another is refused. It
   belongs with the change to `session.save` that brings password sign-in
   and email claims.
 - **Registration counts are never removed.** There is one small aggregate
