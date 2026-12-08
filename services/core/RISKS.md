@@ -159,6 +159,42 @@ it is closed.
   good.** `set-password` acts on the account in the caller's token and needs
   nothing else. Treat a stolen session on such an account as a stolen account.
 - **A password can't be changed or reset.** No command does either.
+- **An account made with a username is lost with its password.** It has no
+  email, and none can be added yet, so nothing can prove who owns it once the
+  password is forgotten and its sessions have ended. There is no support
+  override.
+- **For now, an account made with a username can't be signed in to again.**
+  `account.register` signs in the session that made it, and no command yet
+  takes a username and password to sign in. Once that session ends the
+  account is out of reach until that command exists. This is the state
+  between two changes, not the design.
+- **Anyone can learn whether a username is taken**, by trying to register
+  it: the answer has to say. A username is public and can't be changed, so it
+  can be used to tell that two things were done by one person, and a name can
+  be taken ahead of whoever would want it. Nothing limits how many one
+  person registers, each from a new session, which anyone can start.
+- **A username whose account setup cannot be finished stays taken.** The
+  account's first event is the claim on the name. Its principal's role and
+  the session's upgrade follow as steps, tried again by the request, by the
+  same session asking again, and by the event's notice about 20 times before
+  it is set aside in the project's dead letters, where nothing alerts anyone
+  yet. Until an operator sends the notice again the name belongs to an
+  account nobody can use. It must never be deleted and given to someone
+  else.
+- **Whoever holds the token of the session an account was registered from
+  can be signed a token naming the account**, by registering the same
+  username again. That is the session the account was given to, known by a
+  hash kept in the account.
+- **A session that registers a second username before it gets the answer to
+  the first becomes the second account's.** A token that still names no
+  principal is not refused, so the session is moved to the second account and
+  the first stays as it was written. A token that names a principal is
+  checked: one that is already an account's is refused.
+- **No password is checked against known breaches**, and nothing but its
+  length is asked of it, by decision.
+- **An account's root is the first 128 bits of a hash of its username.** Two
+  usernames with the same root would be taken for one. The chance is
+  negligible and not zero.
 
 - **Nothing keeps an email to one account.** An account is registered when a
   sign-up's code is answered, on a root of its own and without a number. Two

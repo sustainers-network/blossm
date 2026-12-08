@@ -471,6 +471,77 @@ the caller sees for such an error is unknown.
 
 ## Account
 
+### C.core.account.register
+
+- Procedure: `services/core/domains/account/commands/register`
+- Route: `services/core/domains/account/command_gateway#register`
+- Caller: a session, usually one with no account. `strict`,
+  `privileges: none`. Needs `session` in the token, or 403.
+- Input: exactly `username` and `password`, both strings, or 409 from the
+  framework's validation. The username is lowercased, then must be 5 to 30
+  characters of `a-z`, `0-9`, `-` and `_` starting with a letter or digit, or
+  409 with `reason: username-invalid`. The password is taken as sent and must
+  be at least 10 characters (Unicode code points) and at most 72 bytes, or
+  400 with `reason: password_length`. Nothing else is asked of a password,
+  and it is not checked against known breaches.
+- Preconditions: the username is not `admin`, `administrator`, `api`,
+  `auth`, `authenticator`, `blossm`, `root`, `security`, `support`, `system`
+  or `www`, and no account has it, or 409 with `reason: username-unavailable`.
+  No answer repeats the username. A session whose principal is already some
+  account's is refused with 400.
+- Result: 202. Body: `receipt.account`, `receipt.principal`, the new
+  `context`, and cookie `access` from `session.access`, expiring exactly when
+  the caller's token does. The session the account was registered from gets
+  the same receipt and a newly signed cookie by asking again with the same
+  username, whatever password it sends. Nothing signs in to the account
+  later with its password yet: until a command does, the account can be used
+  only while that session lasts. A forgotten password cannot be recovered or
+  reset, and with no email on the account, which none can have yet, the
+  account is lost with it.
+- Events: `register-username` on the account root, numbered 0, in
+  core.account. It holds the lowercase username, the bcrypt hash of the
+  password, the account's own reference, its principal (the session's, or a
+  new one) and a SHA-256 hash of the session it came from. Then, as steps:
+  `principal-setup`, principal `add-roles` (AccountAdmin over the account)
+  and `set-subject` (the account) in core.principal, written together.
+  `session-upgrade`, a call to `session.upgrade` with the account and the
+  principal. Last `complete` on the account root, numbered 1, with `source`
+  (the hash of the `register-username` event), `outcome`, `account` and
+  `principal`. The password is in no event, step, notice, log or error.
+- Timing: `register-username` is written first. The command is then run for
+  that stored event, see "A command that runs on an event": by the request,
+  which waits for it, and by the event's notice from Pub/Sub. Whichever is
+  second finds the work done. Only after `complete` is stored does the
+  request call `session.access` and answer. A notice signs nothing.
+- Idempotency: the account root is worked out from the lowercased username
+  (SHA-256 of `account.identity`, `username` and the name, shaped as a
+  uuid), so a second registration lands on the same root. The session that
+  registered asks again and writes no second account: the command finishes
+  whatever work is left for the stored event and answers as the first time.
+  Each step is kept once by its store.
+- Concurrency: of two sessions asking for one username at once, one is
+  answered 412, and 409 when it asks again. The request and the notice of
+  one account write the same steps. Nothing else can write to the account
+  between its two events: `set-password` refuses an account that has a
+  password.
+- Failure: if `register-username` is not written, nothing is. If anything
+  after it fails, the request fails with nothing answered and the username
+  stays taken; the notice is sent again until `complete` is stored, or until
+  about 20 failed tries move it to the dead letters, and the same session
+  asking again also carries on from where it stopped. A session that has
+  ended by the time of its upgrade is left as it is and the account is
+  finished with `outcome: registered` in place of `completed`; an ended
+  session is refused at the gateway, and by `session.access` with 400. If
+  signing fails, everything is written and asking again gets the token.
+- Tests: `services/core/domains/account/commands/register/test/unit/main.js`,
+  `services/core/domains/account/commands/register/blossm.yaml`,
+  `tools/e2e/scenarios/10_username.mjs`
+- Assumed: Pub/Sub delivering the notice to the deployed command, and a
+  notice that ends in the dead letters. Two sessions at once against the real
+  store. Nothing limits how many usernames one person registers, each from a
+  new session. The e2e scenario has not been run against a deployment.
+- Risks: `services/core/RISKS.md` (Account)
+
 ### C.core.account.set-password
 
 - Procedure: `services/core/domains/account/commands/set-password`
@@ -478,7 +549,8 @@ the caller sees for such an error is unknown.
 - Caller: a session signed in to an account. `strict`, `privileges: none`,
   needs `account` in the token. The account is the token's.
 - Input: `password` (string, 8 to 72 bytes, or 400).
-- Preconditions: the account has no password, or 400.
+- Preconditions: the account has no password, or 400. An account registered
+  with a username always has one, so this command never writes to it.
 - Result: 202. Body: `receipt.account`.
 - Events: `set-password` on the account root with the hash, numbered, in
   core.account.
@@ -495,13 +567,20 @@ the caller sees for such an error is unknown.
 ### S.core.account
 
 - Procedure: `services/core/domains/account/event_store`
-- Caller: `session.save`, `challenge.issue`, `challenge.answer` and
-  `account.set-password`, inside the deployment. On no gateway.
-- Input: actions `register`, `set-password`. The email is kept as an HMAC and
-  encrypted, never plain. Indexed by `emailHmac` and the principal.
+- Caller: `session.save`, `challenge.issue`, `challenge.answer`,
+  `account.register` and `account.set-password`, inside the deployment. On no
+  gateway.
+- Input: actions `register`, `set-password`, `register-username` and
+  `complete`. An email is kept as an HMAC and encrypted, never plain. A
+  username is kept lowercase and readable, in a store whose blocks are
+  encrypted, with the password's bcrypt hash, the account's own reference,
+  its principal and a hash of the session it was registered from; `complete`
+  adds the hash of that event and how the setup ended. Indexed by `emailHmac`
+  and the principal, not by username: a username's root is worked out from
+  it.
 - Result: each action's payload is merged over the state.
-- Failure: a number already taken is 412. `register` is not numbered and is
-  queued.
+- Failure: a number already taken is 412, which is what keeps a username to
+  one account. `register` is not numbered and is queued.
 - Tests: `services/core/domains/account/event_store/blossm.yaml`
 - Assumed: two registrations of one email at once. Nothing in the store keeps
   an `emailHmac` to one account.
@@ -717,9 +796,9 @@ the caller sees for such an error is unknown.
 ### S.core.principal
 
 - Procedure: `services/core/domains/principal/event_store`
-- Caller: `session.save` through the challenge, the group commands,
-  `scene.register`, `key.create` and `key.revoke`, inside the deployment. On
-  no gateway.
+- Caller: `session.save` through the challenge, `account.register`, the
+  group commands, `scene.register`, `key.create` and `key.revoke`, inside the
+  deployment. On no gateway.
 - Input: actions `add-roles`, `remove-roles`, `set-subject`. A role is an id
   and a subject (root, domain, service, network). Indexed by subject and by
   `roles.subject.root`.
