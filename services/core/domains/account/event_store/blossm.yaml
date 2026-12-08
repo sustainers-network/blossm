@@ -133,32 +133,36 @@ testing:
   # that root. Every schema field is sent a wrong value, in the first example
   # that has the field or else in the first example, and must be refused.
   examples:
-    # An account registered with a password. Stored, and the state must then
-    # hold every field.
+    # An account registered with an email, as a sign-up writes it. Stored, and
+    # the state must then hold its email, its own reference and its principal.
     - action: register
       payload:
         emailHmac: some-email-hmac
         emailEncrypted: some-encrypted-email
+        account:
+          root: some-email-account
+          service: some-account-service
+          network: some.account-network
         principal:
           root: some-principal
           service: some-principal-service
           network: some.principal-network
-        password: some-password
     # A second registration to the same root. The state must hold every field,
     # and each index must find the root by its value.
     - action: register
       payload:
         emailHmac: some-other-email-hmac
         emailEncrypted: some-other-encrypted-email
+        account:
+          root: some-other-email-account
+          service: some-account-service
+          network: some.account-network
         principal:
           root: some-other-principal
           service: some-other-principal-service
           network: some.other-principal-network
-        password: some-other-password
-    # A registration with no password, third in order, as a sign-up with an
-    # email writes it: the state must hold its email, its own reference and
-    # its principal. The password of the registration before it stays, which
-    # is not checked.
+    # A registration, third in order: the state must hold its email, its own
+    # reference and its principal.
     - action: register
       payload:
         emailHmac: yet-another-email-hmac
@@ -293,64 +297,29 @@ testing:
   handlers:
     - action: register
       examples:
-        # A registration over an account that has a password: every field is
-        # replaced.
-        - state:
+        # A registration on an empty state: the state is the payload.
+        - payload:
             emailHmac: some-email-hmac
             emailEncrypted: some-encrypted-email
-            password: some-password
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
             principal:
               root: some-principal-root
               service: some-principal-service
               network: some.principal-network
-          payload:
-            emailHmac: some-other-email-hmac
-            emailEncrypted: some-other-encrypted-email
-            password: some-other-password
-            principal:
-              root: some-other-principal-root
-              service: some-other-principal-service
-              network: some.other-principal-network
-          result:
-            emailHmac: some-other-email-hmac
-            emailEncrypted: some-other-encrypted-email
-            password: some-other-password
-            principal:
-              root: some-other-principal-root
-              service: some-other-principal-service
-              network: some.other-principal-network
-        # A registration over an account with no password: every field is
-        # replaced and the password is added.
-        - state:
-            emailHmac: some-email-hmac
-            emailEncrypted: some-encrypted-email
-            principal:
-              root: some-principal-root
-              service: some-principal-service
-              network: some.principal-network
-          payload:
-            emailHmac: some-other-email-hmac
-            emailEncrypted: some-other-encrypted-email
-            password: some-other-password
-            principal:
-              root: some-other-principal-root
-              service: some-other-principal-service
-              network: some.other-principal-network
-          result:
-            emailHmac: some-other-email-hmac
-            emailEncrypted: some-other-encrypted-email
-            password: some-other-password
-            principal:
-              root: some-other-principal-root
-              service: some-other-principal-service
-              network: some.other-principal-network
     - action: set-password
       examples:
-        # A password set on an account that has none: the password is added and
+        # A password set on a username account: the password is replaced and
         # the rest is kept.
         - state:
-            emailHmac: some-email-hmac
-            emailEncrypted: some-encrypted-email
+            username: some-username
+            password: some-password-hash
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
             principal:
               root: some-principal-root
               service: some-principal-service
@@ -358,9 +327,12 @@ testing:
           payload:
             password: new-password-hash
           result:
-            emailHmac: some-email-hmac
-            emailEncrypted: some-encrypted-email
+            username: some-username
             password: new-password-hash
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
             principal:
               root: some-principal-root
               service: some-principal-service

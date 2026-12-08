@@ -117,7 +117,11 @@ const verifiedNode = (r) =>
       action: "register",
       payload: { network: "some.node-network" },
     },
-    { root: node.root, action: "complete", payload: { scene: inNode.scene } },
+    {
+      root: node.root,
+      action: "complete",
+      payload: { source: "some-register-event-hash", scene: inNode.scene },
+    },
     { root: node.root, action: "verify", payload: { verified: "some-date" } },
   ]);
 
@@ -717,7 +721,11 @@ test("node.verify: two verifies at one moment write one, and the other is answer
       action: "register",
       payload: { network: "some.node-network" },
     },
-    { root: node.root, action: "complete", payload: { scene: inNode.scene } },
+    {
+      root: node.root,
+      action: "complete",
+      payload: { source: "some-register-event-hash", scene: inNode.scene },
+    },
   ]);
   r.store("system.node").before.transaction = rendezvous(2);
   const verify = () => r.request("verify.node.system", { context: inNode });

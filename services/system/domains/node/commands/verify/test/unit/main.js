@@ -12,10 +12,11 @@ const node = { root: "some-node-root", service: "system", network: "some.network
 const context = { domain: "node", node };
 const network = "some.node-network";
 // A node whose registration is finished: `register`, then `complete`, which
-// gives it its scene.
+// names the event it finished and gives the node its scene.
+const source = "some-register-event-hash";
 const scene = { root: "some-scene-root", service: "core", network: "some.network" };
 const aggregateFn = (state = {}) =>
-  fake.resolves({ lastEventNumber: 1, state: { network, scene, ...state } });
+  fake.resolves({ lastEventNumber: 1, state: { network, source, scene, ...state } });
 const run = async (records, options = {}) => {
   const resolveTxt =
     records instanceof Error ? fake.rejects(records) : fake.resolves(records);
@@ -95,7 +96,7 @@ describe("Command handler unit tests", () => {
   });
   it("should refuse a node whose registration isn't finished, before any lookup", async () => {
     const { error, resolveTxt } = await run([["blossm-node=some-node-root"]], {
-      state: { scene: undefined },
+      state: { source: undefined, scene: undefined },
     });
     expect(error.statusCode).to.equal(409);
     expect(error.toJSON().info).to.deep.equal({ reason: "registering" });

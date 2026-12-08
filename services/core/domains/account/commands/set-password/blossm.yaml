@@ -64,6 +64,11 @@ testing:
           action: register
           payload:
             emailHmac: some-email-hmac
+            emailEncrypted: some-encrypted-email
+            account:
+              root: some-email-account-root
+              service: core
+              network: local.network
             principal:
               root: some-principal
               service: some-service

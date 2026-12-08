@@ -19,8 +19,7 @@ actions:
 schema:
   network: String
   verified: Date
-  # Set by `complete`, as are the four below. A node registered before
-  # `complete` existed holds its scene from `register`.
+  # Set by `complete`, as are the four below.
   scene:
     root: String
     service: String
@@ -89,26 +88,13 @@ testing:
   handlers:
     - action: register
       examples:
-        # A registration from before `complete`, which held the scene, over an
-        # earlier one: the network and scene are replaced.
+        # A registration over an earlier one: the network is replaced.
         - state:
             network: some.network
-            scene:
-              root: some-scene
-              service: some-scene-service
-              network: some.scene-network
           payload:
             network: some.other-network
-            scene:
-              root: some-other-scene
-              service: some-other-scene-service
-              network: some.other-scene-network
           result:
             network: some.other-network
-            scene:
-              root: some-other-scene
-              service: some-other-scene-service
-              network: some.other-scene-network
     - action: complete
       examples:
         # A completion over a registered node: the network is kept.

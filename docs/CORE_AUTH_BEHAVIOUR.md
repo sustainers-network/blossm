@@ -1971,7 +1971,7 @@ the caller sees for such an error is unknown.
   token.
 - Input: none. The node is the token's.
 - Preconditions: the node's registration is finished, or 409 with
-  `reason: registering`: a node with no scene yet. A verify there would take
+  `reason: registering`: a node with no `complete` yet. A verify there would take
   the number its `complete` is written at. The DNS of the node's network
   holds `_blossm.<network> TXT "blossm-node=<node root>"`, or 400 with the
   record that is needed. No DNS is asked when `NODE_ENV` is `local`.
