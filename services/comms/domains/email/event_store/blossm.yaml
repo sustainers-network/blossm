@@ -16,7 +16,9 @@ actions:
 # The fields a state can hold and the type of each. The store refuses an event
 # whose payload gives one of them a value of the wrong type.
 schema:
-  # The hash of the event the mail was sent for.
+  # The hash of the event the mail was sent for, and how that ended:
+  # `accepted` by the mail server, or `no-delivery` for a challenge issued
+  # with nothing to mail.
   source: String
   outcome: String
 

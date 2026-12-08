@@ -66,14 +66,16 @@ it is closed.
   the same password sent again is proved again with a new merge. Five such
   in a row, or with other repeats, and the session can no longer be signed
   in with a password.
-- **A session signed in to an account can tell whether an email is that
-  account's own.** `session.save` answers its own account's email 202, as
-  it answers a session with no account, and any other address 400, "The
-  session already belongs to a different subject." Only the holder of that
-  session's token can ask. Answering every address 202 means issuing a
-  challenge whose upgrade `session.upgrade` then refuses, and deciding
-  what a new address sent by a signed-in session registers: that belongs
-  with the change that lets an account claim an email.
+- **A session whose principal is an account's is given that account by a
+  code mailed to any address.** `session.save` with an email, from such a
+  session, looks no address up and answers 202 as for any other: the
+  challenge carries nothing, and its answered code gives the session the
+  account its principal is the subject of. So it tells the session nothing
+  about any address, and the address named is sent a sign-in code it did
+  not ask for, limited as every code is. Whoever holds such a session's
+  token and reads that mailbox is signed a token naming the account, which
+  the holder of the session an account was registered from can already
+  have by registering again, see Account.
 - **A sign-in refused because the session has another account has already
   written what it carried.** An email's code answered, or a password found
   right, on a session that was given another account in the meantime ends
@@ -161,6 +163,13 @@ it is closed.
   twenty from everyone together. Someone with four or more addresses can
   still use up an email's twenty and lock its owner out for the window, or
   have it sent twenty codes. A rate limit at the edge is what bounds that.
+- **Nothing here limits how many addresses one caller has codes sent to.**
+  The limits are on a caller together with one address, and on one address:
+  none is on the caller alone. One caller can have a code mailed to any
+  number of different addresses, five each, by `session.save` from a
+  session with or without an account. Only a rate limit at the edge bounds
+  that. `account.add-email` is held to five addresses per caller and per
+  account, see Account.
 - **The per-caller limit only works behind a gateway that passes on one
   address.** A gateway that passes on a whole forwarding header gives this
   command a list, which it treats as no address: the limit is then five per
@@ -168,7 +177,35 @@ it is closed.
 - **Callers that arrive through another network's gateway share that node's
   address**, and so one caller count.
 - **Request counts are never removed.** There is one small aggregate per
-  email and per email and address pair.
+  email and per email and address pair, and the same per username a
+  recovery was asked for, whether or not anyone has that username.
+- **A challenge that is mailed to nobody is stored as any other.** A
+  recovery asked for a username with no account, or no email, makes a
+  challenge with a code nobody is sent, kept for good, and its notice has
+  the email command store one completion. Five per caller and twenty per
+  username in fifteen minutes bound it.
+- **A recovery's codes are counted against the username, not the email.**
+  So an account's address can be sent twenty recovery codes in fifteen
+  minutes by callers who know only the username, beside the twenty sign-in
+  codes its own count allows, and using up a username's count keeps its
+  owner from asking for a recovery for the window.
+- **A code's mail says what the code does, and not who asked.** A
+  recovery's says it replaces the password of the reader's account, and an
+  added email's that it makes the address the recovery and sign-in address
+  of an account. Neither names the account or its username, so someone
+  mailed a code to add their address to an account they do not know is
+  told only that. Every mail still says the network "uses Blossm for
+  sign-in" when it is not Blossm's own.
+- **An answer whose carried account events lost their place reads why, and
+  two runs can read differently once.** The request's run and the notice's
+  each read what holds the email's root. Both conflicts have to be true at
+  once, and a third writer has to land between the two reads, for one to
+  end `stale-account` and the other `identity-taken`: an added email
+  answered after the account changed, while another account is being given
+  the same address. The store keeps the first completion, the other run is
+  refused for good with 409, "This step already wrote something else", and
+  every later answer reads the stored one. Nothing is written either way.
+
 - **A sign-in code can be mailed more than once.** The mail is sent because
   the challenge was saved, and the record that it was sent is written after
   the mail server takes it: written before, a run that stopped in between
@@ -208,8 +245,10 @@ it is closed.
   `issue` event keeps what was mailed, the address and the message with the
   code, encrypted with the `email/address` key. Whoever can read the challenge
   store and decrypt with that key can read old codes and who they were sent
-  to. `challenge.issue` and `session.save` can only encrypt with the key; the
-  email command is the one procedure granted decryption. It is granted
+  to. `challenge.issue`, `session.save` and `account.add-email` can only
+  encrypt with the key. Two procedures are granted decryption: the email
+  command, and `account.recover-password`, which reads the one address its
+  account holds and stores nothing. The email command is granted
   encryption too, which it does not use: its build encrypts a test delivery
   as the build identity, and a key's use cannot be declared for the build
   alone.
@@ -223,12 +262,52 @@ it is closed.
   as a stolen account.
 - **Replacing a password ends no session.** One signed in before the change
   stays signed in until it expires or is ended.
-- **A forgotten password can't be reset.** Replacing one needs a session on
-  the account.
-- **An account made with a username is lost with its password.** It has no
-  email, and none can be added yet, so nothing can prove who owns it once the
-  password is forgotten and its sessions have ended. There is no support
-  override.
+- **A forgotten password is replaced only through the account's email.**
+  `recover-password` mails a code to the address `add-email` gave the
+  account. Whoever reads that mailbox can replace the password and is
+  signed in, without knowing the old one.
+- **An account made with a username and never given an email is lost with
+  its password.** Nothing can prove who owns it once the password is
+  forgotten and its sessions have ended. There is no support override.
+  Asking to recover it is answered as for any username, so its owner is
+  not told that no code is coming.
+- **An account keeps the email it was given.** One cannot be changed or
+  removed, and an account has one. An address given to an account, or
+  registered as one, is never another account's. Someone who loses the
+  mailbox loses recovery, and whoever is later given that mailbox can
+  recover the account.
+- **An account registered with an email has no username and no password**,
+  and cannot be given either. An email sign-up and a username account are
+  joined only by adding the email to the username account before the email
+  has an account of its own.
+- **Someone signed in to a username account can learn whether an address
+  has an account**, since `add-email` has to refuse one that does, 409
+  `email-unavailable`, where an address nobody has is mailed a code. Each
+  such request is counted before it is answered: five in fifteen minutes
+  by one account, and five from one address whatever the account. A
+  refusal by the count says nothing of the address. Someone with many
+  accounts and many addresses is held back by neither, and usernames are
+  limited the same way, per address. People behind one shared address
+  share its five. A rate limit at the edge is what bounds the rest. An account that has an email is told nothing of
+  any other address. `session.save` and `recover-password` tell nobody.
+- **An address is nobody's until its code is answered.** Two accounts can
+  each be mailed a code for one address, and the first answer has it. So
+  can a sign-up and an added email: the later answer is refused, and for a
+  sign-up asking again signs in to the account that has it.
+- **A recovery answered from a session that has a principal of its own
+  replaces the password and signs nothing in.** The roles such a session
+  holds are handed to an account only by `session.save`, so the person
+  signs in with the username and the new password. The answer is 202 with
+  no `context`.
+- **The three kinds of username are answered alike by `recover-password`,
+  and not in the same time.** Each reads the account and makes one bcrypt
+  hash. Only an account with an email has its address decrypted, a mail's
+  text encrypted and events stored with the challenge. Someone who measures
+  can tell a recoverable account from the rest, which is to learn that an
+  account has an email, though not which. Not measured.
+- **A recovery or an added email whose code is answered after the account
+  changed is refused**, `stale-account`: a password replaced, or an email
+  added, since the code was sent. The person asks for a new code.
 - **Anyone can learn whether a username is taken**, by trying to register
   it: the answer has to say, and asking about a taken name is not counted. A
   username is public and can't be changed, so it can be used to tell that
@@ -266,8 +345,10 @@ it is closed.
   had, and the request is answered 403 by `session.access`. The username
   account is whole and is signed in to with its password from a new
   session.
-- **Registration counts are never removed.** There is one small aggregate
-  per address, and one claim per session that registered. Every counted
+- **Registration counts are never removed**, nor are the counts of
+  addresses asked about with `add-email`. There is one small aggregate
+  per address, one per address and one per account that asked to add an
+  email, and one claim per session that registered. Every counted
   request stays as an event: an address that registers without pause adds
   about 175,000 a year.
 - **The hash of the session keeps its reference out of the account's state,
@@ -275,18 +356,24 @@ it is closed.
   carries the context of the request that wrote it, and `register-username`
   and `claim-session` carry the session's reference there. The store is
   private, and a reference is not a token.
-- **Four rules are copied between commands**, since a command's build holds
+- **Five rules are copied between commands**, since a command's build holds
   only its own files: the shaping of a hash into a uuid root, in
   `scene.register`, `node.register`, `account.register`,
-  `challenge.password` and `session.save`; the part of an address that
-  names a caller, in `challenge.issue`, `account.register` and
-  `challenge.password`; the length a password must have, in
-  `account.register` and `account.set-password`, with its 72 bytes also in
-  `challenge.password`; and the writing of carried events as steps, with
+  `challenge.password`, `session.save`, `account.add-email` and
+  `account.recover-password`; the part of an address that
+  names a caller, in `challenge.issue`, `account.register`,
+  `challenge.password` and `account.add-email`, where `account.add-email`
+  also counts a request as `account.register` does, until it is written or
+  the limit is seen; the length a password must have, in
+  `account.register`, `account.set-password` and
+  `account.recover-password`, with its 72 bytes also in
+  `challenge.password`; the root an email's claim or account is on, worked
+  out from its HMAC by the same words in `session.save` and
+  `account.add-email`; and the writing of carried events as steps, with
   what makes a merge stale and how a refused session ends, in
   `challenge.answer` and `challenge.password`. `challenge.password` and
-  `session.save` also work out an account's root from its username as
-  `account.register` does, by the same words. The merge itself is worked
+  `session.save` and `account.recover-password` also work out an account's
+  root from its username as `account.register` does, by the same words. The merge itself is worked
   out in one place, `session.save`. A
   change to one copy has to be made in the others.
   Sharing them means a Toolbox package, which should come before the next
@@ -296,12 +383,23 @@ it is closed.
 - **An account's root is the first 128 bits of a hash of its username.** Two
   usernames with the same root would be taken for one. The chance is
   negligible and not zero.
-
-- **Nothing keeps an email to one account.** An account is registered when a
-  sign-up's code is answered, on a root of its own and without a number. Two
-  sign-ups for one new email that are both answered each register an account.
-  Sign-in then finds one of them. Closing it needs the email's HMAC reserved
-  in one numbered place before either is written.
+- **An email's root is the first 128 bits of a hash of its HMAC**, as a
+  username's is of the name. An email's account is found by the index on
+  the HMAC and written on that root: the two agree for every account
+  registered from now on.
+- **An email account stored before this is on a root of its own and names
+  no account.** `session.save` and `account.add-email` take what holds the
+  address for the account when it names none, by the same reading, so such
+  an account is signed in to and its address is refused to every other
+  account. The index finds it before anything is carried for the root
+  worked out from the address, so nothing is written there while it
+  stands.
+- **Two such accounts for one address are not told apart.** Two sign-ups
+  answered at once could each register one before this. The index then
+  returns both and the first one returned is the address's account: which
+  that is, is the store's order, and nothing here chooses or joins them.
+  The other can no longer be signed in to. An address with two has to be
+  mended by hand before it matters which.
 
 ## Group
 

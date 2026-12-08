@@ -16,9 +16,27 @@ export default async ({ operation, context }) => {
       "This command only runs for a saved challenge."
     );
 
+  const done = (outcome) => ({
+    events: [
+      {
+        action: "complete",
+        root: operation.id,
+        correctNumber: 0,
+        // No address, code or answer of the mail server: only which event the
+        // mail was for.
+        payload: { source: operation.id, outcome },
+      },
+    ],
+  });
+
+  // A challenge issued with no address is mailed to nobody. That is recorded
+  // as how its work ended, so its notice is not sent again.
+  const { delivery } = operation.source.payload;
+  if (!delivery) return done("no-delivery");
+
   // What to send was encrypted into the event by `challenge.issue`.
   const envelope = await deps.decrypt({
-    message: operation.source.payload.delivery,
+    message: delivery,
     key: "address",
     ring: "email",
     location: "global",
@@ -84,16 +102,5 @@ export default async ({ operation, context }) => {
     });
   }
 
-  return {
-    events: [
-      {
-        action: "complete",
-        root: operation.id,
-        correctNumber: 0,
-        // No address, code or answer of the mail server: only which event the
-        // mail was for.
-        payload: { source: operation.id, outcome: "accepted" },
-      },
-    ],
-  };
+  return done("accepted");
 };

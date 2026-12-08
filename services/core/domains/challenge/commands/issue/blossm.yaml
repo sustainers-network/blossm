@@ -3,8 +3,14 @@ domain: challenge
 service: core
 
 # A challenge is a code mailed to an address, and nothing else is asked for.
+# `optional` lets the field be left out: a challenge with no address is mailed
+# to nobody, for a caller that must answer alike whether or not there is an
+# address to mail. Such a caller passes what to count the request against in
+# `options.identity`.
 payload:
-  email: email
+  email:
+    type: email
+    optional: true
 
 dependencies:
   "@blossm/jwt": "*"
@@ -33,6 +39,8 @@ testing:
     ok:
       # An email.
       - email: some@email.com
+      # No email.
+      - {}
     # Each of these is laid over the first good payload and must then fail
     # validation with 409. The first is also posted to the running command,
     # which must answer 409.
@@ -49,6 +57,9 @@ testing:
         email: Some@email.com
       normalized:
         email: some@email.com
+    # No email stays no email.
+    - payload: {}
+      normalized: {}
 
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
@@ -118,6 +129,73 @@ testing:
       payload:
         email: some@email.com
       code: 409
+    # 6. No email, and an identity to count the request against: 202, with
+    # the same receipt and token as for an email. Nothing is mailed.
+    - options:
+        identity: some-identity
+      payload: {}
+      context: {}
+      response:
+        receipt:
+          challenge:
+            root:
+            service:
+            network:
+      tokens:
+        - network:
+          type: challenge
+          value:
+      code: 202
+    # 7 to 10. An identity is counted as an email is: five requests in
+    # fifteen minutes. Step 6 was its first.
+    - options:
+        identity: some-identity
+      payload: {}
+      context: {}
+      code: 202
+    # 8. Its third request.
+    - options:
+        identity: some-identity
+      payload: {}
+      context: {}
+      code: 202
+    # 9. Its fourth request.
+    - options:
+        identity: some-identity
+      payload: {}
+      context: {}
+      code: 202
+    # 10. Its fifth request, the last one let through.
+    - options:
+        identity: some-identity
+      payload: {}
+      context: {}
+      code: 202
+    # 11. Its sixth request is refused, as an email's is.
+    - options:
+        identity: some-identity
+      payload: {}
+      context: {}
+      code: 409
+    # 12. An email whose request is counted against an identity is not held
+    # to the email's own count, which step 5 found full: 202.
+    - options:
+        identity: some-other-identity
+      payload:
+        email: some@email.com
+      context: {}
+      code: 202
+
+    # A purpose this command has no mail for: 400, with nothing counted. What
+    # a code is for is named by the command that calls this one, in
+    # `options.purpose`: a sign-in when none is named, `recover-password` or
+    # `add-email`.
+    - options:
+        purpose: some-purpose
+      payload:
+        email: some-purpose@email.com
+      context: {}
+      code: 400
 
 #don't change
 procedure: command

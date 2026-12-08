@@ -31,6 +31,7 @@ schema:
   code: String
   # What to mail for an `issue`: the sender, recipient, subject and message with
   # the code, as one JSON text encrypted with the `email/address` key.
+  # A challenge with no email has none and is mailed to nobody.
   delivery: String
   upgrade: Object
   issued: Date
@@ -45,7 +46,9 @@ schema:
   method: String
   # Set by `complete`: the hash of the `answer` or `authenticate` event it
   # finished, how it ended (`completed`, `stale-merge` when the merge the
-  # challenge carried was out of date, `session-has-account` when the session
+  # challenge carried was out of date, `identity-taken` when the email it
+  # carried an account or a claim for had been given one, `stale-account`
+  # when the account it was to change had changed, `session-has-account` when the session
   # had been given another account, or `session-terminated`), and the session
   # with the principal and account it was given.
   source: String

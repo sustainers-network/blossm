@@ -1,0 +1,212 @@
+name: recover-password
+domain: account
+service: core
+
+# The command refuses a request (403) whose context does not name a session:
+# the challenge it issues is for that session to answer. The build first posts
+# with an empty context and expects that 403.
+contexts:
+  - session
+
+# The fields a payload may hold and the type of each. The command refuses a
+# payload that breaks this (409) before its handler runs. Only the types are
+# checked here. How long a password is is checked by the handler, see the
+# steps below. Nothing is asked of a username: one that could never be an
+# account's is answered as one nobody has.
+payload:
+  # The username whose password was forgotten.
+  username: string
+  # The password to have once the mailed code is answered.
+  newPassword: string
+
+dependencies:
+  "@blossm/crypt": "*"
+  "@blossm/errors": "*"
+  "@blossm/gcp-kms": "*"
+
+devDependencies:
+  "mocha": "^11.6.0"
+  "chai": "^5.2.0"
+  "sinon": "^21.0.0"
+  "sinon-chai": "^4.0.0"
+
+# What the build runs against this command before deploying it.
+testing:
+  # Payloads for the validation made from `payload` above.
+  validate:
+    # Each of these must pass validation.
+    ok:
+      # A username and a new password that are strings.
+      - username: some-username
+        newPassword: some-new-password
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409. The first is also posted to the running command,
+    # which must answer 409.
+    bad:
+      # A username that is a number.
+      - username: 3
+      # A new password that is a number.
+      - newPassword: 3
+
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
+  normalize:
+    # The username is lowercased, the password is kept as it is, and a field
+    # that is not in `payload` is dropped.
+    - payload:
+        username: Some-UserName
+        newPassword: Some-New-Password
+        email: some@email.com
+      normalized:
+        username: some-username
+        newPassword: Some-New-Password
+
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
+  dependencies:
+    # The account store, the command's own: the username's account is read
+    # from it. Nothing is written to it here.
+    - domain: account
+      procedure: event-store
+      service: core
+    # The real challenge issue command, called to count the request, to make
+    # the challenge, and to mail its code when the account has an address.
+    - domain: challenge
+      name: issue
+      procedure: command
+      service: core
+
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. A `pre` value
+  # that starts with `#` is stored as the hash of the rest. `tokens` is held
+  # against the body's `_tokens` as `response` is against the body. `ip` is
+  # sent as the caller's address. `code` is the status expected. A `response`
+  # must be held in the body; a key with no value only has to be there.
+  steps:
+    # A password of nine characters: 400, whatever the username.
+    - payload:
+        username: some-unknown-username
+        newPassword: "123456789"
+      code: 400
+
+    # A password longer than 72 bytes: 400.
+    - payload:
+        username: some-unknown-username
+        newPassword: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      code: 400
+
+    # A username nobody has: 202, with the same message, where a challenge is
+    # and a token for answering it. Nothing is mailed, and no code answers
+    # that challenge.
+    - payload:
+        username: some-unknown-username
+        newPassword: some-new-password
+      ip: 203.0.113.7
+      response:
+        message: If this account has a recovery email, a code was sent.
+        receipt:
+          challenge:
+            root:
+            service:
+            network:
+      tokens:
+        - network:
+          type: challenge
+          value:
+      code: 202
+
+    # A username whose account has no email: the same 202, message, receipt
+    # and token. Nothing is mailed and the password stays as it was: with no
+    # email the account cannot be recovered.
+    - pre:
+        # The account of `some-username`, on the root worked out from the
+        # name.
+        - domain: account
+          service: core
+          root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+          action: register-username
+          payload:
+            username: some-username
+            password: "#some-forgotten-password"
+            account:
+              root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+              service: core
+              network: local.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+        # Its setup, finished.
+        - domain: account
+          service: core
+          root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+          action: complete
+          payload:
+            source: some-register-event-hash
+            outcome: registered
+      payload:
+        username: Some-Username
+        newPassword: some-new-password
+      ip: 203.0.113.7
+      response:
+        message: If this account has a recovery email, a code was sent.
+        receipt:
+          challenge:
+            root:
+            service:
+            network:
+      tokens:
+        - network:
+          type: challenge
+          value:
+      code: 202
+
+    # One caller can ask five times for one username in fifteen minutes,
+    # whatever the username has. The step above was that username's first,
+    # and this is its second.
+    - payload:
+        username: some-username
+        newPassword: some-new-password
+      ip: 203.0.113.7
+      code: 202
+    # Its third.
+    - payload:
+        username: some-username
+        newPassword: some-new-password
+      ip: 203.0.113.7
+      code: 202
+    # Its fourth.
+    - payload:
+        username: some-username
+        newPassword: some-new-password
+      ip: 203.0.113.7
+      code: 202
+    # Its fifth, the last one let through.
+    - payload:
+        username: some-username
+        newPassword: some-new-password
+      ip: 203.0.113.7
+      code: 202
+    # Its sixth is refused, as `challenge.issue` refuses a sixth code.
+    - payload:
+        username: some-username
+        newPassword: some-new-password
+      ip: 203.0.113.7
+      code: 409
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only. Its name is cut short: Google allows
+# an identity's name 30 characters, and the command's own takes one more.
+runtimeServiceAccounts:
+  development: blossm-account-recover-passwd@blossm-network-development.iam.gserviceaccount.com
+
+# Granted to the runtime identity by the deployment.
+keys:
+  # The address an account has is kept encrypted. It is read here, for the
+  # one use of handing it to the command that mails the code.
+  - ring: email
+    name: address
+    use: decrypt

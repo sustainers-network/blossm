@@ -18,6 +18,25 @@ const MAX_REQUESTS = 5;
 const MAX_EMAIL_REQUESTS = 20;
 const REQUEST_WINDOW = 15 * SECONDS_IN_MINUTE * 1000;
 
+// What is mailed with a code, by what the challenge is for: the subject, and
+// the line that says what answering the code does. The mail names no
+// account, username or address: whoever reads it is told what the code
+// does, and nothing else about who asked.
+const mails = {
+  "sign-in": ({ code, network }) => ({
+    subject: `Your sign-in code for ${network}`,
+    line: `${code} is your code to sign in to ${network}.`,
+  }),
+  "recover-password": ({ code, network }) => ({
+    subject: `Your password reset code for ${network}`,
+    line: `${code} is your code to replace the password of your account on ${network}.`,
+  }),
+  "add-email": ({ code, network }) => ({
+    subject: `Your code to add this email to an account on ${network}`,
+    line: `${code} is your code to make this email address the recovery and sign-in address of an account on ${network}.`,
+  }),
+};
+
 // The part of an address that says who is calling. A host on IPv6 is usually
 // handed a whole /64, so it has no end of addresses: its first four groups are
 // what stay the same.
@@ -53,15 +72,17 @@ const caller = (ip) => {
 // together, numbered, before anything else happens. So a refused request
 // counts nowhere, and requests sent at once compete for one slot: the rest
 // fail without a code being sent.
+//
+// `email` names what is counted: an email, by its HMAC, or the identity the
+// caller of this command asked to be counted in its place.
+const hex = (value) => Buffer.from(String(value)).toString("hex");
 const countRequest = async ({
-  hmacEmail,
+  email,
   ip,
   aggregateFn,
   logEventsFn,
   generateRootFn,
 }) => {
-  const hex = (value) => Buffer.from(String(value)).toString("hex");
-  const email = `email-${hex(hmacEmail)}`;
   const from = caller(ip);
   const counts = [
     ...(from ? [{ root: `${email}-from-${hex(from)}`, max: MAX_REQUESTS }] : []),
@@ -110,8 +131,13 @@ export default async ({
   // `events` are any events to submit once the challenge is answered.
   // `upgrade` is an object of properties to add to the context of the
   // access token returned by answering this issued challenge. The caller
-  // works both out: this command reads no account.
-  options: { events, upgrade } = {},
+  // works both out: this command reads no account. `identity` is what to
+  // count the request against in place of the email: a caller that must
+  // answer alike whether or not there is an address to mail names one that
+  // is there either way. `purpose` is what the code is for, which the mail
+  // says: one of the purposes above, a sign-in when none is named. It comes
+  // from the command that calls this one, never from a payload.
+  options: { events, upgrade, identity, purpose = "sign-in" } = {},
   aggregateFn,
   logEventsFn,
   generateRootFn,
@@ -120,20 +146,25 @@ export default async ({
   // payload's. The mail names it and is sent under its name, so it has to be a
   // domain as a browser would write it. Anything else, a quote say, could
   // change who the mail says it is from.
+  if (!Object.hasOwn(mails, purpose))
+    throw deps.badRequestError.message("A challenge has no such purpose.");
+
   const network = context.network || process.env.NETWORK;
   if (deps.domain(network, { fn: (domain) => domainToASCII(domain) == domain }))
     throw deps.badRequestError.message(
       "The session's network has to be a domain."
     );
 
-  // Get the hmac encrypted email.
-  const hmacEmail = await deps.hmacCreate({
-    secret: await deps.secret("email-hmac-key"),
-    message: payload.email,
-  });
-
   await countRequest({
-    hmacEmail,
+    email: identity
+      ? `identity-${hex(identity)}`
+      : `email-${hex(
+          // The HMAC of the email.
+          await deps.hmacCreate({
+            secret: await deps.secret("email-hmac-key"),
+            message: payload.email,
+          })
+        )}`,
     ip,
     aggregateFn,
     logEventsFn,
@@ -173,20 +204,25 @@ export default async ({
 
   // Create a challenge code.
   const code = deps.randomIntOfLength(CODE_LENGTH);
+  const { subject, line } = mails[purpose]({ code, network });
 
   // The mail is not sent here. What to send is saved in the challenge, readable
   // only with the `email/address` key, and the email command sends it because
   // the challenge was saved. So no code is mailed for a challenge that isn't
   // stored.
+  //
+  // A challenge with no email is mailed to nobody, and so nobody is sent its
+  // code: it is counted, made, stored and answered as any other.
   const [hashedCode, delivery] = await Promise.all([
     deps.hash(code.toString()),
-    deps.encrypt({
+    payload.email &&
+      deps.encrypt({
       message: JSON.stringify({
         from: "authenticator",
         to: payload.email,
-        subject: `Your sign-in code for ${network}`,
+        subject,
         message: [
-          `${code} is your code to sign in to ${network}.`,
+          line,
           // Why mail from Blossm is about a network that isn't Blossm's own.
           ...(network != process.env.NETWORK
             ? [`${network} uses Blossm for sign-in.`]
@@ -209,7 +245,7 @@ export default async ({
         action: "issue",
         payload: {
           code: hashedCode,
-          delivery,
+          ...(delivery && { delivery }),
           ...(upgrade && { upgrade }),
           ...(claims && { claims }),
           issued: deps.stringDate(),

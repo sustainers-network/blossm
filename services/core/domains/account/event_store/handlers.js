@@ -23,6 +23,17 @@ export default {
     ...state,
     ...payload,
   }),
+  // An email's claim, on a root worked out from the address: the one account
+  // that has it. Its state is the address's HMAC and that account.
+  "claim-email": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
+  // The address a username account has, written together with its claim.
+  "set-email": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
   // A count of registrations asked for. Its aggregate is keyed by the caller's
   // address, not by an account.
   request: (state, payload) => ({

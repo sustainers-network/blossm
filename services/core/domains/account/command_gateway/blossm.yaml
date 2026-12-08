@@ -14,6 +14,15 @@ commands:
   # POST /set-password: any valid access token, no privilege asked.
   - name: set-password
     privileges: none
+  # POST /add-email: any valid access token, no privilege asked. The command
+  # itself asks for an account in the token.
+  - name: add-email
+    privileges: none
+  # POST /recover-password: any valid access token, no privilege asked. A
+  # session with no account asks here for a forgotten password to be
+  # replaced.
+  - name: recover-password
+    privileges: none
 
 #don't change
 procedure: command-gateway 

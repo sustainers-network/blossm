@@ -1,6 +1,9 @@
 // Someone who creates an account with only a username and a password, and
 // signs in to it again. A username is taken for good, so each run makes a new
-// one.
+// one. They then add an email to it, sign in with that, and replace a
+// forgotten password through it. An address is an account's for good too, so
+// each run adds a new plus-address of the inbox given with --email. Those
+// steps come last: without an inbox, everything before them still runs.
 import { randomBytes } from "node:crypto";
 
 import { start } from "../sign_in.mjs";
@@ -218,5 +221,139 @@ export default async (world) => {
       202
     );
     check(signedIn(body), "the answer does not name the account");
+  });
+
+  // What asking to recover a password is answered, with the challenge's own
+  // root left out: every challenge has one of its own.
+  const recovery = ({ receipt: { challenge }, ...body }) =>
+    JSON.stringify({ ...body, challenge: { ...challenge, root: undefined } });
+  const recover = (who, newPassword) =>
+    who.command("account.core", "recover-password", { username, newPassword });
+  let withoutEmail;
+
+  await step("asks to recover the password of an account with no email, is answered as for any username, and no code answers it", async () => {
+    const lost = actor("username-lost");
+    await start(world, lost);
+    const body = expect(
+      await recover(lost, randomBytes(18).toString("base64url")),
+      202
+    );
+    withoutEmail = recovery(body);
+    check(
+      body.message == "If this account has a recovery email, a code was sent.",
+      `message is ${body.message}`
+    );
+    check(lost.token("challenge"), "no challenge cookie was set");
+    const unknown = expect(
+      await other.command("account.core", "recover-password", {
+        username: `e2e-${randomBytes(6).toString("hex")}`,
+        newPassword: randomBytes(18).toString("base64url"),
+      }),
+      202
+    );
+    check(
+      recovery(unknown) == withoutEmail,
+      "a username nobody has is answered differently"
+    );
+    const { info } = expect(
+      await lost.command("challenge.core", "answer", { code: "000000" }),
+      409
+    );
+    check(info.reason == "wrong", `reason is ${info.reason}`);
+    check(!lost.context().account, "the refusal signed the person in");
+  });
+
+  await step("is refused a new password shorter than 10 characters when recovering", async () => {
+    const { info } = expect(await recover(other, "123456789"), 400);
+    check(info.reason == "password_length", `reason is ${info.reason}`);
+  });
+
+  // A new address each run: one that was added stays that account's.
+  let email;
+  await step("asks to add an email, and is mailed a code", async () => {
+    email = world.emailFor(`username-${randomBytes(4).toString("hex")}`);
+    const { receipt } = expect(
+      await person.command("account.core", "add-email", { email }),
+      202
+    );
+    check(receipt.challenge.root, "no challenge in the receipt");
+    check(person.token("challenge"), "no challenge cookie was set");
+  });
+
+  await step("answers the code, and the address is then the account's", async () => {
+    const code = await world.ask(
+      "Code mailed to the username account's new test address:"
+    );
+    const body = expect(
+      await person.command("challenge.core", "answer", { code }),
+      202
+    );
+    check(!body?.receipt?.account, "the answer named an account");
+    check(
+      person.context().account?.root == first.receipt.account.root,
+      "the session lost its account"
+    );
+    // Asked for again, there is nothing to do.
+    expect(await person.command("account.core", "add-email", { email }), 204);
+  });
+
+  await step("is refused a second address", async () => {
+    const { info } = expect(
+      await person.command("account.core", "add-email", {
+        email: world.emailFor(`username-${randomBytes(4).toString("hex")}`),
+      }),
+      409
+    );
+    check(info.reason == "account-has-email", `reason is ${info.reason}`);
+  });
+
+  await step("signs in to the same account from a new session with a code mailed to that address", async () => {
+    const mailed = actor("username-mailed");
+    await start(world, mailed);
+    const { receipt } = expect(
+      await mailed.command("session.core", "save", { email }),
+      202
+    );
+    check(!receipt.account, "an account was named before the code was answered");
+    const code = await world.ask(
+      "Sign-in code mailed to the username account's test address:"
+    );
+    const { context } = expect(
+      await mailed.command("challenge.core", "answer", { code }),
+      202
+    );
+    check(
+      context.account?.root == first.receipt.account.root &&
+        context.principal?.root == first.context.principal.root,
+      "the code signed in to another account"
+    );
+  });
+
+  await step("recovers the password with a code mailed to that address, answered as before the address was added, and is signed in", async () => {
+    const forgot = actor("username-forgot");
+    await start(world, forgot);
+    const body = expect(
+      await recover(forgot, randomBytes(18).toString("base64url")),
+      202
+    );
+    check(
+      recovery(body) == withoutEmail,
+      "an account with an email is answered differently from one without"
+    );
+    const code = await world.ask(
+      "Recovery code mailed to the username account's test address:"
+    );
+    const { context } = expect(
+      await forgot.command("challenge.core", "answer", { code }),
+      202
+    );
+    check(
+      context.account?.root == first.receipt.account.root,
+      "the code signed in to another account"
+    );
+    check(
+      forgot.context().account?.root == first.receipt.account.root,
+      "the access token does not name the account"
+    );
   });
 };

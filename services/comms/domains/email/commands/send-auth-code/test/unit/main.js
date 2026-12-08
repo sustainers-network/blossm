@@ -172,6 +172,30 @@ describe("Command handler unit tests", () => {
       `"some-network" <${from}@blossm.network>`
     );
   });
+  it("sends nothing for a challenge issued with no delivery, decrypts nothing, and answers a completion that says so", async () => {
+    const { decrypt, createTransport } = stub();
+
+    const result = await main({
+      operation: {
+        ...operation,
+        source: { ...source, payload: { code: "some-hashed-code" } },
+      },
+      context,
+    });
+
+    expect(decrypt).to.not.have.been.called;
+    expect(createTransport).to.not.have.been.called;
+    expect(result).to.deep.equal({
+      events: [
+        {
+          action: "complete",
+          root: id,
+          correctNumber: 0,
+          payload: { source: id, outcome: "no-delivery" },
+        },
+      ],
+    });
+  });
   it("sends nothing for a request, which names no saved issue event", async () => {
     const { decrypt, sendMail } = stub();
 

@@ -42,6 +42,9 @@ const principalRoot = "some-principal-root";
 const principalService = "some-principal-service";
 const principalNetwork = "some-principal-network";
 const accountRoot = "some-root";
+// The root worked out from `some-hmac-email`: SHA-256 of `account.identity`,
+// `email` and the HMAC, shaped as a uuid.
+const emailRoot = "17773176-b16d-4dfa-b70d-52fa1fdee530";
 
 const principalGroupRoot = "some-principal-group-root";
 
@@ -59,9 +62,11 @@ const sessionPrincipalGroupAggregate = {
   network,
 };
 
+// An account registered with an email: it names itself.
 const account = {
   root: accountRoot,
   state: {
+    account: { root: accountRoot, service, network },
     principal: {
       root: principalRoot,
       service: principalService,
@@ -330,6 +335,36 @@ describe("Command handler unit tests", () => {
       },
     });
   });
+  it("signs in to an account stored before accounts named themselves, taking what holds the address as the account", async () => {
+    replace(deps, "secret", fake.returns(hmacSecret));
+    replace(deps, "hmacCreate", fake.returns(hmacEmail));
+    // No `account` in its state, and a root not worked out from the address.
+    const { account: _, ...state } = account.state;
+    const old = { root: "some-old-account-root", state };
+    const aggregateFake = fake.returns({ state: principalAggregate });
+    const commandFnFake = fake.returns({
+      body: { _tokens, receipt: { challenge } },
+      statusCode,
+    });
+
+    const result = await main({
+      payload,
+      context: {},
+      commandFn: commandFnFake,
+      aggregateFn: aggregateFake,
+      queryAggregatesFn: fake.returns([old]),
+    });
+
+    expect(result.statusCode).to.equal(statusCode);
+    // Only the account's principal is read: the account is what was found.
+    expect(aggregateFake).to.have.been.calledOnceWith(principalRoot, {
+      domain: "principal",
+    });
+    const { options } = commandFnFake.firstCall.args[0];
+    expect(options.events).to.deep.equal([]);
+    expect(options.upgrade.account.root).to.equal("some-old-account-root");
+    expect(options.upgrade.principal.root).to.equal(principalRoot);
+  });
   it("should return successfully if account is found and there are no new roles to add", async () => {
     const secretFake = fake.returns(hmacSecret);
     replace(deps, "secret", secretFake);
@@ -571,14 +606,11 @@ describe("Command handler unit tests", () => {
   it("should return successfully if account not found with no principal in the context", async () => {
     const queryAggregatesFnFake = fake.returns([]);
 
-    const accountRoot = "some-new-account-root";
+    const accountRoot = emailRoot;
     const principalRoot = "some-new-principal-root";
 
-    const generateRootFake = stub()
-      .onFirstCall()
-      .returns(accountRoot)
-      .onSecondCall()
-      .returns(principalRoot);
+    // Only the new principal's root is made up: the account's is worked out.
+    const generateRootFake = fake.returns(principalRoot);
 
     const secretFake = fake.returns(hmacSecret);
     replace(deps, "secret", secretFake);
@@ -656,9 +688,12 @@ describe("Command handler unit tests", () => {
             domain: "account",
             service,
             root: accountRoot,
+            // Numbered, so a second sign-up for the address is refused.
+            correctNumber: 0,
             payload: {
               emailHmac: hmacEmail,
               emailEncrypted,
+              account: { root: accountRoot, service, network },
               principal: { root: principalRoot, service, network },
             },
           },
@@ -698,13 +733,14 @@ describe("Command handler unit tests", () => {
         ],
       },
     });
+    expect(generateRootFake).to.have.been.calledOnce;
   });
   it("should return successfully if account not found with principal in context", async () => {
     const queryAggregatesFnFake = fake.returns([]);
 
-    const accountRoot = "some-new-account-root";
+    const accountRoot = emailRoot;
 
-    const generateRootFake = fake.returns(accountRoot);
+    const generateRootFake = fake();
 
     const aggregateFnFake = stub()
       .onFirstCall()
@@ -791,9 +827,11 @@ describe("Command handler unit tests", () => {
             domain: "account",
             service,
             root: accountRoot,
+            correctNumber: 0,
             payload: {
               emailHmac: hmacEmail,
               emailEncrypted,
+              account: { root: accountRoot, service, network },
               principal: {
                 root: contextPrincipalRoot,
                 service: contextPrincipalService,
@@ -838,32 +876,86 @@ describe("Command handler unit tests", () => {
       },
     });
   });
-  it("answers the session's own account's email as any other, with a challenge that carries nothing and gives the session the account it has", async () => {
+  it("answers a session that has an account alike for every address, with a challenge that carries nothing and gives the session the account it has, and looks no address up", async () => {
+    replace(deps, "secret", fake.returns(hmacSecret));
+    replace(deps, "hmacCreate", fake.returns(hmacEmail));
+    const queryAggregatesFnFake = fake();
+    // The session's principal is an account's.
+    const aggregateFnFake = fake.returns({
+      ...sessionPrincipalAggregate,
+      state: {
+        ...sessionPrincipalAggregate.state,
+        subject: { root: accountRoot, domain: "account", service, network },
+      },
+    });
+
+    const sent = [];
+    for (const address of [email, "some-other-email"]) {
+      const commandFnFake = fake.returns({
+        body: { _tokens, receipt: { challenge } },
+        statusCode,
+      });
+      const result = await main({
+        payload: { email: address },
+        context,
+        commandFn: commandFnFake,
+        aggregateFn: aggregateFnFake,
+        queryAggregatesFn: queryAggregatesFnFake,
+      });
+
+      // What a new address is answered.
+      expect(result).to.deep.equal({
+        response: { receipt: { challenge } },
+        statusCode,
+        tokens: _tokens,
+      });
+      expect(commandFnFake).to.have.been.calledOnceWith({
+        name: "issue",
+        domain: "challenge",
+        payload: { email: address },
+        options: {
+          // No roles are handed over, and no account is registered.
+          events: [],
+          upgrade: { account: { root: accountRoot, service, network } },
+        },
+      });
+      sent.push(commandFnFake.firstCall.args[0].options);
+    }
+
+    assert.deepEqual(sent[0], sent[1]);
+    expect(queryAggregatesFnFake).to.not.have.been.called;
+  });
+  it("signs in to the username account an email was added to, found by the email's claim", async () => {
+    replace(deps, "secret", fake.returns(hmacSecret));
+    replace(deps, "hmacCreate", fake.returns(hmacEmail));
+    const usernameAccount = {
+      root: "some-username-account-root",
+      state: {
+        username: "some-username",
+        account: { root: "some-username-account-root", service, network },
+        principal: account.state.principal,
+        emailEncrypted,
+        emailClaim: { root: emailRoot, service, network },
+      },
+    };
+    // The claim holds the HMAC and the account, and no principal.
     const queryAggregatesFnFake = fake.returns([
       {
-        root: accountRoot,
-        state: {
-          principal: {
-            root: contextPrincipalRoot,
-            service: contextPrincipalService,
-            network: contextPrincipalNetwork,
-          },
-        },
+        root: emailRoot,
+        state: { emailHmac: hmacEmail, account: usernameAccount.state.account },
       },
     ]);
-
-
-    const secretFake = fake.returns(hmacSecret);
-    replace(deps, "secret", secretFake);
-
-    const hmacCreateFake = fake.returns(hmacEmail);
-    replace(deps, "hmacCreate", hmacCreateFake);
-
+    const aggregateFnFake = fake(async (root, { domain }) =>
+      domain == "account"
+        ? usernameAccount
+        : root == contextPrincipalRoot
+        ? sessionPrincipalAggregate
+        : principalAggregate
+    );
     const commandFnFake = fake.returns({
       body: { _tokens, receipt: { challenge } },
       statusCode,
     });
-    const aggregateFnFake = fake();
 
     const result = await main({
       payload,
@@ -873,68 +965,28 @@ describe("Command handler unit tests", () => {
       queryAggregatesFn: queryAggregatesFnFake,
     });
 
-    // What a new address and another account's are answered.
+    // What any other address is answered.
     expect(result).to.deep.equal({
       response: { receipt: { challenge } },
       statusCode,
       tokens: _tokens,
     });
-    expect(commandFnFake).to.have.been.calledOnceWith({
-      name: "issue",
-      domain: "challenge",
-      payload: { email },
-      options: {
-        // No roles are handed from the principal to itself.
-        events: [],
-        upgrade: { account: { root: accountRoot, service, network } },
-      },
+    expect(aggregateFnFake).to.have.been.calledWith(usernameAccount.root, {
+      domain: "account",
     });
-    expect(aggregateFnFake).to.not.have.been.called;
-  });
-  it("should throw correctly if the session is saved to a different account", async () => {
-    const queryAggregatesFnFake = stub()
-      .onFirstCall()
-      .returns([
-        {
-          state: {
-            principal: {
-              root: "some-random-root",
-              service: "some-random-service",
-              network: "some-random-network",
-            },
-          },
-        },
-      ])
-      .onSecondCall()
-      .returns(["something"]);
-
-    const aggregateFnFake = fake.returns({
-      state: {
-        subject: "some-subject"
-      }
+    const { upgrade, events } = commandFnFake.firstCall.args[0].options;
+    assert.deepEqual(upgrade, {
+      account: { root: usernameAccount.root, service, network },
+      principal: account.state.principal,
     });
-
-
-    const secretFake = fake.returns(hmacSecret);
-    replace(deps, "secret", secretFake);
-
-    const hmacCreateFake = fake.returns(hmacEmail);
-    replace(deps, "hmacCreate", hmacCreateFake);
-
-    try {
-      await main({
-        payload,
-        context,
-        aggregateFn: aggregateFnFake,
-        queryAggregatesFn: queryAggregatesFnFake,
-      });
-      //shouldn't get called
-      expect(2).to.equal(3);
-    } catch (e) {
-      expect(e.message).to.equal(
-        "The session already belongs to a different subject."
-      );
-    }
+    // The merge a sign-in to an account registered with the email carries.
+    assert.deepEqual(
+      events.map(({ action, root }) => [action, root]),
+      [
+        ["add-roles", principalRoot],
+        ["remove-roles", contextPrincipalRoot],
+      ]
+    );
   });
   it("should throw correctly", async () => {
     const errorMessage = "some-error";
@@ -951,7 +1003,7 @@ describe("Command handler unit tests", () => {
     try {
       await main({
         payload,
-        context,
+        context: {},
         queryAggregatesFn: queryAggregatesFnFake,
       });
       //shouldn't get called
@@ -1033,7 +1085,11 @@ describe("Command handler unit tests", () => {
       const registered = {
         ...account,
         root: usernameRoot,
-        state: { ...account.state, outcome: "registered" },
+        state: {
+          ...account.state,
+          account: { root: usernameRoot, service, network },
+          outcome: "registered",
+        },
       };
       const answer = { body: { _tokens, receipt: {}, context: {} }, statusCode: 202 };
       // What the password command is sent when the stores hold these.

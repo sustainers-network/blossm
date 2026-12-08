@@ -88,8 +88,10 @@ testing:
     - domain: principal
       procedure: event-store
       service: core
-    # The account store, searched for an account with the email and written to
-    # for a new one, and read for the account a username has.
+    # The account store, searched for what has the email (an account, or the
+    # claim of a username account it was added to), and read for the account
+    # a claim names and for the account a username has. A new account is
+    # written to it when the code is answered, by `challenge.answer`.
     - domain: account
       procedure: event-store
       service: core
@@ -141,32 +143,69 @@ testing:
     - payload: {}
       code: 400
 
-    # 1. The email of the account the session already has: 202 with a
-    # challenge, as any other address is answered.
+    # 1. From a session that has an account, the email of that account: 202
+    # with a challenge, as any other address is answered.
     - pre:
-        # Make sure there is an account registered.
+        # An account registered with the email, on its own root.
         - domain: account
           service: core
           root: some-other-account-root
           action: register
           payload:
-            emailHmac: 
-              type: hmac 
+            emailHmac:
+              type: hmac
               secretKey: email-hmac-key
               message: some-other@accountemail.com
+            account:
+              root: some-other-account-root
+              service: core
+              network: local.network
             principal:
-              root: some-principal-root
-              service: some-service
-              network: some.network
+              root: some-signed-in-principal-root
+              service: core
+              network: local.network
+        # Its principal, which says whose it is.
+        - domain: principal
+          service: core
+          root: some-signed-in-principal-root
+          action: set-subject
+          payload:
+            subject:
+              domain: account
+              root: some-other-account-root
+              service: core
+              network: local.network
       # Send the account's email.
       payload:
         email: some-other@accountemail.com
       context:
-        # Send from the principal that is already associated with the account.
+        # Send from the principal that is the account's.
         principal:
-          root: some-principal-root
-          service: some-service
-          network: some.network
+          root: some-signed-in-principal-root
+          service: core
+          network: local.network
+      response:
+        receipt:
+          challenge:
+            root:
+            service:
+            network:
+      tokens:
+        - network:
+          type: challenge
+          value:
+      code: 202
+
+    # The same session sends an address nobody has: 202 with a challenge, the
+    # same answer. Nothing is registered for it and the session keeps its
+    # account: an account is given an address by `account.add-email`.
+    - payload:
+        email: nobodys@email.com
+      context:
+        principal:
+          root: some-signed-in-principal-root
+          service: core
+          network: local.network
       response:
         receipt:
           challenge:
@@ -216,31 +255,9 @@ testing:
           type: challenge
           value:
 
-    # 4. Returns 400 if the session's principal is already associated with another subject.
-    - pre:
-        # Make sure there is an account registered.
-        - domain: principal 
-          service: core
-          root: some-used-principal
-          action: set-subject
-          payload:
-            subject:
-              domain: account
-              root: some-subject-root
-              service: some-subject-service
-              network: some-subject-network
-      payload:
-        email: brand-new@email.com
-      context:
-        # Make the request from a principal that is already associated with another account.
-        principal:
-          root: some-used-principal
-          service: core
-          network: local.network
-      code: 400
-
-    # 5. Return successfully if saving a new email with a context that has
-    # a principal that doesn't yet belong to an account.
+    # 3. Returns successfully for the email of an account, from a context whose
+    # principal doesn't yet belong to an account: its roles are to be handed to
+    # the account's principal.
     - pre:
         # Add a role to the principal.
         - domain: principal
@@ -294,7 +311,8 @@ testing:
                   domain: group
                   service: core
                   network: local.network
-        # Make an account for one of the principals.
+        # Make an account for one of the principals. It names itself, as an
+        # account registered with an email does.
         - domain: account
           service: core
           root: yet-another-account-root
@@ -304,6 +322,10 @@ testing:
               type: hmac 
               secretKey: email-hmac-key
               message: yet-another@accountemail.com
+            account:
+              root: yet-another-account-root
+              service: core
+              network: local.network
             principal:
               root: some-principal-root
               service: some-service
@@ -330,45 +352,6 @@ testing:
           type: challenge
           value:
       code: 202
-
-    # 6. Should return 400 if the principal in the context belongs to a different account.
-    - pre:
-        # Add a role to another principal.
-        - domain: principal
-          service: core
-          root: some-other-principal-root_1
-          action: set-subject
-          payload:
-            subject:
-              root: some-other-role-subject-root
-              domain: some-domain
-              service: some-service
-              network: some.network
-        # Make an account for the first principal.
-        - domain: account
-          service: core
-          root: yet-another-account-root_1
-          action: register
-          payload:
-            emailHmac: 
-              type: hmac 
-              secretKey: email-hmac-key
-              message: yet-another@account-id1.com
-            principal:
-              root: some-principal-root_1
-              service: core
-              network: local.network
-      # Send the account's email.
-      payload:
-        email: yet-another@account-id1.com
-      
-      # Make the request from the other principal associated with another account.
-      context:
-        principal:
-          root: some-other-principal-root_1
-          service: core
-          network: local.network
-      code: 400
 
     # A username and its right password: 202, with a receipt naming the
     # account, the session's new context and an access token. No challenge:
@@ -522,6 +505,45 @@ testing:
         aud: some-aud
         exp: 9999-12-31T00:00:00.000Z
       code: 400
+
+    # An email that was added to that username's account, from a session with
+    # no principal: 202 with a challenge and nothing else, as every address is
+    # answered. The address is found by its claim, which names the account.
+    - pre:
+        # The claim of the address, as `challenge.answer` writes it once the
+        # address's code is answered.
+        - domain: account
+          service: core
+          root: some-email-claim-root
+          action: claim-email
+          payload:
+            emailHmac:
+              type: hmac
+              secretKey: email-hmac-key
+              message: added@accountemail.com
+            account:
+              root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+              service: core
+              network: local.network
+      payload:
+        email: added@accountemail.com
+      context:
+        network: some.network
+        session:
+          root: some-other-signing-session-root
+          service: some-session-service
+          network: some.session-network
+      response:
+        receipt:
+          challenge:
+            root:
+            service:
+            network:
+      tokens:
+        - network:
+          type: challenge
+          value:
+      code: 202
 
 #don't change
 procedure: command

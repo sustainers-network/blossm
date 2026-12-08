@@ -49,6 +49,18 @@ testing:
       context:
         network: some.network
       code: 204
+    # An issued challenge with no delivery, as one for nobody's address is
+    # stored: 204 once `complete` is stored in comms.email. Nothing is mailed.
+    - event:
+        action: issue
+        domain: challenge
+        service: core
+      root: some-undelivered-challenge-root
+      payload:
+        code: some-hashed-code
+      context:
+        network: some.network
+      code: 204
 
 #don't change
 procedure: command

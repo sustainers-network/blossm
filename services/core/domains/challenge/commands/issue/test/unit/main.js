@@ -575,6 +575,76 @@ describe("Command handler unit tests", () => {
     expect(encryptFake).to.have.been.calledOnceWith(otherNetworkEnvelope);
     expect(result.tokens[0].network).to.equal("some.context.network");
   });
+  // What a code's mail says it is for, by the purpose its caller names, for
+  // this service's own network and for another: every character of it.
+  const dontShare =
+    "If you didn't ask for this code, ignore this email and don't share the code.";
+  for (const [purpose, subject, line] of [
+    [
+      "sign-in",
+      "Your sign-in code for <network>",
+      "123 is your code to sign in to <network>.",
+    ],
+    [
+      "recover-password",
+      "Your password reset code for <network>",
+      "123 is your code to replace the password of your account on <network>.",
+    ],
+    [
+      "add-email",
+      "Your code to add this email to an account on <network>",
+      "123 is your code to make this email address the recovery and sign-in address of an account on <network>.",
+    ],
+  ])
+    it(`mails what a code for ${purpose} does, for its own network and for another`, async () => {
+      for (const [network, sent] of [
+        ["some.network", context],
+        ["some.context.network", { ...context, network: "some.context.network" }],
+      ]) {
+        const { encryptFake } = await issue({
+          context: sent,
+          options: { purpose },
+        });
+
+        expect(encryptFake).to.have.been.calledOnceWith(
+          mail({
+            subject: subject.replace("<network>", network),
+            message: [
+              line.replace("<network>", network),
+              ...(network == "some.network"
+                ? []
+                : [`${network} uses Blossm for sign-in.`]),
+              dontShare,
+            ].join("\n\n"),
+          })
+        );
+        restore();
+      }
+    });
+  it("mails a sign-in's words when no purpose is named, as before purposes", async () => {
+    const { encryptFake } = await issue({ context, options: {} });
+
+    expect(encryptFake).to.have.been.calledOnceWith(envelope);
+  });
+  it("refuses a purpose it has no mail for with 400, before anything is counted or encrypted, and takes none from the payload", async () => {
+    for (const purpose of ["some-purpose", "constructor", "toString", ""]) {
+      const { error, encryptFake, logEventsFn } = await issue({
+        context,
+        options: { purpose },
+      });
+
+      expect(error.statusCode, purpose).to.equal(400);
+      expect(logEventsFn).to.not.have.been.called;
+      expect(encryptFake).to.not.have.been.called;
+      restore();
+    }
+    // A purpose in the payload is not one: the mail is a sign-in's.
+    const { encryptFake } = await issue({
+      payload: { ...payload, purpose: "recover-password" },
+      context,
+    });
+    expect(encryptFake).to.have.been.calledOnceWith(envelope);
+  });
   it("names its own network when the payload sends another and the context has none", async () => {
     const { encryptFake } = await issue({
       payload: { ...payload, network: "some.payload.network" },
@@ -603,6 +673,57 @@ describe("Command handler unit tests", () => {
       expect(encryptFake).to.not.have.been.called;
       restore();
     }
+  });
+  // A challenge counted against an identity its caller names.
+  const identity = "some-identity";
+  const identityRoot = `identity-${Buffer.from(identity).toString("hex")}`;
+  const counted = (logEventsFn) =>
+    logEventsFn.firstCall.args[0].map(({ root, action }) => ({ root, action }));
+  it("issues a challenge with no email as any other, counted against the identity its caller names, and has nothing to mail", async () => {
+    const logEventsFn = fake();
+    const { result: withEmail } = await issue({ context, claims });
+    restore();
+    const { result, encryptFake } = await issue({
+      payload: {},
+      context,
+      claims,
+      options: { identity },
+      logEventsFn,
+    });
+
+    expect(counted(logEventsFn)).to.deep.equal([
+      { root: identityRoot, action: "request" },
+    ]);
+    // No address is read, so no HMAC is made and nothing is encrypted.
+    expect(deps.hmacCreate).to.not.have.been.called;
+    expect(encryptFake).to.not.have.been.called;
+    const [{ payload: issued }] = result.events;
+    expect(issued).to.not.have.property("delivery");
+    expect(issued.code).to.equal(hashedCode);
+    // What is answered is what an email is answered.
+    expect(result.response).to.deep.equal(withEmail.response);
+    expect(result.tokens).to.deep.equal(withEmail.tokens);
+  });
+  it("counts an email's challenge against the identity its caller names, and not against the email", async () => {
+    const logEventsFn = fake();
+    const { result, encryptFake } = await issue({
+      context,
+      ip: "203.0.113.7",
+      options: { identity },
+      logEventsFn,
+    });
+
+    expect(counted(logEventsFn)).to.deep.equal([
+      {
+        root: `${identityRoot}-from-${Buffer.from("203.0.113.7").toString("hex")}`,
+        action: "request",
+      },
+      { root: identityRoot, action: "request" },
+    ]);
+    expect(deps.hmacCreate).to.not.have.been.called;
+    // It is mailed all the same.
+    expect(encryptFake).to.have.been.calledOnce;
+    expect(result.events[0].payload.delivery).to.equal(delivery);
   });
   describe("request limit", () => {
     const upgrade = { some: "upgrade" };

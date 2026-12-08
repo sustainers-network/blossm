@@ -3,10 +3,15 @@
 // Every test holds both runs at a point after their reads and before a
 // write, so that neither can see what the other is about to store.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { hash } from "@blossm/crypt";
+import { compare, hash } from "@blossm/crypt";
 import runtime, { rendezvous } from "../runtime.mjs";
 import access from "../../services/core/domains/session/commands/access/deps.js";
+import issue from "../../services/core/domains/challenge/commands/issue/deps.js";
+import save from "../../services/core/domains/session/commands/save/deps.js";
+import adding from "../../services/core/domains/account/commands/add-email/deps.js";
+import recovering from "../../services/core/domains/account/commands/recover-password/deps.js";
 
 // `session.access` is run for real, so that it refuses what it would refuse.
 // Signing needs a key: the token it makes here is a fixed text.
@@ -14,6 +19,26 @@ Object.assign(access, {
   signer: async () => ({}),
   createJwt: async () => "some-signed-token",
 });
+
+// The commands that read an address are run for real too. Each needs a key
+// or a secret: here an HMAC is a hash of the address, and what is encrypted
+// is its base64, so that no store holds an address as it was sent and what
+// was encrypted can be read back. Every challenge has one code.
+const code = "some-mailed-code";
+const keys = {
+  secret: async () => "some-secret",
+  hmacCreate: async ({ message }) =>
+    createHash("sha256").update(message).digest("hex"),
+  encrypt: async ({ message }) => Buffer.from(message).toString("base64"),
+  decrypt: async ({ message }) => Buffer.from(message, "base64").toString(),
+};
+Object.assign(issue, {
+  ...keys,
+  signer: async () => ({}),
+  createJwt: async () => "some-challenge-token",
+  randomIntOfLength: () => code,
+});
+for (const deps of [save, adding, recovering]) Object.assign(deps, keys);
 
 const network = "local.network";
 const core = "services/core/domains";
@@ -38,9 +63,12 @@ const start = async () => {
       `${core}/session/commands/save`,
       `${core}/scene/commands/register`,
       `${core}/scene/commands/delete`,
+      `${core}/challenge/commands/issue`,
       `${core}/challenge/commands/answer`,
       `${core}/challenge/commands/password`,
       `${core}/account/commands/register`,
+      `${core}/account/commands/add-email`,
+      `${core}/account/commands/recover-password`,
       `${system}/node/commands/register`,
       `${system}/node/commands/verify`,
       `${system}/key/commands/create`,
@@ -1361,4 +1389,528 @@ test("session.save with a password after a stale merge, sent twice so that the s
     proofActions(r).filter((action) => action == "authenticate").length,
     2
   );
+});
+
+// Emails. A session is saved to one, an account is given one, and a password
+// is replaced through one, each by a code that `challenge.issue` makes and
+// `challenge.answer` takes. Both are run for real, with the stand-ins for
+// keys above.
+const address = "some@email.com";
+const saveEmail = (r, from = context, email = address) =>
+  r.request("save.session.core", { payload: { email }, context: from, claims });
+// The answer to the challenge a reply names, from the session it was made for.
+const answerTo = (r, reply, from = context, sent = code) =>
+  r.request("answer.challenge.core", {
+    payload: { code: sent },
+    context: { ...from, challenge: reply.body.receipt.challenge },
+    claims,
+  });
+const accountEvents = (r, action) =>
+  r
+    .store("core.account")
+    .events()
+    .filter(({ headers }) => headers.action == action);
+// How each answer's work ended, in the order it was stored.
+const outcomes = (r) =>
+  r
+    .store("core.challenge")
+    .events()
+    .filter(({ headers }) => headers.action == "complete")
+    .map(({ payload }) => payload.outcome);
+const done = (notices) =>
+  assert.deepEqual(
+    statuses(notices),
+    notices.map(() => 204)
+  );
+// No store holds the address, a code or a password as it was sent.
+const nothingPlain = (r, ...secrets) => {
+  const stored = JSON.stringify(
+    ["account", "challenge", "principal", "session"].map((domain) =>
+      r.store(`core.${domain}`).events()
+    )
+  );
+  for (const secret of [address, code, ...secrets])
+    assert(!stored.includes(secret), "something is stored as it was sent");
+};
+
+test("two sessions sign up with one new email and both codes are answered at one moment: one account is registered, one session is given it, and the other is told to ask again and then signs in to it", async () => {
+  const r = await start();
+  await r.store("core.session").seed([{ root: other.root, action: "start" }]);
+  const second = { ...context, session: other };
+  const saved = [await saveEmail(r), await saveEmail(r, second)];
+  assert.deepEqual(statuses(saved), [202, 202]);
+  // Neither says anything of the address, and neither has registered it.
+  assert.deepEqual(Object.keys(saved[0].body), Object.keys(saved[1].body));
+  assert.deepEqual(accountEvents(r, "register"), []);
+  // Both answers' requests and both their notices get to the account
+  // store before any of the four has written.
+  r.store("core.account").before.transaction = rendezvous(4);
+
+  const answered = await Promise.all([
+    answerTo(r, saved[0]),
+    answerTo(r, saved[1], second),
+  ]);
+  done(await r.settled());
+
+  assert.deepEqual(statuses(answered).sort(), [202, 409]);
+  const [registered] = accountEvents(r, "register");
+  assert.equal(accountEvents(r, "register").length, 1);
+  assert.equal(registered.headers.number, 0);
+  assert.deepEqual(outcomes(r).sort(), ["completed", "identity-taken"]);
+  // Only the winner's principal was made the account's, and only its
+  // session was given the account.
+  assert.deepEqual(actions(r, "core.principal"), ["add-roles", "set-subject"]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "start", "upgrade"]);
+  const won = answered.findIndex(({ statusCode }) => statusCode == 202);
+  const account = { root: registered.headers.root, service: "core", network };
+  assert.deepEqual(answered[won].body.context.account, account);
+  assert.deepEqual(answered[1 - won].error.toJSON().info, {
+    reason: "email-unavailable",
+  });
+
+  // The other asks for a new code, and is signed in to the one account.
+  const loser = won ? context : second;
+  const again = await answerTo(r, await saveEmail(r, loser), loser);
+  done(await r.settled());
+
+  assert.equal(again.statusCode, 202);
+  assert.deepEqual(again.body.context.account, account);
+  assert.equal(accountEvents(r, "register").length, 1);
+  nothingPlain(r);
+});
+
+// A second username account, held by the other session.
+const otherAccount = { root: "some-other-account-root", service: "core", network };
+const otherPrincipal = { ...principal, root: "some-other-principal-root" };
+const alsoRegistered = (r) =>
+  r.store("core.account").seed([
+    {
+      root: otherAccount.root,
+      action: "register-username",
+      payload: {
+        username: "some-other-username",
+        password: hashed,
+        account: otherAccount,
+        principal: otherPrincipal,
+        initiator: "some-other-session-hash",
+      },
+    },
+    {
+      root: otherAccount.root,
+      action: "complete",
+      payload: { source: "some-other-register-event-hash", outcome: "registered" },
+    },
+  ]);
+const mine = { ...context, account: usernameAccount, principal };
+const theirs = {
+  ...context,
+  session: other,
+  account: otherAccount,
+  principal: otherPrincipal,
+};
+const addEmail = (r, from = mine, email = address) =>
+  r.request("add-email.account.core", { payload: { email }, context: from, claims });
+const emailOf = async (r, account) =>
+  (await r.store("core.account").aggregate(account.root)).state.emailClaim;
+
+test("account.add-email: nothing is the account's until the code is answered, and the request and the notice of the answer then write the claim and the address once", async () => {
+  const r = await start();
+  await registered(r);
+  const asked = await addEmail(r);
+  assert.equal(asked.statusCode, 202);
+  assert.deepEqual(Object.keys(asked.body).sort(), ["_tokens", "receipt"]);
+  assert.deepEqual(accountActions(r), ["register-username", "complete"]);
+  // The mail says what the code does.
+  const [{ payload: issued }] = r
+    .store("core.challenge")
+    .events()
+    .filter(({ headers }) => headers.action == "issue");
+  assert.equal(
+    JSON.parse(Buffer.from(issued.delivery, "base64").toString()).subject,
+    `Your code to add this email to an account on ${network}`
+  );
+  r.store("core.account").before.transaction = rendezvous(2);
+
+  const reply = await answerTo(r, asked, mine);
+  const notices = await r.settled();
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(statuses(notices), [204]);
+  assert.deepEqual(accountActions(r), [
+    "register-username",
+    "complete",
+    "claim-email",
+    "set-email",
+  ]);
+  const [claim] = accountEvents(r, "claim-email");
+  assert.equal(claim.headers.number, 0);
+  assert.deepEqual(claim.payload.account, usernameAccount);
+  assert.equal((await emailOf(r, usernameAccount)).root, claim.headers.root);
+  // The session had the account already: it is given nothing.
+  assert.deepEqual(actions(r, "core.session"), ["start", "start"]);
+  // Asked for again, it is the account's already.
+  assert.equal((await addEmail(r)).statusCode, 204);
+  nothingPlain(r);
+});
+
+test("account.add-email: two accounts answer for one address at one moment, and one is given it while the other is refused with neither event written", async () => {
+  const r = await start();
+  await registered(r);
+  await alsoRegistered(r);
+  const asked = [await addEmail(r, mine), await addEmail(r, theirs)];
+  assert.deepEqual(statuses(asked), [202, 202]);
+  // Both answers' requests and both their notices get to the account
+  // store before any of the four has written.
+  r.store("core.account").before.transaction = rendezvous(4);
+
+  const answered = await Promise.all([
+    answerTo(r, asked[0], mine),
+    answerTo(r, asked[1], theirs),
+  ]);
+  done(await r.settled());
+
+  assert.deepEqual(statuses(answered).sort(), [202, 409]);
+  assert.deepEqual(outcomes(r).sort(), ["completed", "identity-taken"]);
+  assert.equal(accountEvents(r, "claim-email").length, 1);
+  assert.equal(accountEvents(r, "set-email").length, 1);
+  const won = answered.findIndex(({ statusCode }) => statusCode == 202);
+  const [winner, loser] = won ? [theirs, mine] : [mine, theirs];
+  assert.deepEqual(answered[1 - won].error.toJSON().info, {
+    reason: "email-unavailable",
+  });
+  assert(!JSON.stringify(answered[1 - won].error).includes(address));
+  assert.deepEqual(
+    accountEvents(r, "claim-email")[0].payload.account,
+    winner.account
+  );
+  assert.equal(await emailOf(r, loser.account), undefined);
+
+  // Asked again, the loser is answered the same each time, and afterwards
+  // the request itself is refused.
+  const again = await answerTo(r, asked[1 - won], loser);
+  assert.deepEqual(again.error.toJSON().info, { reason: "email-unavailable" });
+  const later = await addEmail(r, loser);
+  assert.equal(later.statusCode, 409);
+  assert.deepEqual(later.error.toJSON().info, { reason: "email-unavailable" });
+  assert.equal((await addEmail(r, winner)).statusCode, 204);
+});
+
+test("account.add-email: two addresses are answered for one account at one moment, and the account is given one while the other stays free", async () => {
+  const r = await start();
+  await registered(r);
+  const asked = [
+    await addEmail(r, mine),
+    await addEmail(r, mine, "some-other@email.com"),
+  ];
+  assert.deepEqual(statuses(asked), [202, 202]);
+  // Both answers' requests and both their notices get to the account
+  // store before any of the four has written.
+  r.store("core.account").before.transaction = rendezvous(4);
+
+  const answered = await Promise.all(asked.map((reply) => answerTo(r, reply, mine)));
+  done(await r.settled());
+
+  assert.deepEqual(statuses(answered).sort(), [202, 409]);
+  assert.deepEqual(outcomes(r).sort(), ["completed", "stale-account"]);
+  const lost = answered.find(({ statusCode }) => statusCode == 409);
+  assert.deepEqual(lost.error.toJSON().info, { reason: "stale-account" });
+  // One address is the account's, and the other is nobody's: neither of the
+  // loser's events was written.
+  assert.equal(accountEvents(r, "claim-email").length, 1);
+  assert.equal(accountEvents(r, "set-email").length, 1);
+  assert.equal(
+    (await emailOf(r, usernameAccount)).root,
+    accountEvents(r, "claim-email")[0].headers.root
+  );
+  // The account keeps the one it has.
+  const both = await Promise.all([
+    addEmail(r, mine),
+    addEmail(r, mine, "some-other@email.com"),
+  ]);
+  assert.deepEqual(statuses(both).sort(), [204, 409]);
+});
+
+test("an email added to a username account signs a session in to that account, where before it would have registered an account of its own", async () => {
+  const r = await start();
+  await registered(r);
+  // A registered account's principal has its first role.
+  await r.store("core.principal").seed([
+    {
+      root: principal.root,
+      action: "add-roles",
+      payload: { roles: [{ id: "AccountAdmin", subject: usernameAccount }] },
+    },
+  ]);
+  // Before: the address is nobody's, so its challenge carries a new account.
+  const before = await saveEmail(r);
+  const carried = (reply) =>
+    r
+      .store("core.challenge")
+      .events()
+      .find(({ headers }) => headers.root == reply.body.receipt.challenge.root)
+      .payload;
+  assert.deepEqual(
+    carried(before).events.map(({ action }) => action),
+    ["register", "add-roles", "set-subject"]
+  );
+
+  const asked = await addEmail(r, { ...mine, session: other });
+  await answerTo(r, asked, { ...mine, session: other });
+  await r.settled();
+
+  // After: the same request is answered the same, and its challenge gives
+  // the session the username's account.
+  const after = await saveEmail(r);
+  assert.equal(after.statusCode, before.statusCode);
+  assert.deepEqual(Object.keys(after.body), Object.keys(before.body));
+  assert.deepEqual(carried(after).upgrade, { account: usernameAccount, principal });
+  const reply = await answerTo(r, after);
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, {
+    ...signedIn,
+    challenge: after.body.receipt.challenge,
+  });
+  assert.deepEqual((await held(r)).account, usernameAccount);
+
+  // The challenge from before is now out of date: the address has an
+  // account, so the one it carried is refused and nothing is registered.
+  const late = await answerTo(r, before);
+  done(await r.settled());
+  assert.deepEqual(late.error.toJSON().info, { reason: "email-unavailable" });
+  assert.deepEqual(accountEvents(r, "register"), []);
+});
+
+test("an email account stored before accounts named themselves, on a root not worked out from its address: a code signs in to it, and the address is no other account's to add or to register", async () => {
+  const r = await start();
+  await registered(r);
+  const old = { ...usernameAccount, root: "some-old-email-account-root" };
+  const oldPrincipal = { ...principal, root: "some-old-principal-root" };
+  await r.store("core.account").seed([
+    {
+      root: old.root,
+      action: "register",
+      payload: {
+        emailHmac: await keys.hmacCreate({ message: address }),
+        emailEncrypted: await keys.encrypt({ message: address }),
+        principal: oldPrincipal,
+      },
+    },
+  ]);
+  await r.store("core.principal").seed([
+    {
+      root: oldPrincipal.root,
+      action: "add-roles",
+      payload: { roles: [{ id: "AccountAdmin", subject: old }] },
+    },
+  ]);
+
+  const saved = await saveEmail(r);
+  assert.equal(saved.statusCode, 202);
+  const reply = await answerTo(r, saved);
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context.account, old);
+  assert.deepEqual(reply.body.context.principal, oldPrincipal);
+
+  // The index finds the old account before anything is carried for the
+  // root worked out from the address, so nothing is ever written there.
+  const asked = await addEmail(r, { ...mine, session: other });
+  assert.equal(asked.statusCode, 409);
+  assert.deepEqual(asked.error.toJSON().info, { reason: "email-unavailable" });
+  assert.deepEqual(accountEvents(r, "claim-email"), []);
+  assert.equal(accountEvents(r, "register").length, 1);
+});
+
+test("account.add-email: an account that asks about addresses is answered five times in fifteen minutes, sent at one moment or not, and then refused the same whatever the address", async () => {
+  const r = await start();
+  await registered(r);
+  await alsoRegistered(r);
+  await answerTo(r, await addEmail(r, theirs), theirs);
+  await r.settled();
+  const free = "some-free@email.com";
+  // From an address of its own, so that it is counted apart from the other
+  // account's request above.
+  const probe = (r, from, email) =>
+    r.request("add-email.account.core", {
+      payload: { email },
+      context: from,
+      claims,
+      ip: "203.0.113.7",
+    });
+
+  // Five at one moment, taken and free: each is counted, none lost.
+  const asked = await Promise.all(
+    [address, free, address, free, address].map((email) => probe(r, mine, email))
+  );
+  assert.deepEqual(statuses(asked), [409, 202, 409, 202, 409]);
+  assert.deepEqual(
+    asked.filter(({ error }) => error).map(({ error }) => error.toJSON().info),
+    Array(3).fill({ reason: "email-unavailable" })
+  );
+
+  const sixth = [await probe(r, mine, address), await probe(r, mine, free)];
+  assert.deepEqual(statuses(sixth), [409, 409]);
+  assert.deepEqual(sixth[0].error.toJSON().info, { reason: "requests" });
+  assert.equal(sixth[1].error.message, sixth[0].error.message);
+  assert.deepEqual(sixth[1].error.toJSON().info, sixth[0].error.toJSON().info);
+  // The account that has the address is still told so, uncounted.
+  assert.equal((await addEmail(r, theirs)).statusCode, 204);
+});
+
+// The username account with an email, as an answered `add-email` leaves it.
+const withEmail = async (r) => {
+  await registered(r);
+  const from = { ...mine, session: other };
+  await answerTo(r, await addEmail(r, from), from);
+  await r.settled();
+};
+const recover = (r, username = "some-username", from = context) =>
+  r.request("recover-password.account.core", {
+    payload: { username, newPassword: "some-new-password" },
+    context: from,
+    claims,
+  });
+
+test("account.recover-password: the request and the notice of the answer replace the password once, and the session is signed in", async () => {
+  const r = await start();
+  await withEmail(r);
+  const asked = await recover(r);
+  assert.equal(asked.statusCode, 202);
+  // Nothing is replaced before the code is answered.
+  assert.deepEqual(accountEvents(r, "set-password"), []);
+  r.store("core.account").before.transaction = rendezvous(2);
+
+  const reply = await answerTo(r, asked);
+  const notices = await r.settled();
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, {
+    ...signedIn,
+    challenge: asked.body.receipt.challenge,
+  });
+  // Both answers' notices, the one that added the email among them.
+  assert.deepEqual(statuses(notices), [204, 204]);
+  assert.equal(accountEvents(r, "set-password").length, 1);
+  const { state } = await r.store("core.account").aggregate(usernameAccount.root);
+  assert(await compare("some-new-password", state.password));
+  assert(!(await compare("some-password", state.password)));
+  // The address it was given stays.
+  assert(state.emailClaim && state.emailEncrypted);
+  assert.deepEqual((await held(r)).account, usernameAccount);
+  nothingPlain(r, "some-new-password");
+});
+
+test("account.recover-password: two recoveries of one account are answered at one moment, and one replaces the password while the other is refused", async () => {
+  const r = await start();
+  await withEmail(r);
+  const asked = [await recover(r), await recover(r)];
+  // Both answers' requests and both their notices get to the account
+  // store before any of the four has written.
+  r.store("core.account").before.transaction = rendezvous(4);
+
+  const answered = await Promise.all(asked.map((reply) => answerTo(r, reply)));
+  done(await r.settled());
+
+  assert.deepEqual(statuses(answered).sort(), [202, 409]);
+  assert.deepEqual(outcomes(r).slice(-2).sort(), ["completed", "stale-account"]);
+  assert.equal(accountEvents(r, "set-password").length, 1);
+});
+
+test("account.recover-password: a username nobody has, an account with no email and one with an email are answered with the same status and body, counted alike, and their codes refused alike", async () => {
+  const r = await start();
+  await withEmail(r);
+  // A second username account, with no email, on the root worked out from
+  // its name.
+  const plain = { ...usernameAccount, root: "595802cd-735f-445d-b8a2-f33a65be975b" };
+  await r.store("core.account").seed([
+    {
+      root: plain.root,
+      action: "register-username",
+      payload: {
+        username: "some-plain-username",
+        password: hashed,
+        account: plain,
+        principal: otherPrincipal,
+        initiator: "some-other-session-hash",
+      },
+    },
+    {
+      root: plain.root,
+      action: "complete",
+      payload: { source: "some-plain-register-event-hash", outcome: "registered" },
+    },
+  ]);
+  const usernames = ["some-username", "some-plain-username", "some-unknown-username"];
+
+  // What is answered, with the challenge's own root left out: every
+  // challenge has a root of its own.
+  const shape = ({ statusCode, body, error }) =>
+    error
+      ? { statusCode, info: error.toJSON().info, message: error.message }
+      : {
+          statusCode,
+          body: {
+            ...body,
+            receipt: { challenge: { ...body.receipt.challenge, root: "a root" } },
+          },
+        };
+  const first = [];
+  for (const username of usernames) first.push(await recover(r, username));
+
+  assert.equal(first[0].statusCode, 202);
+  assert.deepEqual(first[0].body.message, "If this account has a recovery email, a code was sent.");
+  assert.deepEqual(shape(first[1]), shape(first[0]));
+  assert.deepEqual(shape(first[2]), shape(first[0]));
+  assert.equal(
+    new Set(first.map(({ body }) => body.receipt.challenge.root)).size,
+    3
+  );
+
+  // Only the account with an email is mailed, and only its challenge
+  // carries anything.
+  const issued = first.map(({ body }) =>
+    r
+      .store("core.challenge")
+      .events()
+      .find(({ headers }) => headers.root == body.receipt.challenge.root)
+  );
+  assert.deepEqual(
+    issued.map(({ payload }) => [Boolean(payload.delivery), Boolean(payload.events)]),
+    [
+      [true, true],
+      [false, false],
+      [false, false],
+    ]
+  );
+  const mailed = JSON.parse(
+    Buffer.from(issued[0].payload.delivery, "base64").toString()
+  );
+  assert.equal(mailed.to, address);
+  // The mail says what the code does.
+  assert.equal(mailed.subject, `Your password reset code for ${network}`);
+
+  // A wrong code is refused alike for each.
+  const wrong = [];
+  for (const reply of first)
+    wrong.push(await answerTo(r, reply, context, "some-wrong-code"));
+  assert.equal(wrong[0].error.toJSON().info.reason, "wrong");
+  assert.deepEqual(shape(wrong[1]), shape(wrong[0]));
+  assert.deepEqual(shape(wrong[2]), shape(wrong[0]));
+
+  // Each is let through four more times, and refused the sixth alike.
+  for (const username of usernames) {
+    for (let asked = 2; asked <= 5; asked++)
+      assert.equal((await recover(r, username)).statusCode, 202);
+  }
+  const sixth = [];
+  for (const username of usernames) sixth.push(await recover(r, username));
+  assert.equal(sixth[0].statusCode, 409);
+  assert.equal(sixth[0].error.toJSON().info.reason, "requests");
+  assert.deepEqual(shape(sixth[1]), shape(sixth[0]));
+  assert.deepEqual(shape(sixth[2]), shape(sixth[0]));
+  // No account's password changed.
+  assert.deepEqual(accountEvents(r, "set-password"), []);
 });
