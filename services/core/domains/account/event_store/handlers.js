@@ -7,4 +7,12 @@ export default {
     ...state,
     ...payload,
   }),
+  "register-username": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
+  complete: (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
 };

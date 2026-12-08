@@ -10,6 +10,9 @@ isPublic: false
 actions:
   - register
   - set-password
+  # A username account's first event, and the record that its setup finished.
+  - register-username
+  - complete
 
 # The fields a state can hold and the type of each. The store refuses an event
 # whose payload gives one of them a value of the wrong type.
@@ -21,6 +24,20 @@ schema:
     root: String
     service: String
     network: String
+  # A username account's name, lowercase and readable. It has no email fields
+  # until an email is added.
+  username: String
+  # The account's own reference, as `register-username` and `complete` name it.
+  account:
+    root: String
+    service: String
+    network: String
+  # A hash of the session a username account was registered from.
+  initiator: String
+  # From `complete`: the hash of the `register-username` event, and how the
+  # setup ended.
+  source: String
+  outcome: String
 
 # Fields the store can find a root by, besides the root itself.
 indexes:
@@ -75,6 +92,35 @@ testing:
           root: yet-other-principal
           service: yet-other-principal-service
           network: yet.other-principal-network
+    # A username account's first event, fourth in order: the state must hold
+    # its name, password hash, both references and the session's hash.
+    - action: register-username
+      payload:
+        username: some-username
+        password: some-username-password
+        account:
+          root: some-account
+          service: some-account-service
+          network: some.account-network
+        principal:
+          root: some-username-principal
+          service: some-username-principal-service
+          network: some.username-principal-network
+        initiator: some-session-hash
+    # The record that its setup finished: the state must hold the source and
+    # the outcome too.
+    - action: complete
+      payload:
+        source: some-event-hash
+        outcome: completed
+        account:
+          root: some-account
+          service: some-account-service
+          network: some.account-network
+        principal:
+          root: some-username-principal
+          service: some-username-principal-service
+          network: some.username-principal-network
 
   # Unit cases for handlers.js. Each example calls the handler of its `action`
   # with `state` (empty when left out) and `payload`. The answer must equal
@@ -154,6 +200,63 @@ testing:
               root: some-principal-root
               service: some-principal-service
               network: some.principal-network
+    - action: register-username
+      examples:
+        # A username account's first event on an empty state: the state is the
+        # payload.
+        - payload:
+            username: some-username
+            password: some-password-hash
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
+            principal:
+              root: some-principal-root
+              service: some-principal-service
+              network: some.principal-network
+            initiator: some-session-hash
+    - action: complete
+      examples:
+        # The setup finishing: the source and outcome are added and the rest is
+        # kept.
+        - state:
+            username: some-username
+            password: some-password-hash
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
+            principal:
+              root: some-principal-root
+              service: some-principal-service
+              network: some.principal-network
+            initiator: some-session-hash
+          payload:
+            source: some-event-hash
+            outcome: completed
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
+            principal:
+              root: some-principal-root
+              service: some-principal-service
+              network: some.principal-network
+          result:
+            username: some-username
+            password: some-password-hash
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
+            principal:
+              root: some-principal-root
+              service: some-principal-service
+              network: some.principal-network
+            initiator: some-session-hash
+            source: some-event-hash
+            outcome: completed
 
 #don't change
 procedure: event-store
