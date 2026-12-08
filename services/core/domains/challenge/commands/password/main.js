@@ -132,9 +132,20 @@ const credentials = () =>
     info: { reason: "credentials" },
   });
 
-// How a sign-in ends when `session.upgrade` refuses the session for good,
-// by the reason it gives, and what the person is then answered.
+// A step with a numbered event is refused whole when that number is taken.
+const numbered = (events) =>
+  events.some((event) => event.correctNumber != undefined);
+
+// How a sign-in ends when it cannot go on as it was proved, and what the
+// person is then answered: a merge that went stale, by this command's own
+// name for it, and a session that `session.upgrade` refuses for good, by the
+// reason it gives.
 const refused = {
+  "stale-merge": () =>
+    deps.invalidArgumentError.message(
+      "This sign-in is out of date. Send the password again.",
+      { info: { reason: "stale-merge" } }
+    ),
   "session-has-account": () =>
     deps.conflictError.message("This session already has an account.", {
       info: { reason: "session-has-account" },
@@ -151,8 +162,13 @@ const refused = {
 // its hash. Everything written is taken from that event, so a second run
 // writes the same. No token is signed here: a notice has nobody to hand one
 // to.
-const complete = async ({ operation: { id, source }, context, commandFn }) => {
-  const { upgrade } = source.payload;
+const complete = async ({
+  operation: { id, source },
+  context,
+  commandFn,
+  logEventsFn,
+}) => {
+  const { events = [], upgrade } = source.payload;
 
   const done = (outcome, given) => ({
     events: [
@@ -167,6 +183,30 @@ const complete = async ({ operation: { id, source }, context, commandFn }) => {
     ],
   });
 
+  // The events the proof carried, one step for each store they go to, as
+  // `challenge.answer` writes a challenge's: a copy, since a command's build
+  // holds only its own files. A store with a numbered event goes first: that
+  // is the session principal giving up its roles to the account's, numbered
+  // from when the merge was worked out. The rest follow in the order of
+  // their names.
+  const stores = Object.entries(
+    Object.groupBy(events, ({ service, domain }) => `${service}.${domain}`)
+  ).sort(
+    ([a, x], [b, y]) => numbered(y) - numbered(x) || (a < b ? -1 : 1)
+  );
+
+  for (const [index, [store, carried]] of stores.entries()) {
+    try {
+      await logEventsFn(carried, { step: `carried:${store}` });
+    } catch (error) {
+      // The session's principal changed after the merge was worked out, so the
+      // merge is out of date and will stay so. Nothing else has been written.
+      // Recorded as how this proof ended, so that it is not tried forever.
+      if (index || !numbered(carried) || error.statusCode != 412) throw error;
+      return done("stale-merge");
+    }
+  }
+
   // Writes the account and its principal to the session. It signs nothing.
   try {
     await commandFn({
@@ -177,7 +217,8 @@ const complete = async ({ operation: { id, source }, context, commandFn }) => {
     });
   } catch (error) {
     // A refusal that will not change is recorded as how this sign-in ended,
-    // so that it is not tried forever.
+    // so that it is not tried forever. What the proof carried is written by
+    // now.
     const reason = error.publicInfo?.reason;
     if (!Object.hasOwn(refused, reason)) throw error;
     return done(reason);
@@ -193,12 +234,16 @@ export default async ({
   claims,
   // The caller's address, when the request came through a gateway.
   ip,
+  // `events` are any events to write once the password is found right and
+  // before the session is given the account: `session.save` works them out,
+  // to hand the roles of the session's own principal to the account's.
+  options: { events } = {},
   aggregateFn,
   commandFn,
   logEventsFn,
   generateRootFn,
 }) => {
-  if (operation) return complete({ operation, context, commandFn });
+  if (operation) return complete({ operation, context, commandFn, logEventsFn });
 
   // normalize.js has lowercased the username.
   const { username, password } = payload;
@@ -234,12 +279,13 @@ export default async ({
   // time it is asked again. `thenFn` runs once the work above is stored as
   // done, whoever did it, and `completion` is that stored `complete` event.
   // `stored` is the proof the session already had: what it proved is another
-  // account's when this request names another username.
-  const accepted = (stored) => {
+  // account's when this request names another username. `number` is the
+  // number of the proof's event.
+  const accepted = (stored, number = stored.state.authenticationNumber) => {
     if (stored && stored.state.upgrade.account.root != accountRoot)
       throw credentials();
     return {
-      afterCommit: { rule, event: { root, number: 0 } },
+      afterCommit: { rule, event: { root, number } },
       statusCode: 202,
       thenFn: async ({ completion }) => {
         const { outcome, account, principal } = completion.payload;
@@ -263,6 +309,25 @@ export default async ({
       },
     };
   };
+
+  // The proof. It names what the session is to be given and the events to
+  // write first, and never the username or the password.
+  const prove = (number) => ({
+    root,
+    action: "authenticate",
+    correctNumber: number,
+    payload: {
+      authenticated: new Date().toISOString(),
+      authenticationNumber: number,
+      method: "password",
+      upgrade: {
+        account: account.state.account,
+        principal: account.state.principal,
+      },
+      ...(events?.length && { events }),
+      ...(claims && { claims }),
+    },
+  });
 
   // A password this session already proved is picked up where it is: by a
   // caller that never got its answer, or whose request failed partway.
@@ -291,6 +356,18 @@ export default async ({
     ]);
 
     if (!(await right())) throw credentials();
+
+    // A proof whose merge went stale is ended, and the session is as it was.
+    // The password is right again, so it is proved again, with the merge as
+    // `session.save` has just worked it out. Numbered, after the pickup.
+    if (proof.state.outcome == "stale-merge") {
+      // The same check `accepted` makes, before anything is written.
+      if (proof.state.upgrade.account.root != accountRoot) throw credentials();
+      const number = proof.lastEventNumber + 2;
+      await logEventsFn([prove(number)]);
+      return accepted(proof, number);
+    }
+
     return accepted(proof);
   }
 
@@ -308,27 +385,9 @@ export default async ({
     });
 
   try {
-    // The proof, written before anything else. It names what the session is
-    // to be given, and never the username or the password. Written here and
-    // not handed back to be written, so that a refused number can be
-    // answered below.
-    await logEventsFn([
-      {
-        root,
-        action: "authenticate",
-        correctNumber: 0,
-        payload: {
-          authenticated: new Date().toISOString(),
-          authenticationNumber: 0,
-          method: "password",
-          upgrade: {
-            account: account.state.account,
-            principal: account.state.principal,
-          },
-          ...(claims && { claims }),
-        },
-      },
-    ]);
+    // Written before anything else, and here, not handed back to be written,
+    // so that a refused number can be answered below.
+    await logEventsFn([prove(0)]);
   } catch (error) {
     if (error.statusCode != 412) throw error;
     // Another request of this session wrote its proof between the read above
@@ -340,5 +399,5 @@ export default async ({
     return accepted(winner);
   }
 
-  return accepted();
+  return accepted(undefined, 0);
 };

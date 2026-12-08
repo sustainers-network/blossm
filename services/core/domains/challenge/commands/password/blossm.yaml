@@ -97,11 +97,23 @@ testing:
       name: register
       procedure: command
       service: core
+    # The principal store, for the events a proof carries: the roles of the
+    # session's own principal are handed to the account's before the session
+    # is given the account.
+    - domain: principal
+      procedure: event-store
+      service: core
+    # A session principal that runs a group hands its place on the group's
+    # list of admins to the account's principal, in the same carried events.
+    - domain: group
+      procedure: event-store
+      service: core
 
   # Posts the build sends to the running command, in order and against the same
   # stores. `pre` first writes the listed events to their stores. A `pre` value
   # that starts with `#` is stored as the hash of the rest. `claims` are sent
-  # as the claims of the caller's token. `tokens` is held against the body's
+  # as the claims of the caller's token. `options` is passed to the command
+  # beside the payload. `tokens` is held against the body's
   # `_tokens` as `response` is against the body. `code` is the status expected.
   # A `response` must be held in the body; a key with no value only has to be
   # there. `ip` is sent as the caller's address. A step with an `event` is no
@@ -278,6 +290,120 @@ testing:
         aud: some-aud
         exp: 9999-12-31T00:00:00.000Z
       code: 400
+    # A session with a principal of its own signs in, and `session.save` has
+    # passed the events that hand its role to the account's principal: 202,
+    # once those events, the session's upgrade and `complete` are written.
+    - pre:
+        # The session that signs in.
+        - domain: session
+          service: core
+          root: some-merging-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      options:
+        events:
+          - domain: principal
+            service: core
+            action: add-roles
+            root: some-principal-root
+            payload:
+              roles:
+                - id: some-role
+                  subject:
+                    root: some-scene-root
+                    domain: scene
+                    service: core
+                    network: some.network
+          # The session's principal gives the role up, at the number it had
+          # when this was worked out: it has no events, so that is 0.
+          - domain: principal
+            service: core
+            action: remove-roles
+            root: some-merging-principal-root
+            correctNumber: 0
+            payload:
+              roles:
+                - id: some-role
+                  subject:
+                    root: some-scene-root
+                    domain: scene
+                    service: core
+                    network: some.network
+      payload:
+        username: some-username
+        password: some-password
+      # An address of its own, so that this try is not counted with the
+      # others at this username.
+      ip: 203.0.113.21
+      context:
+        network: some.network
+        session:
+          root: some-merging-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      response:
+        receipt:
+          account:
+            root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+            service: core
+            network: local.network
+        context:
+      tokens:
+        - network:
+          type: access
+          value:
+      code: 202
+    # Another session's merge was worked out before its principal changed:
+    # 409. The numbered event is refused, nothing is written, the session is
+    # left as it was, and that is stored as how the proof ended.
+    - pre:
+        # The session that signs in.
+        - domain: session
+          service: core
+          root: some-stale-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      options:
+        events:
+          # Numbered as if the principal had five events. It has none.
+          - domain: principal
+            service: core
+            action: remove-roles
+            root: some-stale-principal-root
+            correctNumber: 5
+            payload:
+              roles:
+                - id: some-role
+                  subject:
+                    root: some-scene-root
+                    domain: scene
+                    service: core
+                    network: some.network
+      payload:
+        username: some-username
+        password: some-password
+      # An address of its own, so that this try is not counted with the
+      # others at this username.
+      ip: 203.0.113.22
+      context:
+        network: some.network
+        session:
+          root: some-stale-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      code: 409
     # A sixth try at one username from one address within 15 minutes: 409,
     # with no password compared. The count's root is the one worked out from
     # the account's root and the address in `ip`.

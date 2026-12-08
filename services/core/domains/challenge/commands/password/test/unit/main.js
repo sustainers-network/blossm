@@ -209,7 +209,7 @@ const fixture = ({ registered = "finished", push } = {}) => {
       ),
   };
   const runEvent = run(options);
-  const request = async (sent = payload, { ip, from = context } = {}) => {
+  const request = async (sent = payload, { ip, from = context, events } = {}) => {
     const reply = {};
     const res = {
       set: () => res,
@@ -230,6 +230,8 @@ const fixture = ({ registered = "finished", push } = {}) => {
           payload: { ...sent },
           context: from,
           claims,
+          // What `session.save` passes beside the payload.
+          ...(events && { options: { events } }),
           headers: {},
           // The caller's address, as a gateway passes it on.
           ...(ip && { tx: { ip } }),
@@ -844,6 +846,175 @@ describe("Password sign-in through the command runtime", () => {
         assert.equal(await thrownBy(f.request), f.fail.error);
         assert.equal(f.of("complete").length, 0);
       }
+    });
+  });
+
+  describe("a sign-in that carries a merge", () => {
+    const old = "session-principal";
+    const roles = [{ id: "SceneAdmin" }];
+    // What `session.save` works out: the account's principal takes the
+    // roles, the session's gives them up at the number it had, and takes the
+    // account principal's place in a group.
+    const merge = (number = 3) => [
+      {
+        domain: "group",
+        service: "core",
+        action: "replace-admins",
+        root: "some-group",
+        payload: { admins: [old, principal.root] },
+      },
+      {
+        domain: "principal",
+        service: "core",
+        action: "add-roles",
+        root: principal.root,
+        payload: { roles },
+      },
+      {
+        domain: "principal",
+        service: "core",
+        action: "remove-roles",
+        root: old,
+        correctNumber: number,
+        payload: { roles },
+      },
+    ];
+    const carried = ["carried:core.principal", "carried:core.group"];
+    // The session's own principal, with as many events as `number` says.
+    const withPrincipal = (f, number = 3) =>
+      f.events("core.principal").push(
+        ...Array.from({ length: number }, (_, n) => ({
+          headers: { root: old, action: "add-roles", number: n },
+          payload: {},
+        }))
+      );
+
+    it("keeps the merge in the proof, and writes it before the session is given the account, the numbered store first", async () => {
+      const f = fixture();
+      withPrincipal(f);
+
+      const reply = await f.request(payload, { events: merge() });
+
+      assert.equal(reply.status, 202);
+      assert.deepEqual(f.order, [
+        "authenticate",
+        ...carried,
+        ...steps,
+        "access",
+        "answered",
+      ]);
+      assert.deepEqual(f.proof().payload.events, merge());
+      assert.deepEqual(
+        f.events("core.principal").slice(3).map((e) => [e.headers.root, e.headers.action]),
+        [
+          [principal.root, "add-roles"],
+          [old, "remove-roles"],
+        ]
+      );
+      assert.equal(f.events("core.group").length, 1);
+      // The same again writes the merge no second time.
+      await f.request(payload, { events: merge() });
+      assert.equal(f.events("core.principal").length, 5);
+    });
+
+    it("writes the same merge once when the request and the notice run at one moment", async () => {
+      const f = fixture({ push: true });
+      withPrincipal(f);
+
+      await f.request(payload, { events: merge() });
+      await f.pushed();
+
+      assert.equal(f.events("core.principal").length, 5);
+      assert.equal(f.events("core.group").length, 1);
+      assert.equal(f.upgrades.size, 1);
+    });
+
+    it("ends a merge that went stale with nothing written and the session left as it was, and says so each time", async () => {
+      const f = fixture();
+      // The session's principal changed after the merge was worked out.
+      withPrincipal(f, 4);
+
+      const error = await thrownBy(() => f.request(payload, { events: merge() }));
+
+      assert.equal(error.statusCode, 409);
+      assert.deepEqual(error.toJSON().info, { reason: "stale-merge" });
+      assert.deepEqual(f.order, ["authenticate", "complete"]);
+      assert.equal(f.events("core.principal").length, 4);
+      assert.equal(f.events("core.group").length, 0);
+      assert.equal(f.upgrades.size, 0);
+      assert.deepEqual(f.signed, []);
+      const [complete] = f.kept.get(`${f.proof().hash} complete`);
+      assert.deepEqual(complete.payload, {
+        source: f.proof().hash,
+        outcome: "stale-merge",
+      });
+      // The notice finds it ended.
+      assert.deepEqual(await f.runEvent({ rule, event: f.proof() }), complete);
+    });
+
+    it("proves the password again after a stale merge, with the merge worked out anew, at the cost of a pickup", async () => {
+      const f = fixture();
+      withPrincipal(f, 4);
+      await thrownBy(() => f.request(payload, { events: merge() }));
+
+      // A wrong password proves nothing again.
+      const wrong = await thrownBy(() =>
+        f.request({ username, password: "wrong" }, { events: merge(4) })
+      );
+      assert.deepEqual(wrong.toJSON().info, { reason: "credentials" });
+      assert.equal(f.of("authenticate").length, 1);
+
+      const reply = await f.request(payload, { events: merge(4) });
+
+      assert.equal(reply.status, 202);
+      const [, again] = f.of("authenticate");
+      assert.equal(again.payload.authenticationNumber, again.headers.number);
+      assert.deepEqual(again.payload.events, merge(4));
+      assert.equal(f.of("pickup").length, 2);
+      assert.equal(f.events("core.principal").length, 6);
+      assert.equal(f.upgrades.size, 1);
+      assert.deepEqual(f.signed.length, 1);
+      // Asked once more, it is picked up from the second proof.
+      const before = f.events("core.principal").length;
+      assert.equal((await f.request(payload, { events: merge(6) })).status, 202);
+      assert.equal(f.of("authenticate").length, 2);
+      assert.equal(f.events("core.principal").length, before);
+    });
+
+    it("does not take another store's refusal, or the principal's for another reason, for a stale merge", async () => {
+      const f = fixture();
+      withPrincipal(f);
+      f.fail.step = "carried:core.group";
+      f.fail.error = stale();
+      assert.equal(
+        await thrownBy(() => f.request(payload, { events: merge() })),
+        f.fail.error
+      );
+
+      const g = fixture();
+      withPrincipal(g);
+      g.fail.step = "carried:core.principal";
+      g.fail.error = Object.assign(new Error("unavailable"), { statusCode: 503 });
+      assert.equal(
+        await thrownBy(() => g.request(payload, { events: merge() })),
+        g.fail.error
+      );
+      assert.equal(g.of("complete").length, 0);
+    });
+
+    it("writes the merge before a session that has another account is refused", async () => {
+      const f = fixture();
+      withPrincipal(f);
+      f.fail.step = "session-upgrade";
+      f.fail.error = Object.assign(new Error("refused"), {
+        statusCode: 409,
+        publicInfo: { reason: "session-has-account" },
+      });
+
+      const error = await thrownBy(() => f.request(payload, { events: merge() }));
+
+      assert.deepEqual(error.toJSON().info, { reason: "session-has-account" });
+      assert.deepEqual(f.order, ["authenticate", ...carried, "complete"]);
     });
   });
 
