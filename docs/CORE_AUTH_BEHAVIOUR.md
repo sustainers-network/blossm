@@ -467,6 +467,105 @@ the caller sees for such an error is unknown.
   notice ends in the dead letters.
 - Risks: `services/core/RISKS.md` (Session, Challenge)
 
+### C.core.challenge.password
+
+- Procedure: `services/core/domains/challenge/commands/password`
+- Caller: internal only, no gateway route. Called by `session.save` for a
+  sign-in with a username and a password, with the caller's address passed
+  on. Needs `session` in the context, or 403.
+- Input: exactly `username` and `password`, both strings, or 409 from the
+  framework's validation. The username is lowercased. Nothing else is asked
+  of either: one that could never be an account's is answered as a wrong
+  one.
+- Preconditions: in this order. Fewer than 5 tries counted for this username
+  from the caller's address in the last 15 minutes, or 409 with
+  `reason: requests` and no password compared. An IPv6 address is counted by
+  its first four groups, and tries with no usable address share one count.
+  The username is counted whether or not it has an account, and it has no
+  limit of its own, see Risks. For a session that already proved a password:
+  fewer than five tries at picking that up so far, or 409 with
+  `reason: pickup-attempts`. Then the password matches the account's hash,
+  and the account is the one the session proved, if it proved one, or 400
+  with `reason: credentials` and "This username or password is wrong.": the
+  same answer, body and status for a username nobody has, a wrong password
+  and another account's right password. A username nobody has is compared
+  with a fixed hash of the same kind and cost, so each of these does one
+  comparison.
+- Result: 202. Body: `receipt.account`, the new `context`, and cookie
+  `access` from `session.access`, for the session with the account and its
+  principal, expiring exactly when the caller's token does. No challenge
+  cookie. The same username and password sent again by the same session
+  gets the same, signed anew. A session that was given another account in
+  the meantime is answered 409 with `reason: session-has-account`, and one
+  that ended 400 with `reason: session-terminated`, each time it asks.
+- Events: first `request` on the count for the username and the caller's
+  address, numbered, and `request` on the count of everyone's tries at the
+  username, not numbered, written together, each with a time and an id and
+  nothing else. Their roots are worked out from the account's root, which is
+  worked out from the username. For a session that already proved a
+  password, a numbered `pickup` on its proof with only a random `attemptId`,
+  before the password is compared. For a right password, `authenticate` on a
+  root worked out from the session's root (SHA-256 of `password-auth` and
+  the root, shaped as a uuid), numbered 0, with the time, its number,
+  `method: password`, the upgrade (the account and its principal) and the
+  claims of the caller's token. Never the username or the password. Then,
+  as steps: `session-upgrade`, a call to `session.upgrade`. Last `complete`
+  on the proof's root, not numbered so that a pickup cannot take its place
+  and kept once by its step, with `source` (the hash of the `authenticate`
+  event), `outcome` (`completed`, `session-has-account` or
+  `session-terminated`), and when completed the `session`, `account` and
+  `principal`. All in core.challenge. No password, token or address is in
+  any event, step, notice, log or error.
+- Timing: the counts are written before any comparison. An account whose
+  setup stopped partway is finished first, by a call to `account.register`
+  that this command waits for. `authenticate` is written next. The command
+  is then run for that stored event, see "A command that runs on an event":
+  by the request, which waits for it, and by the event's notice from
+  Pub/Sub. Whichever is second finds the work done. Only after `complete` is
+  stored does the request call `session.access` and answer. A notice signs
+  nothing.
+- Idempotency: a session proves one password, on one root. The same
+  username and password sent again writes no second proof: it is counted,
+  uses one pickup, finishes whatever work is left for the stored proof and
+  is answered as the first time. After five pickups, right or wrong, the
+  session cannot be signed in and a new session is needed. Each step is kept
+  once by its store.
+- Concurrency: of two right passwords from one session at once, one writes
+  the proof; the other reads it and carries on from it, using no pickup,
+  when it is of the same account, and is answered 400 `credentials`
+  otherwise. Of several tries at once for a session that has its proof, one
+  gets the next pickup number and is compared; the rest are answered 412
+  with nothing compared. A count that loses its number to another from the
+  same address is read and tried again until it is written or the limit is
+  reached. The request and the notice of one proof write the same steps.
+  A sign-in and another assignment of an account to the same session at
+  once (an email's code answered, a registration): `session.upgrade` gives
+  the session one account, and the other ends as `session-has-account`. Run
+  each way at one moment in `tools/test/concurrent_runs.test.mjs`.
+- Failure: a refused try counts nowhere, and a try refused after it was
+  counted stays counted. If the pickup or the proof cannot be written, the
+  caller is not told whether the password was right. If the account cannot
+  be finished, no proof is written. If anything after the proof fails, the
+  request fails with nothing answered; the notice is sent again until
+  `complete` is stored, or until about 20 failed tries move it to the dead
+  letters, and the same password sent again also carries on from where it
+  stopped, at the cost of a pickup. If signing fails, everything is written
+  and the same password gets the token.
+- Tests: `services/core/domains/challenge/commands/password/test/unit/main.js`,
+  `services/core/domains/challenge/commands/password/blossm.yaml`,
+  `tools/e2e/scenarios/10_username.mjs`
+- Assumed: Pub/Sub delivering the notice to the deployed command, and a
+  notice that ends in the dead letters. The generated steps against real
+  stores and commands, which only a build runs. An unfinished account being
+  finished at sign-in is run in the unit suite and in the tools test, not in
+  a generated step: an event written before a step carries no context, and
+  the setup needs its session's. The limit at the gateway, where the address
+  is the one Google saw. That an unknown username takes as long as a wrong
+  password is read from the code (one aggregate read and one comparison of
+  the same cost either way) and not measured. The e2e scenario has not been
+  run against a deployment.
+- Risks: `services/core/RISKS.md` (Session, Challenge, Account)
+
 ### S.core.challenge
 
 - Procedure: `services/core/domains/challenge/event_store`

@@ -1,0 +1,832 @@
+import assert from "node:assert/strict";
+import commandPost from "@blossm/command-post";
+import { run } from "@blossm/command-event";
+import rerun from "@blossm/command-event/rerun.js";
+import { compare, hash } from "@blossm/crypt";
+import { fake, replace, restore, useFakeTimers } from "sinon";
+
+import main from "../../main.js";
+import normalize from "../../normalize.js";
+import deps from "../../deps.js";
+
+// What the challenge store does with the events this command writes. The
+// build of a procedure holds only that procedure's files, so the store's own
+// handlers can't be imported here.
+const merge = (state, payload) => ({ ...state, ...payload });
+const handlers = {
+  authenticate: merge,
+  complete: merge,
+  pickup: (state) => ({
+    ...state,
+    pickupAttempts: (state.pickupAttempts || 0) + 1,
+  }),
+  request: (state, payload) => ({
+    ...state,
+    requests: [...(state.requests || []), payload.requested].slice(-20),
+  }),
+  // The account store's.
+  "register-username": merge,
+};
+
+const rule = "authenticate.challenge.core";
+const now = Date.parse("2026-10-23T12:00:00.000Z");
+const username = "some_user-1";
+const password = "some-password";
+const payload = { username, password };
+// Worked out from the username and from the session, the same every time.
+const accountRoot = "f5e0a36b-8f13-4de5-b6e8-764ba8af93c5";
+const network = "some.network";
+const session = { root: "session-root", service: "core", network };
+const context = { session, network };
+const account = { root: accountRoot, service: "core", network };
+const principal = { root: "account-principal", service: "core", network };
+const claims = { iss: "some-iss", aud: "some-aud", exp: "2027-01-01T00:00:00.000Z" };
+const steps = ["session-upgrade", "complete"];
+
+const uuid =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+const stale = () =>
+  Object.assign(new Error("Event number incorrect."), { statusCode: 412 });
+
+const thrownBy = async (fn) => {
+  try {
+    await fn();
+  } catch (e) {
+    return e;
+  }
+};
+
+// Stores that number each root's events and keep a step once, the session
+// commands and `account.register` as seams, and the order things happen in.
+// The command runtime and the event runner are real. `fail` names what fails
+// while it is set. The account is there, finished, unless `registered` says
+// otherwise.
+const fixture = ({ registered = "finished", push } = {}) => {
+  const stores = new Map();
+  const kept = new Map();
+  const upgrades = new Map();
+  const order = [];
+  const signed = [];
+  const finished = [];
+  const fail = {};
+  let pushed;
+  let ids = 0;
+
+  const events = (store) =>
+    stores.get(store) || stores.set(store, []).get(store);
+
+  // One transaction: every number is checked before anything is added.
+  const write = (store, eventData) => {
+    const counts = {};
+    const count = (root) =>
+      (counts[root] ??= events(store).filter((e) => e.headers.root == root).length);
+    const stored = eventData.map(({ event, number }) => {
+      const allotted = count(event.headers.root);
+      if (number != undefined && number != allotted) throw stale();
+      counts[event.headers.root]++;
+      return {
+        ...event,
+        hash: `${store} ${event.headers.root} ${allotted}`,
+        headers: { ...event.headers, number: allotted },
+      };
+    });
+    events(store).push(...stored);
+    return stored;
+  };
+
+  const finish = () =>
+    write("core.account", [
+      {
+        event: {
+          headers: { root: accountRoot, action: "complete" },
+          payload: { source: "some-hash", outcome: "registered" },
+        },
+      },
+    ]);
+  if (registered)
+    write("core.account", [
+      {
+        event: {
+          headers: { root: accountRoot, action: "register-username" },
+          payload: { username, password: "hashed-password", account, principal },
+        },
+      },
+    ]);
+  if (registered == "finished") finish();
+
+  const none = () => () => undefined;
+  const options = {
+    mainFn: main,
+    normalizeFn: normalize,
+    rules: [
+      { id: rule, action: "authenticate", domain: "challenge", service: "core" },
+    ],
+    readStepFn: async ({ operation, step }) => kept.get(`${operation} ${step}`) || [],
+    commitStepFn: async ({ domain, service, operation, step, eventData }) => {
+      if (fail.step == step) throw fail.error;
+      const id = `${operation} ${step}`;
+      if (kept.has(id)) return { outcome: "duplicate", events: kept.get(id) };
+      kept.set(id, write(`${service}.${domain}`, eventData));
+      order.push(step);
+      return { outcome: "committed", events: kept.get(id) };
+    },
+    aggregateFn:
+      () =>
+      async (root, { domain = "challenge", notFoundThrows = true } = {}) => {
+        const written = events(`core.${domain}`).filter(
+          (e) => e.headers.root == root
+        );
+        if (!written.length) {
+          if (!notFoundThrows)
+            return;
+          throw Object.assign(new Error("Not found."), { statusCode: 404 });
+        }
+        return {
+          lastEventNumber: written.length - 1,
+          state: written.reduce(
+            (state, e) => (handlers[e.headers.action] || merge)(state, e.payload),
+            {}
+          ),
+        };
+      },
+    queryAggregatesFn: none,
+    readFactFn: none,
+    streamFactFn: none,
+    countFn: none,
+    // The two session commands and `account.register`. The upgrade's store
+    // drops a second send with the same idempotency value, which a step
+    // always sends.
+    commandFn: (set) => async (command) => {
+      if (command.name == "register") {
+        assert.equal(command.domain, "account");
+        if (fail.step == "finish") throw fail.error;
+        finished.push(command);
+        order.push("finish");
+        finish();
+        return {};
+      }
+      assert.equal(command.domain, "session");
+      if (command.name == "upgrade") {
+        if (fail.step == "session-upgrade") throw fail.error;
+        if (!upgrades.has(set.idempotency)) {
+          upgrades.set(set.idempotency, command.payload);
+          order.push("session-upgrade");
+        }
+        return { body: { context: { ...set.context, ...command.payload } } };
+      }
+      assert.equal(command.name, "access");
+      if (fail.step == "access") throw fail.error;
+      order.push("access");
+      signed.push({
+        context: command.context,
+        claims: command.claims ?? set.claims,
+      });
+      return {
+        body: {
+          context: command.context,
+          _tokens: [{ type: "access", value: `signed-token-${signed.length}` }],
+        },
+      };
+    },
+    // The challenge's own store, written directly by a request.
+    addFn: async ({ domain, service, eventData }) => {
+      const action = eventData[0].event.headers.action;
+      if (fail.step == action) throw fail.error;
+      // As the store does when a write waits its turn.
+      await Promise.resolve();
+      const stored = write(`${service}.${domain}`, eventData);
+      if (action != "request") order.push(action);
+      // The store publishes a saved proof, and its notice reaches the command
+      // while the request is still at work.
+      if (push && action == "authenticate")
+        pushed = runEvent({ rule, event: stored[0] });
+      return { body: { outcomes: stored.map(() => "committed"), events: stored } };
+    },
+    eventFn: async ({ root, number }) =>
+      events("core.challenge").find(
+        (e) => e.headers.root == root && e.headers.number == number
+      ),
+  };
+  const runEvent = run(options);
+  const request = async (sent = payload, { ip, from = context } = {}) => {
+    const reply = {};
+    const res = {
+      set: () => res,
+      status: (status) => ((reply.status = status), res),
+      send: (body) => {
+        order.push("answered");
+        reply.body = body;
+      },
+      sendStatus: (status) => (reply.status = status),
+    };
+    await commandPost({
+      ...options,
+      runEventFn: runEvent,
+      generateRootFn: () => `some-id-${++ids}`,
+    })(
+      {
+        body: {
+          payload: { ...sent },
+          context: from,
+          claims,
+          headers: {},
+          // The caller's address, as a gateway passes it on.
+          ...(ip && { tx: { ip } }),
+        },
+      },
+      res
+    );
+    return reply;
+  };
+  const of = (action) =>
+    events("core.challenge").filter((e) => e.headers.action == action);
+  const counts = async () =>
+    Object.fromEntries([
+      ...[...stores].map(([store, written]) => [store, written.length]),
+      ["upgrades", upgrades.size],
+    ]);
+  // Everything this command wrote anywhere, as text: the account's store
+  // was written by the fixture.
+  const stored = () =>
+    JSON.stringify([
+      [...stores].filter(([store]) => store != "core.account"),
+      [...kept],
+      [...upgrades],
+    ]);
+  return {
+    request,
+    runEvent,
+    options,
+    order,
+    signed,
+    finished,
+    fail,
+    events,
+    kept,
+    upgrades,
+    of,
+    proof: () => of("authenticate")[0],
+    counts,
+    stored,
+    pushed: () => pushed,
+  };
+};
+
+describe("Password sign-in through the command runtime", () => {
+  let clock;
+  let environment;
+  beforeEach(() => {
+    environment = { ...process.env };
+    Object.assign(process.env, {
+      DOMAIN: "challenge",
+      SERVICE: "core",
+      NETWORK: network,
+      PROCEDURE: "command",
+      NAME: "password",
+      OPERATION_HASH: "password-operation",
+    });
+    clock = useFakeTimers({ now, toFake: ["Date"] });
+    replace(
+      deps,
+      "compare",
+      fake(async (sent, stored) => sent == password && stored == "hashed-password")
+    );
+  });
+  afterEach(() => {
+    restore();
+    clock.restore();
+    for (const key of Object.keys(process.env))
+      if (!(key in environment)) delete process.env[key];
+    Object.assign(process.env, environment);
+  });
+
+  it("counts the try, compares, writes the proof, then the upgrade and the completion, and only then signs and answers", async () => {
+    const f = fixture();
+
+    const reply = await f.request();
+
+    assert.deepEqual(f.order, ["authenticate", ...steps, "access", "answered"]);
+    assert.equal(reply.status, 202);
+    assert.deepEqual(reply.body, {
+      receipt: { account },
+      context: { ...context, account, principal },
+      _tokens: [{ type: "access", value: "signed-token-1" }],
+      _revoke: undefined,
+    });
+    // The proof, on a root of its own worked out from the session.
+    const proof = f.proof();
+    assert.match(proof.headers.root, uuid);
+    assert.notEqual(proof.headers.root, accountRoot);
+    assert.equal(proof.headers.number, 0);
+    assert.deepEqual(proof.payload, {
+      authenticated: new Date(now).toISOString(),
+      authenticationNumber: 0,
+      method: "password",
+      upgrade: { account, principal },
+      claims,
+    });
+    assert.deepEqual([...f.upgrades.values()], [{ account, principal }]);
+    const [complete] = f.kept.get(`${proof.hash} complete`);
+    assert.deepEqual(complete.payload, {
+      source: proof.hash,
+      outcome: "completed",
+      session,
+      account,
+      principal,
+    });
+    // Signed for the session as upgraded, with the caller's own claims.
+    assert.deepEqual(f.signed, [
+      { context: { ...context, account, principal }, claims },
+    ]);
+    // Neither the password nor the username is stored anywhere.
+    assert(!f.stored().includes(password));
+    assert(!f.stored().includes(username));
+    assert.deepEqual(f.finished, []);
+  });
+
+  it("lowercases the username before it looks for the account", async () => {
+    const f = fixture();
+
+    const reply = await f.request({ username: "Some_USER-1", password });
+
+    assert.equal(reply.status, 202);
+  });
+
+  describe("a try that is refused", () => {
+    it("answers an unknown username and a wrong password alike, after one comparison each", async () => {
+      const cases = [
+        // Nobody has this username: compared with a hash of nothing.
+        { sent: { username: "nobody-here", password }, f: fixture() },
+        { sent: { username, password: "some-wrong-password" }, f: fixture() },
+      ];
+      const errors = [];
+      for (const { sent, f } of cases) {
+        deps.compare.resetHistory();
+        const error = await thrownBy(() => f.request(sent));
+        errors.push(error);
+
+        assert.equal(deps.compare.callCount, 1);
+        // Counted before it was compared: once for the caller, once in all.
+        assert.deepEqual(
+          f.of("request").map((e) => Object.keys(e.payload)),
+          [
+            ["requested", "requestId"],
+            ["requested", "requestId"],
+          ]
+        );
+        assert.deepEqual(f.order, []);
+        assert(!f.stored().includes(sent.password));
+        assert(!JSON.stringify(error.toJSON()).includes(sent.password));
+        assert(!JSON.stringify(error.toJSON()).includes(sent.username));
+      }
+      for (const error of errors) {
+        assert.equal(error.statusCode, 400);
+        assert.deepEqual(error.toJSON(), errors[0].toJSON());
+        assert.deepEqual(error.toJSON().info, { reason: "credentials" });
+      }
+    });
+
+    it("compares an unknown username's password with a hash made as an account's is, which no password matches", async () => {
+      restore();
+      clock = useFakeTimers({ now, toFake: ["Date"] });
+      const seen = [];
+      replace(
+        deps,
+        "compare",
+        fake(async (sent, stored) => (seen.push(stored), compare(sent, stored)))
+      );
+      const f = fixture({ registered: false });
+
+      const error = await thrownBy(() => f.request());
+
+      assert.equal(error.toJSON().info.reason, "credentials");
+      const [dummy] = seen;
+      // The same kind and cost as a real hash, so the comparison is the same work.
+      assert.equal(dummy.slice(0, 7), (await hash("anything")).slice(0, 7));
+      assert.equal(dummy.length, 60);
+      assert.equal(await compare("", dummy), false);
+    });
+
+    it("lets one address try five passwords for a username in 15 minutes, and compares nothing for the sixth", async () => {
+      const f = fixture();
+      const wrong = { username, password: "some-wrong-password" };
+      for (let i = 0; i < 5; i++) {
+        const error = await thrownBy(() => f.request(wrong, { ip: "203.0.113.7" }));
+        assert.equal(error.toJSON().info.reason, "credentials");
+      }
+      deps.compare.resetHistory();
+      const before = await f.counts();
+
+      // The right password is refused too.
+      const error = await thrownBy(() => f.request(payload, { ip: "203.0.113.7" }));
+
+      assert.equal(error.statusCode, 409);
+      assert.deepEqual(error.toJSON().info, { reason: "requests" });
+      assert.equal(deps.compare.callCount, 0);
+      assert.deepEqual(await f.counts(), before);
+
+      // Another username from that address, and that username from another
+      // address, are each still compared.
+      await thrownBy(() =>
+        f.request({ username: "nobody-here", password }, { ip: "203.0.113.7" })
+      );
+      const reply = await f.request(payload, { ip: "203.0.113.8" });
+      assert.equal(deps.compare.callCount, 2);
+      assert.equal(reply.status, 202);
+    });
+
+    it("counts again once the window has passed", async () => {
+      const f = fixture();
+      for (let i = 0; i < 5; i++)
+        await thrownBy(() => f.request({ username, password: "wrong" }));
+      assert.equal(
+        (await thrownBy(() => f.request())).toJSON().info.reason,
+        "requests"
+      );
+
+      clock.tick(15 * 60 * 1000);
+
+      assert.equal((await f.request()).status, 202);
+    });
+
+    it("counts an IPv6 host by its first four groups, and tries with no usable address together", async () => {
+      const f = fixture();
+      const wrong = { username, password: "wrong" };
+      for (const ip of [
+        "2001:db8:1:2::1",
+        "2001:db8:1:2:aaaa:bbbb:cccc:dddd",
+        "2001:0db8:1:2::ffff",
+      ])
+        await thrownBy(() => f.request(wrong, { ip }));
+      for (const ip of [undefined, "203.0.113.7, 198.51.100.1", "not-an-address"])
+        await thrownBy(() => f.request(wrong, { ip }));
+
+      const roots = f.of("request").map((e) => e.headers.root);
+      // Two counts of three, and the count of everyone's tries, six.
+      const perRoot = Object.values(Object.groupBy(roots, (root) => root))
+        .map((of) => of.length)
+        .sort();
+      assert.deepEqual(perRoot, [1, 2, 3, 6]);
+    });
+
+    it("counts everyone's tries at a username together and refuses nobody for them", async () => {
+      const f = fixture();
+      for (let i = 0; i < 25; i++) {
+        const error = await thrownBy(() =>
+          f.request({ username, password: "wrong" }, { ip: `203.0.113.${i}` })
+        );
+        assert.equal(error.toJSON().info.reason, "credentials");
+      }
+
+      const roots = f.of("request").map((e) => e.headers.root);
+      const total = roots.filter(
+        (root) => roots.filter((other) => other == root).length == 25
+      );
+      assert.equal(total.length, 25);
+      // The owner still signs in.
+      assert.equal((await f.request(payload, { ip: "198.51.100.1" })).status, 202);
+    });
+
+    it("counts a try again when another took its number, until it is written or the limit is reached", async () => {
+      const f = fixture();
+      const wrong = { username, password: "wrong" };
+
+      // Six at one moment from one address: each reads no count.
+      const results = await Promise.all(
+        Array.from({ length: 6 }, () => thrownBy(() => f.request(wrong)))
+      );
+
+      const reasons = results.map((error) => error.toJSON().info.reason).sort();
+      assert.deepEqual(reasons, [
+        ...Array(5).fill("credentials"),
+        "requests",
+      ]);
+      assert.equal(deps.compare.callCount, 5);
+    });
+
+    it("compares nothing when the count can't be written", async () => {
+      const f = fixture();
+      f.fail.step = "request";
+      f.fail.error = new Error("the store was not reached");
+
+      assert.equal(await thrownBy(f.request), f.fail.error);
+      assert.equal(deps.compare.callCount, 0);
+    });
+  });
+
+  describe("an account whose setup stopped partway", () => {
+    it("is finished by the command that owns it before the proof is written", async () => {
+      const f = fixture({ registered: "unfinished" });
+
+      const reply = await f.request();
+
+      assert.equal(reply.status, 202);
+      assert.deepEqual(f.order, [
+        "finish",
+        "authenticate",
+        ...steps,
+        "access",
+        "answered",
+      ]);
+      const [{ name, domain, options }] = f.finished;
+      assert.deepEqual({ name, domain, options }, {
+        name: "register",
+        domain: "account",
+        options: { finish: true },
+      });
+    });
+
+    it("is not asked about for a wrong password", async () => {
+      const f = fixture({ registered: "unfinished" });
+
+      await thrownBy(() => f.request({ username, password: "wrong" }));
+
+      assert.deepEqual(f.finished, []);
+    });
+
+    it("is not signed in to while it can't be finished", async () => {
+      const f = fixture({ registered: "unfinished" });
+      f.fail.step = "finish";
+      f.fail.error = Object.assign(new Error("unavailable"), { statusCode: 503 });
+
+      assert.equal(await thrownBy(f.request), f.fail.error);
+      assert.deepEqual(f.order, []);
+      assert.equal(f.proof(), undefined);
+
+      f.fail.step = undefined;
+      assert.equal((await f.request()).status, 202);
+    });
+  });
+
+  for (const step of ["authenticate", ...steps]) {
+    it(`answers nothing when ${step} fails, and the same password then finishes the sign-in once`, async () => {
+      const f = fixture();
+      f.fail.step = step;
+      f.fail.error = new Error("the store was not reached");
+
+      assert.equal(await thrownBy(f.request), f.fail.error);
+      assert.deepEqual(f.signed, []);
+      assert(!f.order.includes("answered"));
+
+      f.fail.step = undefined;
+      const reply = await f.request();
+
+      assert.equal(reply.status, 202);
+      assert.equal(f.of("authenticate").length, 1);
+      assert.equal(f.upgrades.size, 1);
+      assert.equal(f.of("complete").length, 1);
+      // A proof that was stored is picked up, at the cost of one pickup.
+      assert.equal(f.of("pickup").length, step == "authenticate" ? 0 : 1);
+    });
+  }
+
+  describe("a password found right, asked for again", () => {
+    it("signs again for a caller whose answer was lost, and writes one pickup and nothing more", async () => {
+      const f = fixture();
+      await f.request();
+      const before = await f.counts();
+
+      const reply = await f.request();
+
+      assert.equal(reply.status, 202);
+      assert.deepEqual(reply.body.receipt, { account });
+      assert.equal(reply.body._tokens[0].value, "signed-token-2");
+      // The pickup, and the two counts of the try.
+      assert.deepEqual(await f.counts(), {
+        ...before,
+        "core.challenge": before["core.challenge"] + 3,
+      });
+      const [pickup] = f.of("pickup");
+      assert.deepEqual(Object.keys(pickup.payload), ["attemptId"]);
+      assert.equal(pickup.headers.root, f.proof().headers.root);
+      // Compared again.
+      assert.equal(deps.compare.callCount, 2);
+    });
+
+    it("refuses a wrong password and another username as any wrong try, at the cost of a pickup each", async () => {
+      const f = fixture();
+      await f.request();
+
+      const wrong = await thrownBy(() =>
+        f.request({ username, password: "some-wrong-password" })
+      );
+      const unknown = await thrownBy(() =>
+        f.request({ username: "nobody-here", password })
+      );
+
+      for (const error of [wrong, unknown]) {
+        assert.equal(error.statusCode, 400);
+        assert.deepEqual(error.toJSON(), wrong.toJSON());
+        assert.deepEqual(error.toJSON().info, { reason: "credentials" });
+      }
+      assert.equal(f.of("pickup").length, 2);
+      assert.equal(f.signed.length, 1);
+    });
+
+    it("refuses another account's right password to a session that proved one, and signs nothing", async () => {
+      const f = fixture();
+      await f.request();
+      // Another username has an account with the same password, on whatever
+      // root the command works out for it.
+      const seen = [];
+      const original = f.options.aggregateFn;
+      f.options.aggregateFn = (set) => async (root, where = {}) => {
+        if (where.domain == "account" && root != accountRoot) {
+          seen.push(root);
+          return {
+            lastEventNumber: 1,
+            state: {
+              password: "hashed-password",
+              outcome: "registered",
+              account: { ...account, root },
+              principal,
+            },
+          };
+        }
+        return original(set)(root, where);
+      };
+
+      const error = await thrownBy(() =>
+        f.request({ username: "another-name", password })
+      );
+
+      assert.equal(seen.length, 1);
+      // Its password was compared and found right.
+      assert.equal(await deps.compare.lastCall.returnValue, true);
+      assert.equal(error.statusCode, 400);
+      assert.deepEqual(error.toJSON().info, { reason: "credentials" });
+      assert.equal(f.signed.length, 1);
+      assert.equal(f.upgrades.size, 1);
+    });
+
+    it("can be asked again five times, and not a sixth, right password or wrong", async () => {
+      const f = fixture();
+      await f.request();
+      // Five more tries within the caller's limit would be refused by it, so
+      // each comes after the window.
+      for (let i = 0; i < 5; i++) {
+        clock.tick(15 * 60 * 1000);
+        if (i % 2) await thrownBy(() => f.request({ username, password: "wrong" }));
+        else assert.equal((await f.request()).status, 202);
+      }
+      clock.tick(15 * 60 * 1000);
+      deps.compare.resetHistory();
+
+      const error = await thrownBy(f.request);
+
+      assert.equal(error.statusCode, 409);
+      assert.deepEqual(error.toJSON().info, { reason: "pickup-attempts" });
+      assert.equal(deps.compare.callCount, 0);
+      assert.equal(f.of("pickup").length, 5);
+    });
+
+    it("compares one password for each pickup when several are tried at the same moment", async () => {
+      const f = fixture();
+      await f.request();
+      deps.compare.resetHistory();
+
+      // From three addresses, so that none waits for another's count.
+      const results = await Promise.all(
+        [1, 2, 3].map((n) =>
+          f.request(payload, { ip: `203.0.113.${n}` }).catch((error) => error)
+        )
+      );
+
+      assert.equal(results.filter((r) => r.status == 202).length, 1);
+      assert.equal(results.filter((r) => r.statusCode == 412).length, 2);
+      assert.equal(deps.compare.callCount, 1);
+      assert.equal(f.of("pickup").length, 1);
+    });
+  });
+
+  it("accepts one of two right passwords sent at the same moment, and answers the other from it without a pickup", async () => {
+    const f = fixture();
+
+    // From two addresses, so that neither waits for the other's count.
+    const replies = await Promise.all(
+      [1, 2].map((n) => f.request(payload, { ip: `203.0.113.${n}` }))
+    );
+
+    assert.deepEqual(
+      replies.map((reply) => reply.status),
+      [202, 202]
+    );
+    assert.equal(f.of("authenticate").length, 1);
+    assert.equal(f.of("pickup").length, 0);
+    assert.equal(f.of("complete").length, 1);
+    assert.equal(f.upgrades.size, 1);
+  });
+
+  it("does the work once when the request and the notice run at the same moment", async () => {
+    const f = fixture({ push: true });
+
+    const reply = await f.request();
+    const completion = await f.pushed();
+
+    assert.deepEqual(f.order, ["authenticate", ...steps, "access", "answered"]);
+    assert.equal(f.upgrades.size, 1);
+    assert.deepEqual(completion, f.kept.get(`${f.proof().hash} complete`)[0]);
+    assert.equal(reply.status, 202);
+    // Only the request signed.
+    assert.equal(f.signed.length, 1);
+  });
+
+  it("finishes a pushed proof without signing, and the same password then gets the token", async () => {
+    const f = fixture();
+    f.fail.step = "session-upgrade";
+    f.fail.error = new Error("the command was not reached");
+    await thrownBy(f.request);
+    f.fail.step = undefined;
+
+    const completion = await f.runEvent({ rule, event: f.proof() });
+
+    assert.equal(completion.payload.outcome, "completed");
+    assert.deepEqual(f.signed, []);
+    const reply = await f.request();
+    assert.equal(reply.body._tokens[0].value, "signed-token-1");
+  });
+
+  it("writes the same steps when the work is run again", async () => {
+    const f = fixture();
+    await f.request();
+
+    await rerun({
+      options: f.options,
+      rule,
+      event: f.proof(),
+      countsFn: f.counts,
+    });
+
+    assert.deepEqual(f.order, ["authenticate", ...steps, "access", "answered"]);
+  });
+
+  describe("a session that session.upgrade refuses for good", () => {
+    const refusals = [
+      {
+        reason: "session-has-account",
+        statusCode: 409,
+        message: "This session already has an account.",
+      },
+      {
+        reason: "session-terminated",
+        statusCode: 400,
+        message: "This session is terminated.",
+      },
+    ];
+    for (const { reason, statusCode, message } of refusals) {
+      it(`ends the sign-in as ${reason}, says so each time it is asked, and signs nothing`, async () => {
+        const f = fixture();
+        f.fail.step = "session-upgrade";
+        f.fail.error = Object.assign(new Error(message), {
+          statusCode,
+          publicInfo: { reason },
+        });
+
+        const errors = [await thrownBy(f.request), await thrownBy(f.request)];
+
+        for (const error of errors) {
+          assert.equal(error.statusCode, statusCode);
+          assert.deepEqual(error.toJSON().info, { reason });
+        }
+        const [complete] = f.kept.get(`${f.proof().hash} complete`);
+        assert.deepEqual(complete.payload, {
+          source: f.proof().hash,
+          outcome: reason,
+        });
+        assert.equal(f.of("complete").length, 1);
+        assert.deepEqual(f.signed, []);
+        // The notice finds the work done.
+        assert.deepEqual(
+          await f.runEvent({ rule, event: f.proof() }),
+          complete
+        );
+      });
+    }
+
+    it("does not take any other failure of the upgrade for one", async () => {
+      for (const refusal of [{ statusCode: 409 }, { statusCode: 400 }, {}]) {
+        const f = fixture();
+        f.fail.step = "session-upgrade";
+        f.fail.error = Object.assign(new Error("refused"), refusal);
+
+        assert.equal(await thrownBy(f.request), f.fail.error);
+        assert.equal(f.of("complete").length, 0);
+      }
+    });
+  });
+
+  it("keeps the proof when signing fails, and the same password then gets the token", async () => {
+    const f = fixture();
+    f.fail.step = "access";
+    f.fail.error = new Error("the key was not reached");
+
+    assert.equal(await thrownBy(f.request), f.fail.error);
+    f.fail.step = undefined;
+    const reply = await f.request();
+
+    assert.equal(reply.status, 202);
+    assert.equal(f.of("authenticate").length, 1);
+    assert.equal(f.of("pickup").length, 1);
+  });
+});

@@ -38,6 +38,7 @@ const start = async () => {
       `${core}/scene/commands/register`,
       `${core}/scene/commands/delete`,
       `${core}/challenge/commands/answer`,
+      `${core}/challenge/commands/password`,
       `${core}/account/commands/register`,
       `${system}/node/commands/register`,
       `${system}/node/commands/verify`,
@@ -949,5 +950,233 @@ test("a session signed in with an email signs in to the same account again, and 
 
   assert.equal(reply.statusCode, 202);
   assert.deepEqual(reply.body.context.account, emailAccount);
+  assert.deepEqual(await held(r), { account: emailAccount, upgrades: 1 });
+});
+
+// The account of `some-username`, on the root worked out from that name, and
+// the root of this session's proof, worked out from the session's.
+const usernameAccount = {
+  root: "898cb85a-2ec5-4b46-9ed2-969b1d4a58c1",
+  service: "core",
+  network,
+};
+const proofRoot = "f271617e-a080-4128-9c02-937b89dadd98";
+const hashed = await hash("some-password");
+const other = { ...session, root: "some-other-session-root" };
+// Registered from another session. Left unfinished, it has only its first
+// event, written by that session's request.
+const registered = async (r, { finished = true } = {}) => {
+  await r.store("core.session").seed([{ root: other.root, action: "start" }]);
+  return r.store("core.account").seed([
+    {
+      root: usernameAccount.root,
+      action: "register-username",
+      payload: {
+        username: "some-username",
+        password: hashed,
+        account: usernameAccount,
+        principal,
+        initiator: "some-session-hash",
+      },
+      context: { ...context, session: other },
+    },
+    ...(finished
+      ? [
+          {
+            root: usernameAccount.root,
+            action: "complete",
+            payload: { source: "some-register-event-hash", outcome: "registered" },
+          },
+        ]
+      : []),
+  ]);
+};
+const signIn = (r, password = "some-password") =>
+  r.request("password.challenge.core", {
+    payload: { username: "some-username", password },
+    context,
+    claims,
+  });
+// What the challenge store holds besides the counts of passwords tried.
+const proofActions = (r) =>
+  actions(r, "core.challenge").filter((action) => action != "request");
+const signedIn = { ...context, account: usernameAccount, principal };
+
+test("challenge.password: the request and the notice both upgrade the session", async () => {
+  const r = await start();
+  await registered(r);
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const reply = await signIn(r);
+  const notices = await r.settled();
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.receipt, { account: usernameAccount });
+  assert.deepEqual(reply.body.context, signedIn);
+  assert.deepEqual(statuses(notices), [204]);
+  assert.deepEqual(proofActions(r), ["authenticate", "complete"]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "start", "upgrade"]);
+  // The proof names neither the username nor the password.
+  const stored = JSON.stringify(r.store("core.challenge").events());
+  assert(!stored.includes("some-username") && !stored.includes("some-password"));
+});
+
+test("challenge.password: two notices of one proof both run its work for the first time", async () => {
+  const r = await start();
+  const [proof] = await r.store("core.challenge").seed([
+    {
+      root: proofRoot,
+      action: "authenticate",
+      payload: {
+        authenticated: "some-date",
+        authenticationNumber: 0,
+        method: "password",
+        upgrade: { account: usernameAccount, principal },
+      },
+      context,
+    },
+  ]);
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const notices = await Promise.all([...r.notify(proof), ...r.notify(proof)]);
+
+  assert.deepEqual(statuses(notices), [204, 204]);
+  assert.deepEqual(actions(r, "core.challenge"), ["authenticate", "complete"]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "upgrade"]);
+});
+
+test("challenge.password: the right password sent twice at one moment writes one proof, answers both and uses no pickup", async () => {
+  const r = await start();
+  await registered(r);
+  // Both have read that the session has no proof before either writes one.
+  r.store("core.challenge").before.aggregate = rendezvous(2, {
+    only: (query) => query["headers.root"] == proofRoot,
+  });
+
+  const replies = await Promise.all([signIn(r), signIn(r)]);
+  const notices = await r.settled();
+
+  assert.deepEqual(statuses(replies), [202, 202]);
+  for (const reply of replies) assert.deepEqual(reply.body.context, signedIn);
+  assert.deepEqual(statuses(notices), [204]);
+  assert.deepEqual(proofActions(r), ["authenticate", "complete"]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "start", "upgrade"]);
+});
+
+test("challenge.password: a caller whose answer was lost sends the same again, and is answered from the stored proof with one pickup", async () => {
+  const r = await start();
+  await registered(r);
+  await signIn(r);
+  await r.settled();
+
+  const reply = await signIn(r);
+  const wrong = await signIn(r, "some-wrong-password");
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, signedIn);
+  assert.deepEqual(wrong.error.toJSON().info, { reason: "credentials" });
+  assert.deepEqual(proofActions(r), [
+    "authenticate",
+    "complete",
+    "pickup",
+    "pickup",
+  ]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "start", "upgrade"]);
+});
+
+test("challenge.password: a wrong password and an unknown username are refused alike, with only the tries counted", async () => {
+  const r = await start();
+  await registered(r);
+
+  const wrong = await signIn(r, "some-wrong-password");
+  const unknown = await r.request("password.challenge.core", {
+    payload: { username: "some-unknown-username", password: "some-password" },
+    context,
+    claims,
+  });
+
+  assert.equal(wrong.statusCode, 400);
+  assert.deepEqual(wrong.error.toJSON(), unknown.error.toJSON());
+  assert.deepEqual(wrong.error.toJSON().info, { reason: "credentials" });
+  assert.deepEqual(actions(r, "core.challenge"), Array(4).fill("request"));
+  assert.deepEqual(actions(r, "core.session"), ["start", "start"]);
+});
+
+test("challenge.password: an account whose setup stopped partway is finished before it is signed in to", async () => {
+  const r = await start();
+  await registered(r, { finished: false });
+
+  const reply = await signIn(r);
+  const notices = await r.settled();
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, signedIn);
+  assert.deepEqual(statuses(notices), [204]);
+  assert.deepEqual(actions(r, "core.account"), ["register-username", "complete"]);
+  assert.deepEqual(actions(r, "core.principal"), ["add-roles", "set-subject"]);
+  // The session it was registered from was given it too, as its setup does.
+  assert.deepEqual(actions(r, "core.session"), [
+    "start",
+    "start",
+    "upgrade",
+    "upgrade",
+  ]);
+  assert.deepEqual(proofActions(r), ["authenticate", "complete"]);
+});
+
+test("one session, a password and an email's code at one moment: the session is given one account, both proofs are finished, and the other request is refused", async () => {
+  const r = await start();
+  await registered(r);
+  await issued(r, { upgrade: { account: emailAccount, principal } });
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const [answered, signed] = await Promise.all([answer(r), signIn(r)]);
+  const notices = await r.settled();
+
+  // Neither is left for its notice to try again.
+  assert.deepEqual(
+    statuses(notices),
+    notices.map(() => 204)
+  );
+  assert.deepEqual(proofActions(r).sort(), [
+    "answer",
+    "authenticate",
+    "complete",
+    "complete",
+    "issue",
+  ]);
+  const { account: given, upgrades } = await held(r);
+  assert.equal(upgrades, 1);
+  const refusal = { reason: "session-has-account" };
+  if (given.root == emailAccount.root) {
+    assert.equal(answered.statusCode, 202);
+    assert.deepEqual(signed.error.toJSON().info, refusal);
+  } else {
+    assert.deepEqual(given, usernameAccount);
+    assert.equal(signed.statusCode, 202);
+    assert.deepEqual(answered.error.toJSON().info, refusal);
+  }
+  // Asked again, each is answered as before and nothing more is given.
+  const again = [await answer(r), await signIn(r)];
+  assert.deepEqual(statuses(again), statuses([answered, signed]));
+  assert.equal((await held(r)).upgrades, 1);
+});
+
+test("a session signed in with an email, then a password sent with a token from before: the sign-in ends, is refused, and the session keeps its account", async () => {
+  const r = await start();
+  await registered(r);
+  await issued(r, { upgrade: { account: emailAccount, principal } });
+  await answer(r);
+  await r.settled();
+
+  const reply = await signIn(r);
+  const notices = await r.settled();
+
+  assert.equal(reply.statusCode, 409);
+  assert.deepEqual(reply.error.toJSON().info, { reason: "session-has-account" });
+  assert.deepEqual(
+    statuses(notices),
+    notices.map(() => 204)
+  );
   assert.deepEqual(await held(r), { account: emailAccount, upgrades: 1 });
 });
