@@ -21,7 +21,6 @@ one: false
 #
 schema:
   device:
-    ip: String
     type: 
       type: String
     platform: String
@@ -39,7 +38,6 @@ schema:
 # A nested array is used to accomodate index options.
 #
 indexes:
-  # - - device.ip: 1
   # - - device.type: 1
   # - - device.platform: 1
   # - - device.agent: 1
@@ -49,7 +47,6 @@ indexes:
 # Use 1 for ascending and -1 for descending.
 #
 sorts:
-  # - device.ip: 1
   # - device.type: 1
   # - device.platform: 1
   # - device.agent: 1
@@ -84,14 +81,12 @@ testing:
     # A session on one device. Written, then read back as the only row.
     - update:
         device:
-          ip: some-ip
           type: mobile
           platform: ios
           agent: some-agent
       get:
         body:
           device:
-            ip: some-ip
             type: mobile
             platform: ios
             agent: some-agent
@@ -99,14 +94,12 @@ testing:
     # the new device.
     - update:
         device:
-          ip: some-other-ip
           type: mobile
           platform: ios
           agent: some-other-agent
       get:
         body:
           device:
-            ip: some-other-ip
             type: mobile
             platform: ios
             agent: some-other-agent

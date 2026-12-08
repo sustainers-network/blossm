@@ -140,6 +140,22 @@ it is closed.
   challenge. A known email costs a read of its principal that a new one
   does not, and a new one an encryption, so the time taken can differ. It
   is not measured. `challenge.issue` is on no gateway.
+- **A caller is a name made from an address, and the name is all that is
+  kept.** A command gateway names each request with an HMAC-SHA-256 of the
+  address it came from, under the secret `caller-hmac-key`: an IPv4 address
+  whole, an IPv6 address down to its /64. Commands, events and counts hold
+  that name and never the address. So everyone behind one shared address,
+  and every address of one IPv6 /64, is one caller. Someone who reaches the
+  network over IPv4 and over IPv6 has two names and so two of every count.
+  Requests whose address can't be read have no name and share one count
+  wherever callers are counted. Whoever reads the secret can test a guessed
+  address against a stored name, and all IPv4 addresses can be tried, so
+  the secret is what keeps a name from being turned back into an address.
+  Replacing it gives every caller a new name and starts every count again,
+  so it is replaced only when it may have been read. Cloud Run and load
+  balancer request logs are written by Google, outside the application, and
+  still hold addresses: see `docs/DEVELOPMENT_SETUP.md` for what an operator
+  can do about them.
 - **A wrong password can be tried five times per caller per username in
   15 minutes, and a caller is an address.** A try whose password is found
   right is taken back from the caller's count. The username has no limit of its
@@ -147,7 +163,7 @@ it is closed.
   with many addresses gets five guesses from each. Everyone's tries at a
   username are counted together on one root, and nothing reads that count
   or alerts on it yet. What bounds a spread-out guess is the password's
-  length and a rate limit at the edge. Tries with no usable address share
+  length and a rate limit at the edge. Tries with no caller named share
   one count of five per username. That count of everyone's tries holds
   right passwords too: nothing is taken back from it.
 - **A right password can stay counted as a try.** It is taken back once,
@@ -166,7 +182,7 @@ it is closed.
   bounds sign-ins started and left, codes mailed and sets of five guesses
   at a code, from one address. It does not bound them for the account
   across addresses: each address gets its own five, and a mailed code is
-  further held by `challenge.issue`'s limits. Calls with no usable address
+  further held by `challenge.issue`'s limits. Calls with no caller named
   share one count for the account. Two calls for one proof at one moment
   may both be counted while one challenge is made, and the other's count
   stays for its 15 minutes. So does the count of a challenge that is never
@@ -195,10 +211,6 @@ it is closed.
   session with or without an account. Only a rate limit at the edge bounds
   that. `account.add-email` is held to five addresses per caller and per
   account, see Account.
-- **The per-caller limit only works behind a gateway that passes on one
-  address.** A gateway that passes on a whole forwarding header gives this
-  command a list, which it treats as no address: the limit is then five per
-  email from anyone, and one caller can lock an owner out.
 - **Callers that arrive through another network's gateway share that node's
   address**, and so one caller count.
 - **Request counts are never removed.** There is one small aggregate per
@@ -457,12 +469,12 @@ it is closed.
   username is public and can't be changed, so it can be used to tell that
   two things were done by one person.
 - **Taking usernames ahead of others is limited per caller, and still
-  possible across callers.** An address gets five registrations in 15
-  minutes, an IPv6 /64 counting as one address, and a session registers one
+  possible across callers.** A caller gets five registrations in 15
+  minutes, and a session registers one
   username. Someone with many addresses is held back by neither. People
   behind one shared address share its five. Requests that reach the command
-  with no usable address all share one count; the gateway always passes an
-  address, so today there are none.
+  with no caller named all share one count; the gateway names every request
+  whose address it can read.
 - **A username whose account setup cannot be finished stays taken.** The
   account's first event is the claim on the name. Its principal's role and
   the session's upgrade follow as steps, tried again by the request, by the
@@ -506,11 +518,9 @@ it is closed.
   `challenge.password`, `session.save`, `account.add-email`,
   `account.verify-authenticator` (which also counts a try as
   `account.disable-two-factor` does) and
-  `account.recover-password`; the part of an address that
-  names a caller, in `challenge.issue`, `challenge.issue-factor`,
-  `account.register`, `challenge.password` and `account.add-email`, where `account.add-email`
-  also counts a request as `account.register` does, until it is written or
-  the limit is seen; the length a password must have, in
+  `account.recover-password`; the counting of a request until it is
+  written or the limit is seen, in `account.register` and
+  `account.add-email`; the length a password must have, in
   `account.register`, `account.set-password` and
   `account.recover-password`, with its 72 bytes also in
   `challenge.password`; the root an email's claim or account is on, worked

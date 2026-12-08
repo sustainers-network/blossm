@@ -313,7 +313,7 @@ export default async ({ network, stores, commands, standIns = {} }) => {
           );
         },
       commandFn:
-        ({ path, idempotency, context, claims, txId, ip }) =>
+        ({ path, idempotency, context, claims, txId, callerHmac }) =>
         ({
           name,
           domain,
@@ -328,7 +328,7 @@ export default async ({ network, stores, commands, standIns = {} }) => {
             payload,
             ...(options && { options }),
             headers: { issued: new Date().toISOString(), idempotency },
-            tx: { ip, id: txId, path },
+            tx: { ...(callerHmac && { callerHmac }), id: txId, path },
             root,
             context: sentContext,
             claims: sentClaims,
@@ -414,10 +414,10 @@ export default async ({ network, stores, commands, standIns = {} }) => {
     // A store by its service and domain, as `core.scene`.
     store: (name) => storeOf[name],
     // A request to a command. Answers its status and body, or the error.
-    // `ip` is the caller's address, as a gateway passes it on.
+    // `callerHmac` is the caller's name, as a gateway passes it on.
     request: (
       id,
-      { payload = {}, context, claims, idempotency, options: sent, ip } = {}
+      { payload = {}, context, claims, idempotency, options: sent, callerHmac } = {}
     ) =>
       commandOf[id]
         .post({
@@ -426,7 +426,7 @@ export default async ({ network, stores, commands, standIns = {} }) => {
           context,
           claims,
           options: sent,
-          ...(ip && { tx: { ip } }),
+          ...(callerHmac && { tx: { callerHmac } }),
         })
         .catch((error) => ({ statusCode: error.statusCode, error })),
     notify,

@@ -477,7 +477,7 @@ describe("Command handler unit tests", () => {
       const request = async (
         sentContext = context,
         sentPayload = payload,
-        { ip, options: sentOptions } = {}
+        { callerHmac, options: sentOptions } = {}
       ) => {
         const reply = {};
         const res = {
@@ -497,8 +497,8 @@ describe("Command handler unit tests", () => {
               claims,
               headers: {},
               ...(sentOptions && { options: sentOptions }),
-              // The caller's address, as a gateway passes it on.
-              ...(ip && { tx: { ip } }),
+              // The caller's name, as a gateway passes it on.
+              ...(callerHmac && { tx: { callerHmac } }),
             },
           },
           res
@@ -792,14 +792,14 @@ describe("Command handler unit tests", () => {
         "complete",
       ]);
     });
-    describe("the limit on registrations from one address", () => {
-      const ip = "203.0.113.7";
+    describe("the limit on registrations by one caller", () => {
+      const callerHmac = "7".repeat(64);
       // Another session and username each time: a session makes one account.
       const ask = (r, number, from) =>
         r.request(
           { ...context, session: { ...session, root: `some-session-root-${number}` } },
           { username: `some_user-${number}`, password },
-          { ip: from }
+          { callerHmac: from }
         );
 
       it("counts each registration before hashing, and refuses the sixth in 15 minutes with nothing hashed or claimed", async () => {
@@ -809,7 +809,7 @@ describe("Command handler unit tests", () => {
         const r = runtime();
 
         for (let number = 1; number <= 5; number++) {
-          expect((await ask(r, number, ip)).status).to.equal(202);
+          expect((await ask(r, number, callerHmac)).status).to.equal(202);
           clock.tick(60 * 1000);
         }
         // Each was counted before its password was hashed.
@@ -817,7 +817,7 @@ describe("Command handler unit tests", () => {
         const before = await r.counts();
         hashFake.resetHistory();
 
-        const error = await thrownBy(() => ask(r, 6, ip));
+        const error = await thrownBy(() => ask(r, 6, callerHmac));
 
         expect(error.statusCode).to.equal(409);
         expect(error.toJSON().info.reason).to.equal("requests");
@@ -826,62 +826,52 @@ describe("Command handler unit tests", () => {
 
         // The session that registered is still answered, and a taken or
         // malformed username still told so: none of that is counted.
-        expect((await ask(r, 1, ip)).status).to.equal(202);
+        expect((await ask(r, 1, callerHmac)).status).to.equal(202);
         expect(
-          (await thrownBy(() => r.request(other, { username: "some_user-1", password }, { ip })))
+          (await thrownBy(() => r.request(other, { username: "some_user-1", password }, { callerHmac })))
             .toJSON().info.reason
         ).to.equal("username-unavailable");
         expect(await r.counts()).to.deep.equal(before);
 
-        // Another address is not held back by this one.
-        expect((await ask(r, 7, "203.0.113.8")).status).to.equal(202);
+        // Another caller is not held back by this one.
+        expect((await ask(r, 7, "8".repeat(64))).status).to.equal(202);
 
         // The first of the five is 15 minutes old a moment before this, and
         // the second is not yet.
         clock.tick(10 * 60 * 1000 - 1);
-        expect((await thrownBy(() => ask(r, 6, ip))).statusCode).to.equal(409);
+        expect((await thrownBy(() => ask(r, 6, callerHmac))).statusCode).to.equal(409);
         clock.tick(1);
-        expect((await ask(r, 6, ip)).status).to.equal(202);
-        expect((await thrownBy(() => ask(r, 8, ip))).statusCode).to.equal(409);
+        expect((await ask(r, 6, callerHmac)).status).to.equal(202);
+        expect((await thrownBy(() => ask(r, 8, callerHmac))).statusCode).to.equal(409);
       });
-      it("holds the addresses of one IPv6 /64 to one count, and requests with no usable address to another", async () => {
+      it("holds each caller to its own count, and requests with no caller named to one", async () => {
         replace(deps, "hash", fake.resolves("some-hash"));
         const r = runtime();
-        const addresses = [
-          "2001:db8:1:2::1",
-          "2001:db8:1:2:ffff:0:0:9",
-          "2001:db8:1:3::1",
-          "::1",
-          "203.0.113.7",
-          "not-an-address",
-          "203.0.113.7, 198.51.100.1",
-          undefined,
-        ];
-        for (const [number, from] of addresses.entries())
+        const callers = [callerHmac, callerHmac, "8".repeat(64), undefined, undefined];
+        for (const [number, from] of callers.entries())
           expect((await ask(r, number, from)).status).to.equal(202);
 
         const roots = r.requests().map((e) => e.headers.root);
         expect(roots[1]).to.equal(roots[0]);
-        expect(roots[6]).to.equal(roots[5]);
-        expect(roots[7]).to.equal(roots[5]);
-        expect(new Set(roots).size).to.equal(5);
+        expect(roots[4]).to.equal(roots[3]);
+        expect(new Set(roots).size).to.equal(3);
 
         // A count holds a time and an id, and nothing of who or what.
         for (const count of r.requests()) {
           expect(Object.keys(count.payload)).to.deep.equal(["requested", "requestId"]);
-          for (const from of addresses.filter(Boolean))
+          for (const from of callers.filter(Boolean))
             expect(count.headers.root).to.not.include(from);
           expect(JSON.stringify([count.payload, count.headers.root])).to.not.match(
             /some_user|some-password/
           );
         }
       });
-      it("counts all of four registrations from one address at the same moment, and refuses none on a number", async () => {
+      it("counts all of four registrations by one caller at the same moment, and refuses none on a number", async () => {
         replace(deps, "hash", fake.resolves("some-hash"));
         const r = runtime();
 
         const results = await Promise.allSettled(
-          [1, 2, 3, 4].map((number) => ask(r, number, ip))
+          [1, 2, 3, 4].map((number) => ask(r, number, callerHmac))
         );
 
         expect(results.map((result) => result.value?.status)).to.deep.equal([
@@ -892,11 +882,11 @@ describe("Command handler unit tests", () => {
       it("answers with the limit, and not a refused number, when the limit is reached while a count is tried again", async () => {
         replace(deps, "hash", fake.resolves("some-hash"));
         const r = runtime();
-        await ask(r, 1, ip);
+        await ask(r, 1, callerHmac);
 
         // Six at once, with four left.
         const results = await Promise.allSettled(
-          [2, 3, 4, 5, 6, 7].map((number) => ask(r, number, ip))
+          [2, 3, 4, 5, 6, 7].map((number) => ask(r, number, callerHmac))
         );
 
         expect(
@@ -912,11 +902,11 @@ describe("Command handler unit tests", () => {
           r.events("core.account").filter((e) => e.headers.action == "register-username")
         ).to.have.lengthOf(5);
       });
-      it("counts both of two registrations from one address at the same moment", async () => {
+      it("counts both of two registrations by one caller at the same moment", async () => {
         replace(deps, "hash", fake.resolves("some-hash"));
         const r = runtime();
 
-        const replies = await Promise.all([ask(r, 1, ip), ask(r, 2, ip)]);
+        const replies = await Promise.all([ask(r, 1, callerHmac), ask(r, 2, callerHmac)]);
 
         expect(replies.map((reply) => reply.status)).to.deep.equal([202, 202]);
         expect(r.requests().map((e) => e.headers.number)).to.deep.equal([0, 1]);

@@ -123,7 +123,7 @@ testing:
   # beside the payload. `tokens` is held against the body's
   # `_tokens` as `response` is against the body. `code` is the status expected.
   # A `response` must be held in the body; a key with no value only has to be
-  # there. `ip` is sent as the caller's address. A step with an `event` is no
+  # there. `callerHmac` is sent as the caller's name. A step with an `event` is no
   # post: it saves that event to its store and pushes its notice to the command
   # as Pub/Sub does, once, once more, then twice at the same time. Each must be
   # answered `code`, and none after the first may add an event to any store.
@@ -343,7 +343,7 @@ testing:
         password: some-password
       # An address of its own, so that this try is not counted with the
       # others at this username.
-      ip: 203.0.113.21
+      callerHmac: "2121212121212121212121212121212121212121212121212121212121212121"
       context:
         network: some.network
         session:
@@ -399,7 +399,7 @@ testing:
         password: some-password
       # An address of its own, so that this try is not counted with the
       # others at this username.
-      ip: 203.0.113.22
+      callerHmac: "2222222222222222222222222222222222222222222222222222222222222222"
       context:
         network: some.network
         session:
@@ -411,56 +411,56 @@ testing:
         aud: some-aud
         exp: 9999-12-31T00:00:00.000Z
       code: 409
-    # A sixth try at one username from one address within 15 minutes: 409,
+    # A sixth try at one username from one caller within 15 minutes: 409,
     # with no password compared. The count's root is the one worked out from
-    # the account's root and the address in `ip`.
+    # the account's root and the name in `callerHmac`.
     - pre:
-        # The first of five tries counted for the address, dated so that it is
+        # The first of five tries counted for the caller, dated so that it is
         # always within the last 15 minutes.
         - domain: challenge
           service: core
-          root: 8b7fcc31-0de5-4d3c-82ef-5b7a1e256b71
+          root: e1022179-d70e-4b14-bd61-d3fda310d346
           action: request
           payload:
             requested: 9999-12-31T00:00:00.000Z
             requestId: some-request-id-1
-        # The second of five tries counted for the address, dated so that it
+        # The second of five tries counted for the caller, dated so that it
         # is always within the last 15 minutes.
         - domain: challenge
           service: core
-          root: 8b7fcc31-0de5-4d3c-82ef-5b7a1e256b71
+          root: e1022179-d70e-4b14-bd61-d3fda310d346
           action: request
           payload:
             requested: 9999-12-31T00:00:00.000Z
             requestId: some-request-id-2
-        # The third of five tries counted for the address, dated so that it is
+        # The third of five tries counted for the caller, dated so that it is
         # always within the last 15 minutes.
         - domain: challenge
           service: core
-          root: 8b7fcc31-0de5-4d3c-82ef-5b7a1e256b71
+          root: e1022179-d70e-4b14-bd61-d3fda310d346
           action: request
           payload:
             requested: 9999-12-31T00:00:00.000Z
             requestId: some-request-id-3
-        # The fourth of five tries counted for the address, dated so that it
+        # The fourth of five tries counted for the caller, dated so that it
         # is always within the last 15 minutes.
         - domain: challenge
           service: core
-          root: 8b7fcc31-0de5-4d3c-82ef-5b7a1e256b71
+          root: e1022179-d70e-4b14-bd61-d3fda310d346
           action: request
           payload:
             requested: 9999-12-31T00:00:00.000Z
             requestId: some-request-id-4
-        # The fifth of five tries counted for the address, dated so that it is
+        # The fifth of five tries counted for the caller, dated so that it is
         # always within the last 15 minutes.
         - domain: challenge
           service: core
-          root: 8b7fcc31-0de5-4d3c-82ef-5b7a1e256b71
+          root: e1022179-d70e-4b14-bd61-d3fda310d346
           action: request
           payload:
             requested: 9999-12-31T00:00:00.000Z
             requestId: some-request-id-5
-      ip: 203.0.113.7
+      callerHmac: "7777777777777777777777777777777777777777777777777777777777777777"
       payload:
         username: some-limited-username
         password: some-password

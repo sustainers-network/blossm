@@ -62,7 +62,6 @@ testing:
           id: some-id
           state:
             device:
-              ip: some-ip
               type: mobile
               platform: ios
               agent: some-agent
@@ -74,7 +73,6 @@ testing:
               network: local.network
             update:
               device:
-                ip: some-ip
                 type: mobile
                 platform: ios
                 agent: some-agent
@@ -84,7 +82,6 @@ testing:
           id: some-id
           state:
             device:
-              ip: some-other-ip
               type: desktop
               platform: browser
               agent: some-other-agent
@@ -96,7 +93,6 @@ testing:
               network: local.network
             update:
               device:
-                ip: some-other-ip
                 type: desktop
                 platform: browser
                 agent: some-other-agent
@@ -140,7 +136,6 @@ testing:
       root: some-session-root
       payload:
         device:
-          ip: some-ip
           type: mobile
           platform: ios
           agent: some-agent
@@ -154,7 +149,6 @@ testing:
         values:
           - body:
               device:
-                ip: some-ip
                 type: mobile
                 platform: ios
                 agent: some-agent

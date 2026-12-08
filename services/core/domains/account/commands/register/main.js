@@ -1,4 +1,3 @@
-import { isIP, isIPv6 } from "node:net";
 
 import deps from "./deps.js";
 
@@ -49,38 +48,18 @@ const rootFor = (parts) => {
 const hashOf = ({ root, service, network }) =>
   digest([network, service, root]).toString("hex");
 
-// The part of an address that says who is calling, as `challenge.issue` works
-// it out: a copy, since a command's build holds only its own files. A host on
-// IPv6 is usually handed a whole /64, so its first four groups are what stay
-// the same. Anything that isn't one address is no caller at all.
-const caller = (ip) => {
-  if (!isIP(ip)) return undefined;
-  if (!isIPv6(ip)) return ip;
-  // Write out the groups that "::" stands for, then keep the first four.
-  const [head, tail] = ip.split("::");
-  const before = head ? head.split(":") : [];
-  const after = tail ? tail.split(":") : [];
-  return (
-    tail === undefined
-      ? before
-      : [...before, ...Array(8 - before.length - after.length).fill("0"), ...after]
-  )
-    .slice(0, 4)
-    .join(":");
-};
-
-// Counts this registration against the caller's address, and refuses it if
-// the limit is reached. Requests with no usable address share one count.
+// Counts this registration against the caller, and refuses it if the limit
+// is reached. Requests with no caller named share one count.
 //
 // The count is an aggregate of its own in the account store, on a root worked
-// out from the address. The limit is checked before anything is written, and
+// out from the caller's name. The limit is checked before anything is written, and
 // the count is then written, numbered, before a password is hashed or a
 // username claimed. So a refused request counts nowhere and claims nothing.
 // A count that loses its number to another at the same moment is read and
 // checked again, until it is written or the limit is reached. Each lost
 // number is one more counted, so the limit ends the tries.
-const countRequest = async ({ ip, aggregateFn, logEventsFn, generateRootFn }) => {
-  const root = rootFor(["account.register", "caller", caller(ip) ?? ""]);
+const countRequest = async ({ callerHmac, aggregateFn, logEventsFn, generateRootFn }) => {
+  const root = rootFor(["account.register", "caller", callerHmac ?? ""]);
 
   for (;;) {
     const count = await aggregateFn(root, { notFoundThrows: false });
@@ -197,8 +176,9 @@ export default async ({
   operation,
   payload,
   context,
-  // The caller's address, when the request came through a gateway.
-  ip,
+  // The caller's name: a keyed hash of its address that the gateway makes,
+  // when the request came through one. The address itself is not passed on.
+  callerHmac,
   // `finish` is for the command that signs in with a password, once it has
   // found this account's password right and its setup unfinished: the setup
   // is finished, and nothing is registered, counted or signed. A gateway
@@ -316,7 +296,7 @@ export default async ({
     network: process.env.NETWORK,
   });
 
-  await countRequest({ ip, aggregateFn, logEventsFn, generateRootFn });
+  await countRequest({ callerHmac, aggregateFn, logEventsFn, generateRootFn });
 
   const hash = await deps.hash(password);
 

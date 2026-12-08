@@ -44,7 +44,7 @@ re-checked since.
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1991` | Verified locally on 2026-12-08; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1992` | Verified locally on 2026-12-08; run the install in your checkout too |
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
@@ -61,13 +61,19 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.1991`, published from Toolbox source
-`40c4357ac7ef6008f2f9177665925e35be70d3cc`.
+since is `@blossm/cli` `0.0.1992`, from Toolbox source
+`b9de83b3d8843aa9b6ae0aac7fdb4230dc74af3b`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.1991` on
-2026-12-08. Do not deploy with an earlier CLI than `0.0.1991`: its gateway
-builds get their test token from `session.access`, the command that signs
-tokens, and an earlier CLI's gateway build fails. Versions before `0.0.1959`
+`package.json` pins `@blossm/cli` to an exact version: `0.0.1992` on
+2026-12-08. Do not deploy with an earlier CLI than `0.0.1992`: from it on a
+command gateway names each caller with a keyed hash of its address, commands
+are handed that name as `callerHmac` where they were handed `ip`, and stores
+keep no address: one sent by an earlier gateway is dropped, and a name that
+is not 64 lowercase hex characters is refused. A command built by this CLI
+behind a gateway built by an earlier one is handed no caller at all, so
+every request shares one count until the gateway is deployed too: deploy
+stores, commands and gateways in one run. Before any command gateway is built, make the
+[caller name secret](#caller-name-secret). Versions before `0.0.1959`
 generate MongoDB event stores only and ignore the fields this profile depends
 on: `defaults.eventStore: postgres`,
 `vendors.eventStore.postgres`, `environmentPrefixes`, `registries`,
@@ -321,7 +327,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1991` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1992` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
@@ -756,6 +762,45 @@ The deployment of each command grants its own use, as for the token keys:
 `verify-authenticator` may decrypt with it. No other identity is given
 either. The `email/address` key was made the same way, by hand, and its
 creation is not written down here.
+
+### Caller name secret
+
+A command gateway names each request's caller with an HMAC of its address
+under one secret, `caller-hmac-key`, and passes on the name and never the
+address. The operator makes the secret once for each environment, before
+any command gateway is built: a gateway reads it before it listens and will
+not start without it.
+
+```bash
+gcloud auth application-default login --account="$OPERATOR"
+env -u GOOGLE_APPLICATION_CREDENTIALS \
+  blossm secret create caller-hmac-key -m "$(openssl rand -hex 32)" -e development
+```
+
+`blossm secret create` signs in with application default credentials, which
+are a login of their own and expire apart from `gcloud auth login`. If the
+shell sets `GOOGLE_APPLICATION_CREDENTIALS` to a key file that is not there,
+the command stops before it does anything; `env -u` runs it without the
+variable. Both were met on development on 2026-12-08.
+
+Each command gateway's build grants its build identity and its own runtime
+identity leave to read the secret, so a command gateway needs
+`buildServiceAccounts.<env>` in `config.yaml` and its own
+`runtimeServiceAccounts.<env>` in its `blossm.yaml`, or the CLI refuses it.
+No other service is granted it.
+
+Replacing the secret gives every caller a new name and starts every count
+of requests again. Replace it only when it may have been read by someone
+who should not have it.
+
+The application keeps no address, but Google's request logs do, and they
+are outside what the application controls. Cloud Run writes each request's
+remote address to its request log, and a load balancer with logging on
+writes it too. An operator who does not want them kept can exclude Cloud
+Run request logs with a Logs Router exclusion on the `_Default` sink,
+shorten the retention of the log bucket, give the log reader roles only to
+those who need them, and turn logging off on the load balancer's backend
+services.
 
 ### Moving a key made before ML-DSA
 

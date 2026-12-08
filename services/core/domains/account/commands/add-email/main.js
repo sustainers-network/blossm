@@ -1,4 +1,3 @@
-import { isIP, isIPv6 } from "node:net";
 
 import deps from "./deps.js";
 
@@ -26,28 +25,8 @@ const rootFor = (parts) => {
   ].join("-");
 };
 
-// The part of an address that says who is calling, as `challenge.issue` works
-// it out: a copy, since a command's build holds only its own files. A host on
-// IPv6 is usually handed a whole /64, so its first four groups are what stay
-// the same. Anything that isn't one address is no caller at all.
-const caller = (ip) => {
-  if (!isIP(ip)) return undefined;
-  if (!isIPv6(ip)) return ip;
-  // Write out the groups that "::" stands for, then keep the first four.
-  const [head, tail] = ip.split("::");
-  const before = head ? head.split(":") : [];
-  const after = tail ? tail.split(":") : [];
-  return (
-    tail === undefined
-      ? before
-      : [...before, ...Array(8 - before.length - after.length).fill("0"), ...after]
-  )
-    .slice(0, 4)
-    .join(":");
-};
-
-// Counts this request against the caller's address and against the account,
-// and refuses it if either limit is reached. Requests with no usable address
+// Counts this request against the caller and against the account, and
+// refuses it if either limit is reached. Requests with no caller named
 // share one count.
 //
 // The answer that follows says whether an address has an account, so asking
@@ -60,14 +39,14 @@ const caller = (ip) => {
 // reached. Each lost number is one more counted, so the limits end the
 // tries.
 const countRequest = async ({
-  ip,
+  callerHmac,
   account,
   aggregateFn,
   logEventsFn,
   generateRootFn,
 }) => {
   const roots = [
-    rootFor(["account.add-email", "caller", caller(ip) ?? ""]),
+    rootFor(["account.add-email", "caller", callerHmac ?? ""]),
     rootFor(["account.add-email", "account", account.root]),
   ];
 
@@ -115,8 +94,9 @@ const countRequest = async ({
 export default async ({
   payload,
   context,
-  // The caller's address, when the request came through a gateway.
-  ip,
+  // The caller's name: a keyed hash of its address that the gateway makes,
+  // when the request came through one. The address itself is not passed on.
+  callerHmac,
   commandFn,
   aggregateFn,
   queryAggregatesFn,
@@ -165,7 +145,7 @@ export default async ({
   // From here the answer says whether the address is anyone's, so the
   // request is counted first.
   await countRequest({
-    ip,
+    callerHmac,
     account,
     aggregateFn,
     logEventsFn,

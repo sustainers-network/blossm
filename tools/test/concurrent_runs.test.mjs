@@ -1720,7 +1720,7 @@ test("account.add-email: an account that asks about addresses is answered five t
       payload: { email },
       context: from,
       claims,
-      ip: "203.0.113.7",
+      callerHmac: "7".repeat(64),
     });
 
   // Five at one moment, taken and free: each is counted, none lost.
@@ -3004,21 +3004,21 @@ const said = (r) =>
 // The times a count still holds.
 const counted = async (r, root) =>
   (await r.store("core.challenge").aggregate(root)).state.requests;
-const passwordAt = (r, from, { password = "some-password", ip } = {}) =>
+const passwordAt = (r, from, { password = "some-password", callerHmac } = {}) =>
   r.request("password.challenge.core", {
     payload: { username: "some-username", password },
     context: from,
     claims,
-    ip,
+    callerHmac,
   });
 
-test("challenge.password: a right password uses up none of the caller's tries, so six sessions sign in from one address one after another", async () => {
+test("challenge.password: a right password uses up none of the caller's tries, so six sessions sign in from one caller one after another", async () => {
   const r = await start();
   await registered(r);
-  const ip = "203.0.113.7";
+  const callerHmac = "7".repeat(64);
 
   for (let number = 1; number <= 6; number++) {
-    const reply = await passwordAt(r, await sessionOf(r, number), { ip });
+    const reply = await passwordAt(r, await sessionOf(r, number), { callerHmac });
     done(await r.settled());
     assert.equal(reply.statusCode, 202);
     assert.deepEqual(reply.body.receipt, { account: usernameAccount });
@@ -3042,30 +3042,30 @@ test("challenge.password: a right password uses up none of the caller's tries, s
   // Everyone's count keeps them all.
   assert.equal((await counted(r, everyone.root)).length, 6);
   nothingPlain(r, "some-password");
-  assert(!said(r).includes(ip));
+  assert(!said(r).includes(callerHmac));
 });
 
-test("challenge.password: five wrong passwords from one address are refused a sixth, and the right ones sent between them take none of them back", async () => {
+test("challenge.password: five wrong passwords from one caller are refused a sixth, and the right ones sent between them take none of them back", async () => {
   const r = await start();
   await registered(r);
-  const ip = "203.0.113.7";
+  const callerHmac = "7".repeat(64);
 
   for (let number = 1; number <= 5; number++) {
-    const wrong = await passwordAt(r, context, { password: "some-wrong-password", ip });
+    const wrong = await passwordAt(r, context, { password: "some-wrong-password", callerHmac });
     assert.deepEqual(wrong.error.toJSON().info, { reason: "credentials" });
     if (number == 5) break;
-    const right = await passwordAt(r, await sessionOf(r, number), { ip });
+    const right = await passwordAt(r, await sessionOf(r, number), { callerHmac });
     done(await r.settled());
     assert.equal(right.statusCode, 202);
   }
 
   const [{ headers: mine }] = challengeEvents(r, "request");
   assert.equal((await counted(r, mine.root)).length, 5);
-  const refused = await passwordAt(r, await sessionOf(r, 5), { ip });
+  const refused = await passwordAt(r, await sessionOf(r, 5), { callerHmac });
   assert.equal(refused.statusCode, 409);
   assert.deepEqual(refused.error.toJSON().info, { reason: "requests" });
-  // From another address the right password still signs in.
-  const elsewhere = await passwordAt(r, await sessionOf(r, 6), { ip: "203.0.113.8" });
+  // From another caller the right password still signs in.
+  const elsewhere = await passwordAt(r, await sessionOf(r, 6), { callerHmac: "8".repeat(64) });
   assert.equal(elsewhere.statusCode, 202);
 });
 
@@ -3094,13 +3094,13 @@ test("challenge.password: a wrong password counted at the moment a right one is 
 test("a caller with the password and no code of the app is made five second challenges in fifteen minutes and no sixth, and a sign-in that is finished gives its one back", async () => {
   const r = await start();
   await withApp(r);
-  const ip = "203.0.113.7";
+  const callerHmac = "7".repeat(64);
   const save = (from) =>
     r.request("save.session.core", {
       payload: { username: "some-username", password: "some-password" },
       context: from,
       claims,
-      ip,
+      callerHmac,
     });
 
   const sessions = [];
@@ -3136,7 +3136,7 @@ test("a caller with the password and no code of the app is made five second chal
     payload: { code: "000000" },
     context: { ...sessions[0], challenge: firsts[0].body.receipt.challenge },
     claims,
-    ip,
+    callerHmac,
   });
   assert.equal(wrong.statusCode, 409);
   assert.equal((await counted(r, root)).length, 5);
@@ -3144,7 +3144,7 @@ test("a caller with the password and no code of the app is made five second chal
     payload: { code: appCode(appSecret) },
     context: { ...sessions[0], challenge: firsts[0].body.receipt.challenge },
     claims,
-    ip,
+    callerHmac,
   });
   done(await r.settled());
   assert.equal(reply.statusCode, 202);
@@ -3156,15 +3156,15 @@ test("a caller with the password and no code of the app is made five second chal
   // The sixth session's password, sent again, is now given its challenge.
   owes(await save(last), "app");
   assert.equal((await counted(r, root)).length, 5);
-  // From another address the same account is asked for its code as before.
+  // From another caller the same account is asked for its code as before.
   owes(await r.request("save.session.core", {
     payload: { username: "some-username", password: "some-password" },
     context: await sessionOf(r, 7),
     claims,
-    ip: "203.0.113.8",
+    callerHmac: "8".repeat(64),
   }), "app");
   nothingPlain(r, "some-password");
-  for (const sent of [ip, "203.0.113.8", usernameAccount.root])
+  for (const sent of [callerHmac, "8".repeat(64), usernameAccount.root])
     assert(
       !JSON.stringify(
         [...challengeEvents(r, "request"), ...challengeEvents(r, "release-request")].map(
@@ -3172,5 +3172,5 @@ test("a caller with the password and no code of the app is made five second chal
         )
       ).includes(sent)
     );
-  assert(!said(r).includes(ip));
+  assert(!said(r).includes(callerHmac));
 });

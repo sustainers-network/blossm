@@ -1,4 +1,3 @@
-import { isIP, isIPv6 } from "node:net";
 
 import deps from "./deps.js";
 
@@ -30,28 +29,8 @@ const rootFor = (parts) => {
   ].join("-");
 };
 
-// The part of an address that says who is calling, as `challenge.issue` works
-// it out: a copy, for the same reason. A host on IPv6 is usually handed a
-// whole /64, so its first four groups are what stay the same. Anything that
-// isn't one address is no caller at all.
-const caller = (ip) => {
-  if (!isIP(ip)) return undefined;
-  if (!isIPv6(ip)) return ip;
-  // Write out the groups that "::" stands for, then keep the first four.
-  const [head, tail] = ip.split("::");
-  const before = head ? head.split(":") : [];
-  const after = tail ? tail.split(":") : [];
-  return (
-    tail === undefined
-      ? before
-      : [...before, ...Array(8 - before.length - after.length).fill("0"), ...after]
-  )
-    .slice(0, 4)
-    .join(":");
-};
-
 // Counts a new second challenge before it is made, and refuses it if the
-// caller's limit for the account is reached. Requests with no usable address
+// caller's limit for the account is reached. Requests with no caller named
 // share one count.
 //
 // A first proof found right is not counted against whoever sent it, so
@@ -69,12 +48,12 @@ const caller = (ip) => {
 // Answers where it was counted, which is all the challenge keeps of it.
 const countFlow = async ({
   account,
-  ip,
+  callerHmac,
   aggregateFn,
   logEventsFn,
   generateRootFn,
 }) => {
-  const root = rootFor(["factor-flows", account, caller(ip) ?? ""]);
+  const root = rootFor(["factor-flows", account, callerHmac ?? ""]);
 
   for (;;) {
     const count = await aggregateFn(root, { notFoundThrows: false });
@@ -127,8 +106,9 @@ const spent = ({ answered, outcome, expires, attempts = 0 }) =>
 // gateway.
 export default async ({
   context,
-  // The caller's address, when the request came through a gateway.
-  ip,
+  // The caller's name: a keyed hash of its address that the gateway makes,
+  // when the request came through one. The address itself is not passed on.
+  callerHmac,
   options: { proof } = {},
   aggregateFn,
   commandFn,
@@ -175,7 +155,7 @@ export default async ({
     !made &&
     (await countFlow({
       account: (factorAccount ?? upgrade.account).root,
-      ip,
+      callerHmac,
       aggregateFn,
       logEventsFn,
       generateRootFn,

@@ -77,6 +77,9 @@ const thrownBy = async (fn) => {
 // The command runtime and the event runner are real. `fail` names what fails
 // while it is set. The account is there, finished, unless `registered` says
 // otherwise, and asks for a second proof when `factor` says so.
+// A caller's name as a gateway makes one: 64 lowercase hex characters.
+const caller = (number) => String(number).padStart(64, "0");
+
 const fixture = ({ registered = "finished", push, factor } = {}) => {
   const stores = new Map();
   const kept = new Map();
@@ -251,7 +254,7 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
       ),
   };
   const runEvent = run(options);
-  const request = async (sent = payload, { ip, from = context, events } = {}) => {
+  const request = async (sent = payload, { callerHmac, from = context, events } = {}) => {
     const reply = {};
     const res = {
       set: () => res,
@@ -276,7 +279,7 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
           ...(events && { options: { events } }),
           headers: {},
           // The caller's address, as a gateway passes it on.
-          ...(ip && { tx: { ip } }),
+          ...(callerHmac && { tx: { callerHmac } }),
         },
       },
       res
@@ -484,30 +487,30 @@ describe("Password sign-in through the command runtime", () => {
       assert.equal(f.signed.length, 1);
     });
 
-    it("lets one address try five wrong passwords for a username in 15 minutes, and compares nothing for the sixth", async () => {
+    it("lets one caller try five wrong passwords for a username in 15 minutes, and compares nothing for the sixth", async () => {
       const f = fixture();
       const wrong = { username, password: "some-wrong-password" };
       for (let i = 0; i < 5; i++) {
-        const error = await thrownBy(() => f.request(wrong, { ip: "203.0.113.7" }));
+        const error = await thrownBy(() => f.request(wrong, { callerHmac: caller(7) }));
         assert.equal(error.toJSON().info.reason, "credentials");
       }
       deps.compare.resetHistory();
       const before = await f.counts();
 
       // The right password is refused too.
-      const error = await thrownBy(() => f.request(payload, { ip: "203.0.113.7" }));
+      const error = await thrownBy(() => f.request(payload, { callerHmac: caller(7) }));
 
       assert.equal(error.statusCode, 409);
       assert.deepEqual(error.toJSON().info, { reason: "requests" });
       assert.equal(deps.compare.callCount, 0);
       assert.deepEqual(await f.counts(), before);
 
-      // Another username from that address, and that username from another
-      // address, are each still compared.
+      // Another username from that caller, and that username from another
+      // caller, are each still compared.
       await thrownBy(() =>
-        f.request({ username: "nobody-here", password }, { ip: "203.0.113.7" })
+        f.request({ username: "nobody-here", password }, { callerHmac: caller(7) })
       );
-      const reply = await f.request(payload, { ip: "203.0.113.8" });
+      const reply = await f.request(payload, { callerHmac: caller(8) });
       assert.equal(deps.compare.callCount, 2);
       assert.equal(reply.status, 202);
     });
@@ -526,20 +529,14 @@ describe("Password sign-in through the command runtime", () => {
       assert.equal((await f.request()).status, 202);
     });
 
-    it("counts an IPv6 host by its first four groups, and tries with no usable address together", async () => {
+    it("counts each caller on its own, and tries with no caller named together", async () => {
       const f = fixture();
       const wrong = { username, password: "wrong" };
-      for (const ip of [
-        "2001:db8:1:2::1",
-        "2001:db8:1:2:aaaa:bbbb:cccc:dddd",
-        "2001:0db8:1:2::ffff",
-      ])
-        await thrownBy(() => f.request(wrong, { ip }));
-      for (const ip of [undefined, "203.0.113.7, 198.51.100.1", "not-an-address"])
-        await thrownBy(() => f.request(wrong, { ip }));
+      for (const callerHmac of [caller(7), caller(7), caller(7), caller(8), undefined, undefined])
+        await thrownBy(() => f.request(wrong, { callerHmac }));
 
       const roots = f.of("request").map((e) => e.headers.root);
-      // Two counts of three, and the count of everyone's tries, six.
+      // Counts of three, one and two, and the count of everyone's tries, six.
       const perRoot = Object.values(Object.groupBy(roots, (root) => root))
         .map((of) => of.length)
         .sort();
@@ -550,7 +547,7 @@ describe("Password sign-in through the command runtime", () => {
       const f = fixture();
       for (let i = 0; i < 25; i++) {
         const error = await thrownBy(() =>
-          f.request({ username, password: "wrong" }, { ip: `203.0.113.${i}` })
+          f.request({ username, password: "wrong" }, { callerHmac: caller(i) })
         );
         assert.equal(error.toJSON().info.reason, "credentials");
       }
@@ -561,7 +558,7 @@ describe("Password sign-in through the command runtime", () => {
       );
       assert.equal(total.length, 25);
       // The owner still signs in.
-      assert.equal((await f.request(payload, { ip: "198.51.100.1" })).status, 202);
+      assert.equal((await f.request(payload, { callerHmac: caller(99) })).status, 202);
     });
 
     it("counts a try again when another took its number, until it is written or the limit is reached", async () => {
@@ -603,12 +600,12 @@ describe("Password sign-in through the command runtime", () => {
       ...context,
       session: { ...session, root: `session-root-${number}` },
     });
-    const ip = "203.0.113.7";
+    const callerHmac = caller(7);
 
     it("is taken back from the caller's count by its own id, numbered just after its try and before the proof, and left in everyone's", async () => {
       const f = fixture();
 
-      assert.equal((await f.request(payload, { ip })).status, 202);
+      assert.equal((await f.request(payload, { callerHmac })).status, 202);
 
       const [mine, everyone] = f.of("request");
       const [release] = f.of("release-request");
@@ -632,7 +629,7 @@ describe("Password sign-in through the command runtime", () => {
 
       for (let number = 1; number <= 6; number++)
         assert.equal(
-          (await f.request(payload, { ip, from: from(number) })).status,
+          (await f.request(payload, { callerHmac, from: from(number) })).status,
           202
         );
 
@@ -646,11 +643,11 @@ describe("Password sign-in through the command runtime", () => {
       const wrong = { username, password: "some-wrong-password" };
 
       for (let number = 1; number <= 5; number++) {
-        const error = await thrownBy(() => f.request(wrong, { ip }));
+        const error = await thrownBy(() => f.request(wrong, { callerHmac }));
         assert.equal(error.toJSON().info.reason, "credentials");
         if (number < 5)
           assert.equal(
-            (await f.request(payload, { ip, from: from(number) })).status,
+            (await f.request(payload, { callerHmac, from: from(number) })).status,
             202
           );
       }
@@ -658,7 +655,7 @@ describe("Password sign-in through the command runtime", () => {
       assert.equal((await count(f)).state.requests.length, 5);
       deps.compare.resetHistory();
       const error = await thrownBy(() =>
-        f.request(payload, { ip, from: from(5) })
+        f.request(payload, { callerHmac, from: from(5) })
       );
       assert.deepEqual(error.toJSON().info, { reason: "requests" });
       assert.equal(deps.compare.callCount, 0);
@@ -677,7 +674,7 @@ describe("Password sign-in through the command runtime", () => {
         { username, password: long + "b" },
       ])
         assert.equal(
-          (await thrownBy(() => f.request(sent, { ip }))).toJSON().info.reason,
+          (await thrownBy(() => f.request(sent, { callerHmac }))).toJSON().info.reason,
           "credentials"
         );
 
@@ -696,7 +693,7 @@ describe("Password sign-in through the command runtime", () => {
         f.fail.step = "release-request";
         f.fail.error = error;
 
-        const reply = await f.request(payload, { ip });
+        const reply = await f.request(payload, { callerHmac });
 
         assert.equal(reply.status, 202);
         assert.equal(f.signed.length, 1);
@@ -706,12 +703,12 @@ describe("Password sign-in through the command runtime", () => {
 
     it("is taken back again when it is found right on a pickup, and never by a notice's run", async () => {
       const f = fixture();
-      await f.request(payload, { ip });
+      await f.request(payload, { callerHmac });
 
       await f.runEvent({ rule, event: f.proof() });
       assert.equal(f.of("release-request").length, 1);
 
-      assert.equal((await f.request(payload, { ip })).status, 202);
+      assert.equal((await f.request(payload, { callerHmac })).status, 202);
       assert.equal(f.of("pickup").length, 1);
       assert.equal(f.of("release-request").length, 2);
       assert.deepEqual((await count(f)).state.requests, []);
@@ -720,7 +717,7 @@ describe("Password sign-in through the command runtime", () => {
     it("is taken back when a second proof is still owed", async () => {
       const f = fixture({ factor: "email" });
 
-      const reply = await f.request(payload, { ip });
+      const reply = await f.request(payload, { callerHmac });
 
       assert.equal(reply.status, 202);
       assert.deepEqual(f.signed, []);
@@ -730,14 +727,14 @@ describe("Password sign-in through the command runtime", () => {
 
     it("keeps a count's write to a time and an id, and a take-back to an id", async () => {
       const f = fixture();
-      await f.request(payload, { ip });
+      await f.request(payload, { callerHmac });
 
       for (const { payload: counted } of f.of("request"))
         assert.deepEqual(Object.keys(counted), ["requested", "requestId"]);
       for (const { payload: released } of f.of("release-request"))
         assert.deepEqual(Object.keys(released), ["requestId"]);
       assert(!f.stored().includes(password));
-      assert(!f.stored().includes(ip));
+      assert(!f.stored().includes(callerHmac));
     });
   });
 
@@ -912,10 +909,10 @@ describe("Password sign-in through the command runtime", () => {
       await f.request();
       deps.compare.resetHistory();
 
-      // From three addresses, so that none waits for another's count.
+      // From three callers, so that none waits for another's count.
       const results = await Promise.all(
         [1, 2, 3].map((n) =>
-          f.request(payload, { ip: `203.0.113.${n}` }).catch((error) => error)
+          f.request(payload, { callerHmac: caller(n) }).catch((error) => error)
         )
       );
 
@@ -929,9 +926,9 @@ describe("Password sign-in through the command runtime", () => {
   it("accepts one of two right passwords sent at the same moment, and answers the other from it without a pickup", async () => {
     const f = fixture();
 
-    // From two addresses, so that neither waits for the other's count.
+    // From two callers, so that neither waits for the other's count.
     const replies = await Promise.all(
-      [1, 2].map((n) => f.request(payload, { ip: `203.0.113.${n}` }))
+      [1, 2].map((n) => f.request(payload, { callerHmac: caller(n) }))
     );
 
     assert.deepEqual(

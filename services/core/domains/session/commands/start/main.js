@@ -4,7 +4,7 @@ const NINETY_DAYS = 90 * MILLISECONDS_IN_DAY;
 
 import deps from "./deps.js";
 
-export default async ({ payload, context = {}, ip }) => {
+export default async ({ payload, context = {} }) => {
   // Create the root for this session.
   const root = deps.uuid();
   
@@ -19,7 +19,7 @@ export default async ({ payload, context = {}, ip }) => {
       network: process.env.NETWORK,
     },
     // The device will be attached to the context.
-    device: { ...payload.device, ...(ip && { ip }) },
+    device: payload.device,
   };
 
   // Create a long-lived token that'll last 90 days.
@@ -55,10 +55,7 @@ export default async ({ payload, context = {}, ip }) => {
       {
         root,
         action: "start",
-        payload: {
-          ...payload,
-          device: { ...payload.device, ...(ip && { ip }) },
-        },
+        payload,
         correctNumber: 0,
       },
     ],

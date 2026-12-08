@@ -252,7 +252,7 @@ export default async ({
     );
 
   // The command that owns passwords does all of a password sign-in, and what
-  // it answers is passed on as it is. The caller's address goes with the call,
+  // it answers is passed on as it is. The caller's name goes with the call,
   // and so do the events of a merge, which it writes once the password is
   // found right and before the session is given the account.
   if (sent(username)) {

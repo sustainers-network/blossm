@@ -270,10 +270,10 @@ describe("Command handler unit tests", () => {
   });
 
   describe("the count of second challenges made", () => {
-    const ip = "203.0.113.7";
+    const callerHmac = "7".repeat(64);
     // One call that makes a challenge: what was counted, and what
     // `challenge.issue` was handed.
-    const made = async ({ first, ip, counts = () => undefined } = {}) => {
+    const made = async ({ first, callerHmac, counts = () => undefined } = {}) => {
       const commandFn = fake(async ({ options }) => issued(options.root));
       const logEventsFn = fake();
       const state = first ?? proved();
@@ -288,7 +288,7 @@ describe("Command handler unit tests", () => {
           ? counts(root)
           : undefined
       );
-      const error = await thrownBy({ ip, aggregateFn, commandFn, logEventsFn });
+      const error = await thrownBy({ callerHmac, aggregateFn, commandFn, logEventsFn });
       return { error, commandFn, logEventsFn, aggregateFn };
     };
     const recent = (number, lastEventNumber = number - 1) => ({
@@ -299,7 +299,7 @@ describe("Command handler unit tests", () => {
     });
 
     it("counts a challenge that is made, numbered, before it is made, and hands on only where it was counted", async () => {
-      const { commandFn, logEventsFn } = await made({ ip });
+      const { commandFn, logEventsFn } = await made({ callerHmac });
 
       const [[counted]] = logEventsFn.firstCall.args;
       expect(logEventsFn).to.have.been.calledOnceWith([
@@ -319,35 +319,30 @@ describe("Command handler unit tests", () => {
         root: counted.root,
         requestId: "some-request-id",
       });
-      // Neither the address nor the account is written.
-      expect(JSON.stringify(logEventsFn.args)).to.not.include(ip);
+      // Neither the caller's name nor the account is written.
+      expect(JSON.stringify(logEventsFn.args)).to.not.include(callerHmac);
       expect(JSON.stringify(logEventsFn.args)).to.not.include(account.root);
     });
 
-    it("counts for the caller together with the account: an IPv6 host by its first four groups, requests with no usable address together, and an app's by the account it is checked against", async () => {
+    it("counts for the caller together with the account: requests with no caller named together, and an app's by the account it is checked against", async () => {
       const root = async (given) =>
         (await made(given)).logEventsFn.firstCall.args[0][0].root;
       const other = { ...account, root: "some-other-account-root" };
 
-      const mine = await root({ ip });
-      expect(await root({ ip })).to.equal(mine);
+      const mine = await root({ callerHmac });
+      expect(await root({ callerHmac })).to.equal(mine);
       const roots = [
         mine,
-        await root({ ip: "203.0.113.8" }),
-        await root({ ip: "2001:db8:1:2::1" }),
+        await root({ callerHmac: "8".repeat(64) }),
         await root({}),
-        await root({ ip, first: proved({ upgrade: { account: other, principal } }) }),
+        await root({ callerHmac, first: proved({ upgrade: { account: other, principal } }) }),
       ];
-      expect(new Set(roots).size).to.equal(5);
-      expect(await root({ ip: "2001:db8:1:2:aaaa:bbbb:cccc:dddd" })).to.equal(
-        roots[2]
-      );
-      expect(await root({ ip: "not-an-address" })).to.equal(roots[3]);
+      expect(new Set(roots).size).to.equal(4);
       // The account of the app, whatever the sign-in gives the session, and
       // when it gives it nothing.
       expect(
         await root({
-          ip,
+          callerHmac,
           first: proved({
             required: { method: "app" },
             factorAccount: account,
@@ -358,11 +353,11 @@ describe("Command handler unit tests", () => {
     });
 
     it("lets one caller have five made for an account in 15 minutes, and makes no sixth", async () => {
-      const fifth = await made({ ip, counts: () => recent(4) });
+      const fifth = await made({ callerHmac, counts: () => recent(4) });
       expect(fifth.error).to.equal(undefined);
       expect(fifth.logEventsFn.firstCall.args[0][0].correctNumber).to.equal(4);
 
-      const sixth = await made({ ip, counts: () => recent(5) });
+      const sixth = await made({ callerHmac, counts: () => recent(5) });
 
       expect(sixth.error.statusCode).to.equal(409);
       expect(sixth.error.toJSON().info).to.deep.equal({ reason: "requests" });
@@ -373,7 +368,7 @@ describe("Command handler unit tests", () => {
       // Counted again once the window has passed. One taken back is not
       // there to count: the store keeps only what is still counted.
       clock.tick(15 * 60 * 1000);
-      expect((await made({ ip, counts: () => recent(5) })).error).to.equal(
+      expect((await made({ callerHmac, counts: () => recent(5) })).error).to.equal(
         undefined
       );
     });
@@ -384,7 +379,7 @@ describe("Command handler unit tests", () => {
 
       await main({
         context,
-        ip,
+        callerHmac,
         options: { proof },
         aggregateFn: stores({
           made: {
@@ -418,7 +413,7 @@ describe("Command handler unit tests", () => {
       // five it is refused.
       const logEventsFn = fake.rejects(taken);
 
-      const error = await thrownBy({ ip, aggregateFn, commandFn, logEventsFn });
+      const error = await thrownBy({ callerHmac, aggregateFn, commandFn, logEventsFn });
 
       expect(error.toJSON().info).to.deep.equal({ reason: "requests" });
       expect(logEventsFn).to.have.been.calledTwice;
@@ -428,7 +423,7 @@ describe("Command handler unit tests", () => {
       const down = Object.assign(new Error("Down."), { statusCode: 503 });
       const once = fake.rejects(down);
       expect(
-        await thrownBy({ ip, aggregateFn: stores(), commandFn, logEventsFn: once })
+        await thrownBy({ callerHmac, aggregateFn: stores(), commandFn, logEventsFn: once })
       ).to.equal(down);
       expect(once).to.have.been.calledOnce;
       expect(commandFn).to.not.have.been.called;
