@@ -5,8 +5,9 @@ const KEPT_REQUESTS = 20;
 
 export default {
   // A count of challenge requests or of passwords tried. Its aggregate is
-  // keyed by the email or the username's account, alone or with the caller's
-  // address, not by a challenge.
+  // keyed by the email, the identity a recovery was asked for or the
+  // username's account, alone or with the caller's address, not by a
+  // challenge.
   request: (state, payload) => {
     return {
       ...state,

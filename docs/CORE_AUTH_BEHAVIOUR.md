@@ -163,23 +163,30 @@ the caller sees for such an error is unknown.
   password or with an empty or null username among them, is 400 with
   `reason: sign-in-form` before anything is read. A field of the wrong type
   is 409 from the framework's validation.
-- Preconditions: for an email, the session's principal has no subject yet,
-  or is the principal of that email's account, or 400. No password is taken
-  or checked. For a username, those of `challenge.password`: this command
+- Preconditions: for an email, those of `challenge.issue`, and none of its
+  own. No password is taken or checked. For a username, those of `challenge.password`: this command
   refuses nothing of its own.
 - Result: for an email, the status of `challenge.issue`, 202. Body:
   `receipt.challenge` and nothing else, whether or not the email has an
-  account, and also when it is the account the session already has. Cookie
+  account, whether that account was registered with it or given it by
+  `account.add-email`, and whatever account the session has. Cookie
   `challenge`. Nothing about the account is written until
-  the code is answered. A session whose principal is another account's is
-  answered 400 for every other address, see Risks. For a username, whatever `challenge.password`
+  the code is answered. A session whose principal is an account's is
+  answered the same 202 for every address, and no address is looked up: the
+  answered code gives it the account it has, see Risks. For a username, whatever `challenge.password`
   answers, passed on: 202 with `receipt.account`, the new `context` and
   cookie `access`, and no challenge.
 - Events: none of its own. It works out the events the challenge, or the
-  password's proof, will carry. For the email of the account the session
-  already has: none, and an upgrade to that account.
-  For a new email: account `register` with no password, principal `add-roles` (AccountAdmin)
-  and principal `set-subject`. For a known email: principal `add-roles` on the
+  password's proof, will carry. For a session whose principal is an
+  account's: none, and an upgrade to that account, whatever the address.
+  For a new email: account `register` with no password, on a root worked
+  out from the email's HMAC (SHA-256 of `account.identity`, `email` and the
+  HMAC, shaped as a uuid), numbered 0, with the account's own reference,
+  then principal `add-roles` (AccountAdmin)
+  and principal `set-subject`. An email is known when an aggregate of
+  core.account holds its HMAC: the account registered with it, or the claim
+  `account.add-email` had written, which names the username account that
+  is then read. For a known email: principal `add-roles` on the
   account's principal when it lacks a role the session's principal holds, a
   numbered principal `remove-roles` on the session's principal, and group
   `replace-admins` for each group the session's principal administers. For a
@@ -199,7 +206,12 @@ the caller sees for such an error is unknown.
   has gone stale by the time its code is answered ends that answer with 409
   and `reason: stale-merge`, and `save` has to be called again. So does a
   password sign-in's, and the same username and password sent again are
-  proved again with the merge worked out anew. Both run at one moment in
+  proved again with the merge worked out anew. Two sessions that sign up
+  with one new email and both answer: the account's number 0 is taken
+  once, so one account is registered, and the other answer ends as
+  `identity-taken`, 409 with `reason: email-unavailable`, with nothing of
+  its own written. Asking again signs that session in to the one account.
+  All run at one moment in
   `tools/test/concurrent_runs.test.mjs`.
 - Failure: a failure reading the secret, the account or KMS is thrown before
   any challenge. Whatever `challenge.issue` or `challenge.password` refuses
@@ -374,29 +386,38 @@ the caller sees for such an error is unknown.
 ### C.core.challenge.issue
 
 - Procedure: `services/core/domains/challenge/commands/issue`
-- Caller: internal only, no gateway route. Called by `session.save`, which
+- Caller: internal only, no gateway route. Called by `session.save`,
+  `account.add-email` and `account.recover-password`, each of which
   passes the events and the upgrade the challenge is to carry. It reads no
   account and works neither out.
-- Input: `email` (an email, lowercased). No password.
+- Input: `email` (an email, lowercased), or none: a challenge with no
+  email is counted, made, stored and answered as any other, and mailed to
+  nobody, so no code answers it. `account.recover-password` asks for one
+  when there is no address to mail. No password. `options.identity` names
+  what the request is counted against in place of the email, for a caller
+  that has to answer alike whether or not there is an address.
 - Preconditions: in this order. The network of the caller's signed context,
   or this service's own when the context has none, is a domain in its
   standard written form, or 400 with nothing counted or mailed. Fewer than 5
   requests for this email from this caller's address in 15 minutes, and fewer than 20 for the email from anyone,
   or 409 with `reason: requests`. With no usable address the email alone is
-  held to 5. Whether the email has an account is not asked.
+  held to 5. With `options.identity`, the same limits on that identity, and
+  the email's own counts are neither read nor written. Whether the email
+  has an account is not asked.
 - Result: 202. Body: `receipt.challenge`. Cookie `challenge`: a token good for
   one hour, signed with `jwt/challenge`, that carries the session's context.
   The code is six digits, kept as a hash, and expires after three minutes.
-- Events: `request` on the count for the email and on the count for the email
-  and address, numbered, written first. `issue` on a new challenge root,
+- Events: `request` on the count for the email, or the identity, and on the
+  count for it and the address, numbered, written first. `issue` on a new challenge root,
   numbered 0, with the hashed code, the upgrade, the caller's claims, the
-  carried events, and `delivery`: the sender, recipient, subject and message
+  carried events, and, when there is an email, `delivery`: the sender, recipient, subject and message
   with the code, as one text encrypted with the `email/address` key. The
   subject is "Your sign-in code for <network>". The message is plain text:
   "<code> is your code to sign in to <network>.", then, only when the network
   is not this service's own, "<network> uses Blossm for sign-in.", then "If
   you didn't ask for this code, ignore this email and don't share the code.",
-  with an empty line between them. The network is the one checked above,
+  with an empty line between them. The same words are mailed for an added
+  email and for a recovery. The network is the one checked above,
   never a payload field. All in core.challenge.
 - Timing: the counts are written before anything else. The `issue` event is
   written before the answer. This command mails nothing and calls no other
@@ -442,7 +463,16 @@ the caller sees for such an error is unknown.
   account before this answer's upgrade is answered 409 with
   `reason: session-has-account`, every time: the session keeps its account.
   A session that ended before it is answered 400 with
-  `reason: session-terminated`, every time.
+  `reason: session-terminated`, every time. A challenge whose carried
+  account events lost their place is answered 409, every time, with
+  nothing of its own written and the cookie kept: with
+  `reason: email-unavailable` ("This email isn't available. Ask for a new
+  code.", never with the address) when another account was registered
+  with the email or given it first, and with `reason: stale-account`
+  ("This account changed after the code was sent. Ask for a new code.")
+  when the account it was to change has changed since. A challenge that
+  carries no upgrade, an added email's from the account's own session
+  say, is answered 202 with no `context` and no token.
 - Events: `answer` on the challenge root, numbered, in core.challenge, with
   the time, its own number, the events the challenge carries, the upgrade and
   the claims kept from the token the challenge was issued for. Never the
@@ -457,6 +487,7 @@ the caller sees for such an error is unknown.
   challenge root, not numbered so that a pickup cannot take its place and
   kept once by its step, with `source` (the hash of
   the `answer` event), `outcome` (`completed`, `stale-merge`,
+  `identity-taken`, `stale-account`,
   `session-has-account` or `session-terminated`), the
   `session`, and the `principal` and `account` it was given. No code, token
   or address is in any event or step.
@@ -479,7 +510,17 @@ the caller sees for such an error is unknown.
   it was wrong and the rest are answered 412. Of several requests at once
   for an answered challenge, one gets the next pickup number and has its
   code compared; the rest are answered 412 with nothing compared. The
-  request and the notice of one answer write the same steps. Run both ways
+  request and the notice of one answer write the same steps. A step of
+  carried account events whose number is taken (412) is never tried again
+  at another number. The run reads what holds the root that was to be new,
+  numbered 0: nothing there means the account's own number was taken, and
+  the answer ends as `stale-account`. A claim there that names this
+  challenge's account means the other run of this same answer wrote the
+  step, and this one carries on. Anything else there ends the answer as
+  `identity-taken`. Both of a step's events are written together or not at
+  all, so the loser leaves neither. The request and the notice of one
+  answer read the same thing and so end alike, but for one case, see
+  Risks. Run both ways
   at one moment in `tools/test/concurrent_runs.test.mjs`.
 - Failure: if the answer or the failed attempt cannot be written, nothing else
   happens and the caller is not told whether the code was right. If anything
@@ -490,7 +531,8 @@ the caller sees for such an error is unknown.
   signing fails, everything is written, the request fails, the cookie is
   kept, and the same code gets the token. If the pickup cannot be written,
   the code is not compared. A stale merge writes nothing but `complete` with
-  `outcome: stale-merge`. An upgrade refused because the session has another
+  `outcome: stale-merge`, and an email taken or an account changed nothing
+  but `complete` with `outcome: identity-taken` or `stale-account`. An upgrade refused because the session has another
   account, or has ended, writes `complete` with that as its `outcome` after
   the carried events, which are not undone, see Risks.
 - Tests: `services/core/domains/challenge/commands/answer/test/unit/consumption.js`,
@@ -631,14 +673,15 @@ the caller sees for such an error is unknown.
 - Caller: the challenge commands, inside the deployment. On no gateway.
 - Input: actions `issue`, `answer`, `authenticate`, `complete`, `fail`,
   `pickup`, `request`. A root is a
-  challenge, or a request count named after the email's HMAC, alone or with
+  challenge, or a request count named after the email's HMAC, or after the
+  identity a caller of `challenge.issue` named, alone or with
   the caller's address, or the proof that a session's password was found
   right (worked out from the session's root, holding when, `method`, its
   number, the upgrade and the events it carries, never a username or password), or a count of
   passwords tried at a username, from one address or from everyone (worked
   out from the account's root).
 - Result: `issue`, `answer`, `authenticate` and `complete` merge their payload, so a
-  challenge's state keeps the encrypted `delivery`, and after `answer` its
+  challenge's state keeps the encrypted `delivery`, when it has one, and after `answer` its
   `answered` time and `answerNumber`, and after `complete` its `source` (the
   hash of the `answer` or `authenticate` event), `outcome`, `session`,
   `principal` and `account`. An `authenticate` saved over an earlier proof
@@ -700,8 +743,9 @@ the caller sees for such an error is unknown.
   account with `session.save` and the username and password. Called by
   `challenge.password` with `options.finish` for an account whose setup
   stopped partway, it finishes the work left for the stored event and
-  answers 204, signing nothing. A forgotten password cannot be recovered or
-  reset, and with no email on the account, which none can have yet, the
+  answers 204, signing nothing. A forgotten password is replaced with
+  `account.recover-password` when the account was given an email with
+  `account.add-email`. With no email on the account, the
   account is lost with it.
 - Events: first `request` on a count's root, worked out from the caller's
   address, numbered, in core.account, with a time and an id and nothing
@@ -924,31 +968,39 @@ the caller sees for such an error is unknown.
 ### S.core.account
 
 - Procedure: `services/core/domains/account/event_store`
-- Caller: `session.save`, `challenge.answer`, `challenge.password` (which
-  only reads), `account.register` and `account.set-password`, inside the
+- Caller: `session.save`, `challenge.answer`, `challenge.password`,
+  `account.add-email` and `account.recover-password` (which
+  only read), `account.register` and `account.set-password`, inside the
   deployment. On no
   gateway.
 - Input: actions `register`, `set-password`, `register-username`,
-  `complete`, `claim-session` and `request`. A root is an account, a
+  `complete`, `claim-session`, `claim-email`, `set-email` and `request`. A root is an account, an
+  email's claim (worked out from the email's HMAC, holding the HMAC and the
+  reference of the username account the email was added to), a
   session's claim on the one username it registered (worked out from the
   session's hash, holding the account's reference), or a count of
   registrations from one address (worked out from the address, holding the
-  times of its last five). An email is kept as an HMAC and encrypted, never
+  times of its last five). An account registered with an email is on the
+  root worked out from that email's HMAC, as a claim would be, so an email
+  has one or the other. An account an email was added to holds the address
+  encrypted and the claim's reference, `emailClaim`. An email is kept as an HMAC and encrypted, never
   plain. A
   username is kept lowercase and readable, in a store whose blocks are
   encrypted, with the password's bcrypt hash, the account's own reference,
   its principal and a hash of the session it was registered from; `complete`
   adds the hash of that event and how the setup ended. Indexed by `emailHmac`
   and the principal, not by username: a username's root is worked out from
-  it.
+  it. An email's account is found by that index, and written on the root
+  worked out from the HMAC.
 - Result: each action's payload is merged over the state, except
   `request`, which adds its time to a list of five.
 - Failure: a number already taken is 412, which is what keeps a username to
-  one account and a session to one username registration. `register` is not
-  numbered and is queued.
+  one account, a session to one username registration and an email to one
+  account: `register` and `claim-email` are both numbered 0 on the email's
+  root.
 - Tests: `services/core/domains/account/event_store/blossm.yaml`
-- Assumed: two registrations of one email at once. Nothing in the store keeps
-  an `emailHmac` to one account. Growth: counts and session claims are never
+- Assumed: against a real store, two registrations of one email at once
+  (the tools test runs them over a model). Growth: counts and claims are never
   removed, and every counted registration stays as an event.
 - Risks: `services/core/RISKS.md` (Account)
 
@@ -1673,7 +1725,9 @@ the caller sees for such an error is unknown.
   is refused with 400 and sends nothing.
 - Input: the stored `issue` event the notice names. Its `delivery` is
   decrypted with the `email/address` key into `from`, `to`, `subject` and
-  `message`.
+  `message`. An `issue` event with no `delivery` is a challenge that is
+  mailed to nobody: nothing is decrypted or sent, and `complete` is stored
+  with `outcome: no-delivery`.
 - Preconditions: the mail server accepts the connection, or an error before
   anything is sent.
 - Result: 204 to Pub/Sub once the mail server took the mail and `complete` is
