@@ -235,26 +235,31 @@ the caller sees for such an error is unknown.
   work it does for its own stored event. Needs `session` in the context.
 - Input: an object of references to add to the session (`principal`,
   `account`), each with `root`, `service` and `network`.
-- Preconditions: the session is not terminated, or 400. An empty payload does
-  nothing and answers 204.
+- Preconditions: an empty payload does nothing and answers 204. A session
+  that already holds every reference asked for is answered 202 and nothing
+  is written, also once it is terminated. Otherwise the session is not
+  terminated, or 400.
 - Result: 202. Body: the new `context`, which is the context sent with the
   references laid over it. No token: it signs nothing and holds no key. Its
   callers ask `session.access` for the token afterwards.
-- Events: `upgrade` on the session root, numbered, in core.session.
+- Events: `upgrade` on the session root, numbered, in core.session. None
+  when the session already holds the references.
 - Timing: written before the answer.
-- Idempotency: a repeat with the same `headers.idempotency` and payload is
-  dropped by the store and answered the same. Its callers send it as a step,
-  which carries the same value every time.
+- Idempotency: a repeat with the same references writes nothing more and is
+  answered the same, whatever `headers.idempotency` it carries.
 - Concurrency: when another writer takes the session's number between its
-  read and its write, it reads the session again once and writes at the next
-  number. When the other writer was the same step, sent by a request and by
-  its event's notice at one moment, the store finds the first's event by the
-  idempotency value and adds nothing. A second refusal is answered 412.
+  read and its write, it reads the session again and decides again: the
+  references are there now (the other writer was the same step, sent by a
+  request and by its event's notice at one moment) and it answers 202 with
+  no write; or the session is terminated and it answers 400; or it writes
+  at the next number. A third refusal is answered 412. Run both ways at one
+  moment in `tools/test/concurrent_runs.test.mjs`.
 - Failure: a store failure is thrown, and the caller's step is tried again.
 - Tests: `services/core/domains/session/commands/upgrade/test/unit/main.js`
 - Assumed: the generated suite against a real store, which only a build
   runs. The same step sent twice at one moment against a real store (the
-  unit test runs it over a model of the store's idempotency and numbering).
+  tools test runs it over the released store handlers and a model of the
+  database).
 - Risks: `services/core/RISKS.md` (Session)
 
 ### C.core.session.access

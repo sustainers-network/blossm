@@ -121,3 +121,114 @@ test("key.create: two notices of one key both run its work for the first time", 
   assert.deepEqual(actions(r, "system.key"), ["create", "complete"]);
   assert.deepEqual(actions(r, "core.principal"), ["add-roles", "set-subject"]);
 });
+
+const principal = { root: "some-principal-root", service: "core", network };
+const upgrade = (r, idempotency = "some-step") =>
+  r.request("upgrade.session.core", {
+    payload: { principal },
+    context,
+    idempotency,
+  });
+
+test("session.upgrade: one step sent twice at one moment writes one upgrade and answers both", async () => {
+  const r = await start();
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([upgrade(r), upgrade(r)]);
+
+  assert.deepEqual(statuses(replies), [202, 202]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "upgrade"]);
+});
+
+test("session.upgrade: another event takes its number, and it writes at the next", async () => {
+  const r = await start();
+  const sessions = r.store("core.session");
+  // Once, between the upgrade's read and its write.
+  sessions.before.transaction = async () => {
+    delete sessions.before.transaction;
+    await sessions.seed([
+      { root: session.root, action: "change-scene", payload: {} },
+    ]);
+  };
+
+  const reply = await upgrade(r);
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(actions(r, "core.session"), [
+    "start",
+    "change-scene",
+    "upgrade",
+  ]);
+});
+
+test("session.upgrade: an upgrade written before the session was terminated is answered, and nothing more is written", async () => {
+  const r = await start();
+  await upgrade(r);
+  await r
+    .store("core.session")
+    .seed([
+      {
+        root: session.root,
+        action: "terminate",
+        payload: { terminated: "some-date" },
+      },
+    ]);
+
+  const reply = await upgrade(r, "another-step");
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(actions(r, "core.session"), [
+    "start",
+    "upgrade",
+    "terminate",
+  ]);
+});
+
+test("session.upgrade: a session terminated before the upgrade is refused, also when that takes its number", async () => {
+  const r = await start();
+  const sessions = r.store("core.session");
+  sessions.before.transaction = async () => {
+    delete sessions.before.transaction;
+    await sessions.seed([
+      {
+        root: session.root,
+        action: "terminate",
+        payload: { terminated: "some-date" },
+      },
+    ]);
+  };
+
+  const replies = [await upgrade(r), await upgrade(r, "another-step")];
+
+  assert.deepEqual(statuses(replies), [400, 400]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "terminate"]);
+});
+
+test("a step that already wrote something else is still refused", async () => {
+  const r = await start();
+  const step = (root) =>
+    r.store("core.principal").commitStep({
+      consumer: "some.consumer.core",
+      rule: "some.rule.core",
+      operation: "some-operation",
+      step: "some-step",
+      eventData: [
+        {
+          event: {
+            headers: {
+              root,
+              action: "add-roles",
+              domain: "principal",
+              service: "core",
+              network,
+            },
+            payload: { roles: [] },
+          },
+        },
+      ],
+    });
+  await step("some-root");
+
+  await assert.rejects(step("some-other-root"), { statusCode: 409 });
+  assert.equal((await step("some-root")).body.outcome, "duplicate");
+});

@@ -34,9 +34,11 @@ it is closed.
 - **Two commands on one session at the same moment: one answers 412.**
   Every session event is numbered, so the second to arrive is refused and
   can be sent again. That is what stops two of them from both landing.
-  `upgrade` reads the session again once when it is the one refused, because
-  the request and the notice of one answer or one registration send it at
-  the same moment; a second refusal is passed on.
+  `upgrade` is the exception, because the request and the notice of one
+  answer or one registration send it at the same moment: when it is the one
+  refused it reads the session again, answers if what it was asked for is
+  there, and otherwise writes at the next number. A third refusal in a row
+  is passed on.
 - **`terminate` and `change-scene` skip the gateway's session checks.** They
   are routed with `protection: context` so that a session in a deleted scene
   can still leave it and log out. Each refuses a terminated session itself; a
