@@ -104,20 +104,18 @@ testing:
           agent: some-agent
 
   # Posts the build sends to the running command, in order and against the same
-  # stores. `ip` is sent as the address the request came from. `tokens` is held
+  # stores. `tokens` is held
   # against the body's `_tokens` as `response` is against the body. `code` is
   # the status expected. A `response` must be held in the body; a key with no
   # value only has to be there.
   steps:
     # A start with no context: 202, with a receipt naming the session and a
-    # context that holds the session, a network and the device with the caller's
-    # address.
+    # context that holds the session, a network and the device as it was sent.
     - payload:
         device:
           type: mobile
           platform: ios
           agent: some-agent
-      ip: some-ip
       response:
         receipt:
           session:
@@ -131,7 +129,6 @@ testing:
             service:
             network:
           device:
-            ip: some-ip
             type: mobile
             platform: ios
             agent: some-agent
@@ -148,7 +145,6 @@ testing:
           agent: some-agent
       context:
         network: some.network
-      ip: some-ip
       response:
         receipt:
           session:
@@ -162,7 +158,6 @@ testing:
             service:
             network:
           device:
-            ip: some-ip
             type: mobile
             platform: ios
             agent: some-agent

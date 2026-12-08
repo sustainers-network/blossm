@@ -15,7 +15,6 @@ const service = "some-service";
 const network = "some-network";
 const token = "some-token";
 const project = "some-projectl";
-const ip = "some-ip";
 
 process.env.DOMAIN = domain;
 process.env.SERVICE = service;
@@ -44,7 +43,6 @@ describe("Command handler unit tests", () => {
 
     const result = await main({
       payload,
-      ip,
     });
 
     expect(result).to.deep.equal({
@@ -54,7 +52,6 @@ describe("Command handler unit tests", () => {
             ...payload,
             device: {
               ...device,
-              ip,
             },
           },
           action: "start",
@@ -72,7 +69,6 @@ describe("Command handler unit tests", () => {
           },
           device: {
             ...device,
-            ip,
           },
         },
         receipt: {
@@ -101,7 +97,6 @@ describe("Command handler unit tests", () => {
           },
           device: {
             ...device,
-            ip,
           },
         },
       },
@@ -141,7 +136,6 @@ describe("Command handler unit tests", () => {
     const result = await main({
       payload,
       context,
-      ip,
     });
 
     expect(result).to.deep.equal({
@@ -150,7 +144,6 @@ describe("Command handler unit tests", () => {
           payload: {
             device: {
               ...device,
-              ip,
             },
           },
           action: "start",
@@ -168,7 +161,6 @@ describe("Command handler unit tests", () => {
           },
           device: {
             ...device,
-            ip,
           },
         },
         receipt: {
@@ -197,7 +189,6 @@ describe("Command handler unit tests", () => {
           },
           device: {
             ...device,
-            ip,
           },
         },
       },
@@ -234,7 +225,6 @@ describe("Command handler unit tests", () => {
     const result = await main({
       payload,
       context,
-      ip,
     });
 
     expect(result).to.deep.equal({
@@ -243,7 +233,6 @@ describe("Command handler unit tests", () => {
           payload: {
             device: {
               ...device,
-              ip,
             },
           },
           action: "start",
@@ -268,7 +257,6 @@ describe("Command handler unit tests", () => {
           },
           device: {
             ...device,
-            ip,
           },
         },
       },
@@ -290,7 +278,6 @@ describe("Command handler unit tests", () => {
           },
           device: {
             ...device,
-            ip,
           },
         },
       },

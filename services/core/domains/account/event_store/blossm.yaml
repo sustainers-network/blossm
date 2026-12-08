@@ -41,8 +41,8 @@ actions:
   - record-totp-step
   - use-recovery-code
   - regenerate-recovery-codes
-  # A count of registrations asked for from one address, on a root worked out
-  # from the address. Counts are never removed: every counted request stays
+  # A count of registrations asked for by one caller, on a root worked out
+  # from the caller's name. Counts are never removed: every counted request stays
   # as an event.
   - request
 

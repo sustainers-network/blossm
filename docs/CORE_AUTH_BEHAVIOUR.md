@@ -29,7 +29,7 @@ name the procedure has. The check works the id out from the procedure.
 
 ## Rules every row shares
 
-Read from the Toolbox packages that `@blossm/cli` 0.0.1991 builds with. None of
+Read from the Toolbox packages that `@blossm/cli` 0.0.1992 builds with. None of
 this is tested in this repository except where an end-to-end scenario is named.
 
 **Addresses.** A command route is `POST https://c.<domain>.<service>.<network>/<name>`
@@ -60,6 +60,18 @@ with no context.
   them. A command with `root: true` answers 400 without a root.
 - Only the parts of a token's context that are on this network or the core
   network reach a procedure. The rest are dropped by the gateway.
+
+**Who a caller is.** A command gateway names each request's caller with a
+keyed hash of the address it came from (`@blossm/caller-hmac`: HMAC-SHA-256
+under the secret `caller-hmac-key`, an IPv4 address whole and an IPv6
+address down to its /64), as 64 lowercase hex characters. That name is the
+request's `tx.callerHmac`, what a command is handed as `callerHmac`, and what
+the events the request writes keep in their `tx`. The address itself is
+handed to no command and kept in no event, count or view. A request whose
+address can't be read has no name. Where a row counts requests "by one
+caller" it counts by this name, and requests with no name share one count.
+So every address of one IPv6 /64 is one caller, and someone reaching the
+network over IPv4 and over IPv6 is two.
 
 **What a command answers.** 202 when it submitted events, with `_id` and `_tx`
 in the body. 200 when it has a response and no events. 204 with neither. A
@@ -129,8 +141,8 @@ the caller sees for such an error is unknown.
 - Caller: anyone. `protection: context`, so no token is needed. A valid access
   token, if sent, only lends its network to the new token.
 - Input: `device.type` (mobile, desktop, tablet), `device.platform` (ios,
-  android, browser), `device.agent` (string, no length limit). The gateway
-  adds the caller's address as `device.ip`.
+  android, browser), `device.agent` (string, no length limit). Nothing is
+  added to the device: the caller's address is not kept.
 - Preconditions: none.
 - Result: 202. Body: `context` (network, session, device) and
   `receipt.session`. Cookie `access`: a token good for 90 days, signed with the
@@ -432,8 +444,8 @@ the caller sees for such an error is unknown.
 - Preconditions: in this order. The network of the caller's signed context,
   or this service's own when the context has none, is a domain in its
   standard written form, or 400 with nothing counted or mailed. Fewer than 5
-  requests for this email from this caller's address in 15 minutes, and fewer than 20 for the email from anyone,
-  or 409 with `reason: requests`. With no usable address the email alone is
+  requests for this email by this caller in 15 minutes, and fewer than 20 for the email from anyone,
+  or 409 with `reason: requests`. With no caller named the email alone is
   held to 5. With `options.identity`, the same limits on that identity, and
   the email's own counts are neither read nor written. Whether the email
   has an account is not asked.
@@ -660,7 +672,7 @@ the caller sees for such an error is unknown.
 
 - Procedure: `services/core/domains/challenge/commands/password`
 - Caller: internal only, no gateway route. Called by `session.save` for a
-  sign-in with a username and a password, with the caller's address passed
+  sign-in with a username and a password, with the caller's name passed
   on. Needs `session` in the context, or 403.
 - Input: exactly `username` and `password`, both strings, or 409 from the
   framework's validation. The username is lowercased. Nothing else is asked
@@ -669,11 +681,10 @@ the caller sees for such an error is unknown.
   the session's own principal into the account's, to write once the
   password is found right. A gateway passes no such thing on.
 - Preconditions: in this order. Fewer than 5 tries counted for this username
-  from the caller's address in the last 15 minutes, or 409 with
+  by one caller in the last 15 minutes, or 409 with
   `reason: requests` and no password compared. A try whose password is
   found right is taken back from this count, so it is wrong passwords
-  that are limited, see Events. An IPv6 address is counted by
-  its first four groups, and tries with no usable address share one count.
+  that are limited, see Events. Tries with no caller named share one count.
   The username is counted whether or not it has an account, and it has no
   limit of its own, see Risks. For a session that already proved a password:
   fewer than five tries at picking that up so far, or 409 with
@@ -816,19 +827,18 @@ the caller sees for such an error is unknown.
   can still sign someone in, or 409 with `reason: factor-spent` ("This
   sign-in ran out. Start it again."): it ended in a refusal, or was never
   answered and has expired or had five wrong answers. When it is not there:
-  fewer than 5 second challenges made for this account from the caller's
-  address in the last 15 minutes and still counted, or 409 with
+  fewer than 5 second challenges made for this account by one caller
+  in the last 15 minutes and still counted, or 409 with
   `reason: requests` ("Too many sign-ins have been started. Try again in a
-  few minutes."). The account is the one the second proof belongs to. An
-  IPv6 address is counted by its first four groups, and calls with no
-  usable address share one count for the account. Then those of
+  few minutes."). The account is the one the second proof belongs to. Calls with no
+  caller named share one count for the account. Then those of
   `challenge.issue` for a mailed code.
 - Result: 202. Body: `receipt.challenge` and `required.method`. Cookie
   `challenge`, a token for the second challenge signed by
   `challenge.issue` with the first proof's claims. The same for every call
   for one proof.
 - Events: for a second challenge that is not there yet, a numbered
-  `request` on the count for the account and the caller's address (its
+  `request` on the count for the account and the caller's name (its
   root worked out from both), with a time and an id and nothing else,
   written before the address is read or anything is mailed. It has
   `challenge.issue` write the second challenge on a root worked out from the session's root, the proof's
@@ -874,14 +884,14 @@ the caller sees for such an error is unknown.
   `pickup`, `request`, `release-request`. A root is a
   challenge, or a request count named after the email's HMAC, or after the
   identity a caller of `challenge.issue` named, alone or with
-  the caller's address, or the proof that a session's password was found
+  the caller's name, or the proof that a session's password was found
   right (worked out from the session's root, holding when, `method`, its
   number, the upgrade and the events it carries, never a username or password), or the
   second challenge of a sign-in (worked out from the session's root, the
   first proof's root, the number of its event and the method), or a count of
-  passwords tried at a username, from one address or from everyone (worked
+  passwords tried at a username, by one caller or by everyone (worked
   out from the account's root), or a count of second challenges made for an
-  account from one address (worked out from both).
+  account by one caller (worked out from both).
 - Result: `issue`, `answer`, `authenticate` and `complete` merge their payload, so a
   challenge's state keeps the encrypted `delivery`, when it has one, and after `answer` its
   `answered` time and `answerNumber`, and after `complete` its `source` (the
@@ -925,7 +935,7 @@ the caller sees for such an error is unknown.
   be at least 10 characters (Unicode code points) and at most 72 bytes, or
   400 with `reason: password_length`. Nothing else is asked of a password,
   and it is not checked against known breaches. The gateway adds the
-  caller's address.
+  caller's name.
 - Preconditions: in this order. The username is not `admin`,
   `administrator`, `api`, `auth`, `authenticator`, `blossm`, `root`,
   `security`, `support`, `system` or `www`, and no account has it, or 409
@@ -937,9 +947,9 @@ the caller sees for such an error is unknown.
   before that sign-in claims the username and its account is finished, but
   the session keeps the account it has: `session.upgrade` refuses the other,
   and the request is answered 403 by `session.access`, see Risks. Fewer than 5 registrations counted for the
-  caller's address in the last 15 minutes, or 409 with `reason: requests`,
-  as `challenge.issue` answers its limit. An IPv6 address is counted by its
-  first four groups, and requests with no usable address share one count.
+  caller in the last 15 minutes, or 409 with `reason: requests`,
+  as `challenge.issue` answers its limit. Requests with no caller named
+  share one count.
   Only a request that gets this far is counted: asking again for one's own
   account, and a username that is taken or malformed, are not.
 - Result: 202. Body: `receipt.account`, `receipt.principal`, the new
@@ -1064,9 +1074,8 @@ the caller sees for such an error is unknown.
   `reason: registering`. It has no other email, or 409 with
   `reason: account-has-email`: an account keeps the address it has, and one
   that has an address is told nothing about another. Fewer than 5 requests
-  that got this far by this account in 15 minutes, and fewer than 5 from
-  this caller's address, an IPv6 /64 counting as one address and requests
-  with no usable address sharing one count, or 409 with `reason: requests`,
+  that got this far by this account in 15 minutes, and fewer than 5 by
+  this caller, requests with no caller named sharing one count, or 409 with `reason: requests`,
   the same whether or not the address is anyone's. No other account has
   the address, by registration or by a claim, or 409 with
   `reason: email-unavailable` and "This email isn't available.", never with
@@ -1079,7 +1088,7 @@ the caller sees for such an error is unknown.
   Answering the code is answered 202 by `challenge.answer`, with the
   `challenge` cookie cleared and no token, since the session has the
   account already.
-- Events: `request` on the count for the caller's address and on the count
+- Events: `request` on the count for the caller's name and on the count
   for the account, each on a root worked out from what it counts, numbered,
   written together in core.account with a time and an id and nothing else,
   before the address is refused or mailed. None for the 204, nor for the
@@ -1132,9 +1141,9 @@ the caller sees for such an error is unknown.
   nobody has. The new password is taken as sent and must be at least 10
   characters (Unicode code points) and at most 72 bytes, or 400 with
   `reason: password_length`, asked before anything is read so that it says
-  nothing about the username. The gateway adds the caller's address.
+  nothing about the username. The gateway adds the caller's name.
 - Preconditions: those of `challenge.issue`, counted against the username:
-  fewer than 5 requests for this username from this caller's address in 15
+  fewer than 5 requests for this username by this caller in 15
   minutes, and fewer than 20 for the username from anyone, or 409 with
   `reason: requests`. The count is on a root worked out from the username,
   so it is the same count, and the same refusal, whether or not the
@@ -1490,8 +1499,8 @@ the caller sees for such an error is unknown.
   reference of the username account the email was added to), a
   session's claim on the one username it registered (worked out from the
   session's hash, holding the account's reference), or a count of
-  registrations from one address, or of addresses asked about with
-  `account.add-email` from one address or by one account (each worked out
+  registrations by one caller, or of addresses asked about with
+  `account.add-email` by one caller or by one account (each worked out
   from what it counts, holding the
   times of its last five). An account registered with an email is on the
   root worked out from that email's HMAC, as a claim would be, so an email

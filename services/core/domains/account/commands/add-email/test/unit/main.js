@@ -38,8 +38,8 @@ process.env.GCP_PROJECT = project;
 // The roots requests are counted on: SHA-256 of `account.add-email`, what is
 // counted and its name, shaped as a uuid.
 const accountCount = "265ecaac-b290-470e-9817-62fa182f3a57";
-const ip = "203.0.113.7";
-const callerCount = "2b05263c-d469-40b0-be03-5c56ccb9bc3d";
+const callerHmac = "7".repeat(64);
+const callerCount = "c463b8d1-8f8d-43e1-87b0-24d07b447d51";
 // A count that holds `times` requests made `ago` milliseconds ago.
 const counted = (times, ago = 0) => ({
   lastEventNumber: times - 1,
@@ -60,7 +60,7 @@ const run = async ({
   commandFn,
   counts = {},
   logEventsFn = fake.resolves(),
-  from = ip,
+  from = callerHmac,
 } = {}) => {
   const given = {
     aggregateFn: fake(async (root) =>
@@ -68,7 +68,7 @@ const run = async ({
     ),
     logEventsFn,
     generateRootFn: fake.returns("some-request-id"),
-    ip: from,
+    callerHmac: from,
     queryAggregatesFn: fake.resolves(held ? [held] : []),
     commandFn:
       commandFn ||
@@ -279,7 +279,7 @@ describe("Command handler unit tests", () => {
   });
 
   for (const [name, root] of Object.entries({
-    "from one address": callerCount,
+    "by one caller": callerCount,
     "by one account": accountCount,
   }))
     it(`refuses a sixth request ${name} within 15 minutes with 409, the same whether or not the address is anyone's, and writes and mails nothing`, async () => {
@@ -367,14 +367,14 @@ describe("Command handler unit tests", () => {
     assert.equal(failed.commandFn.callCount, 0);
   });
 
-  it("holds the addresses of one IPv6 /64 to one count, and requests with no usable address to another", async () => {
+  it("holds each caller to its own count, and requests with no caller named to one", async () => {
     const rootOf = async (from) =>
       (await run({ from })).logEventsFn.firstCall.args[0][0].root;
 
-    assert.equal(await rootOf("2001:db8:1:2::1"), "66b80957-7300-457f-b11d-50eb0549f4d2");
-    assert.equal(await rootOf("2001:db8:1:2:ffff::9"), "66b80957-7300-457f-b11d-50eb0549f4d2");
+    assert.equal(await rootOf(callerHmac), callerCount);
+    assert.equal(await rootOf("8".repeat(64)), "b1cdfdb6-3db9-4162-9cbf-df6d9632f93e");
     assert.equal(await rootOf(null), "31a5e5b9-716a-454f-95c9-fb2a52b5704d");
-    assert.equal(await rootOf("1.2.3.4, 5.6.7.8"), "31a5e5b9-716a-454f-95c9-fb2a52b5704d");
+    assert.equal(await rootOf(undefined), "31a5e5b9-716a-454f-95c9-fb2a52b5704d");
   });
 
   it("passes on what the issue command refuses", async () => {

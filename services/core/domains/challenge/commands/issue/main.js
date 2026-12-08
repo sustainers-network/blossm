@@ -3,7 +3,6 @@ import {
   SECONDS_IN_MINUTE,
 } from "@blossm/duration-consts";
 
-import { isIP, isIPv6 } from "node:net";
 import { domainToASCII } from "node:url";
 
 import deps from "./deps.js";
@@ -41,35 +40,12 @@ const mails = {
   }),
 };
 
-// The part of an address that says who is calling. A host on IPv6 is usually
-// handed a whole /64, so it has no end of addresses: its first four groups are
-// what stay the same.
-//
-// Anything that isn't one address is no caller at all. A gateway that passes
-// on a forwarding header as it came would otherwise let a caller be someone
-// new on every request, just by writing something new in front.
-const caller = (ip) => {
-  if (!isIP(ip)) return undefined;
-  if (!isIPv6(ip)) return ip;
-  // Write out the groups that "::" stands for, then keep the first four.
-  const [head, tail] = ip.split("::");
-  const before = head ? head.split(":") : [];
-  const after = tail ? tail.split(":") : [];
-  return (
-    tail === undefined
-      ? before
-      : [...before, ...Array(8 - before.length - after.length).fill("0"), ...after]
-  )
-    .slice(0, 4)
-    .join(":");
-};
-
 // Counts this request, and refuses it if a limit is reached.
 //
 // The tight limit is on the caller together with the email, so one caller
 // can't use up an email's allowance and lock its owner out. The email alone
 // has a looser limit that bounds codes sent from many callers at once. A
-// request with no usable address is held to the tight limit on the email.
+// request with no caller named is held to the tight limit on the email.
 //
 // Each count is an aggregate of its own in the challenge store. Every limit is
 // checked before anything is written, and the counts are then written
@@ -82,15 +58,16 @@ const caller = (ip) => {
 const hex = (value) => Buffer.from(String(value)).toString("hex");
 const countRequest = async ({
   email,
-  ip,
+  callerHmac,
   aggregateFn,
   logEventsFn,
   generateRootFn,
 }) => {
-  const from = caller(ip);
   const counts = [
-    ...(from ? [{ root: `${email}-from-${hex(from)}`, max: MAX_REQUESTS }] : []),
-    { root: email, max: from ? MAX_EMAIL_REQUESTS : MAX_REQUESTS },
+    ...(callerHmac
+      ? [{ root: `${email}-from-${callerHmac}`, max: MAX_REQUESTS }]
+      : []),
+    { root: email, max: callerHmac ? MAX_EMAIL_REQUESTS : MAX_REQUESTS },
   ];
 
   const aggregates = await Promise.all(
@@ -130,8 +107,9 @@ export default async ({
   payload,
   context,
   claims,
-  // The caller's address, when the request came through a gateway.
-  ip,
+  // The caller's name: a keyed hash of its address that the gateway makes,
+  // when the request came through one. The address itself is not passed on.
+  callerHmac,
   // `events` are any events to submit once the challenge is answered.
   // `upgrade` is an object of properties to add to the context of the
   // access token returned by answering this issued challenge. The caller
@@ -255,7 +233,7 @@ export default async ({
             message: payload.email,
           })
         )}`,
-    ip,
+    callerHmac,
     aggregateFn,
     logEventsFn,
     generateRootFn,

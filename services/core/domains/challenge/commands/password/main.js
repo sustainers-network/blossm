@@ -1,4 +1,3 @@
-import { isIP, isIPv6 } from "node:net";
 
 import deps from "./deps.js";
 
@@ -41,28 +40,8 @@ const rootFor = (parts) => {
   ].join("-");
 };
 
-// The part of an address that says who is calling, as `challenge.issue` works
-// it out: a copy, for the same reason. A host on IPv6 is usually handed a
-// whole /64, so its first four groups are what stay the same. Anything that
-// isn't one address is no caller at all.
-const caller = (ip) => {
-  if (!isIP(ip)) return undefined;
-  if (!isIPv6(ip)) return ip;
-  // Write out the groups that "::" stands for, then keep the first four.
-  const [head, tail] = ip.split("::");
-  const before = head ? head.split(":") : [];
-  const after = tail ? tail.split(":") : [];
-  return (
-    tail === undefined
-      ? before
-      : [...before, ...Array(8 - before.length - after.length).fill("0"), ...after]
-  )
-    .slice(0, 4)
-    .join(":");
-};
-
 // Counts this try before any password is compared, and refuses it if the
-// caller's limit is reached. Tries with no usable address share one count.
+// caller's limit is reached. Tries with no caller named share one count.
 //
 // The limit is on the caller together with the username, known or not. The
 // username alone has none: nothing tells its owner from anyone else before
@@ -81,12 +60,12 @@ const caller = (ip) => {
 // if its password is found right.
 const countAttempt = async ({
   identity,
-  ip,
+  callerHmac,
   aggregateFn,
   logEventsFn,
   generateRootFn,
 }) => {
-  const root = rootFor(["password-attempts", identity, caller(ip) ?? ""]);
+  const root = rootFor(["password-attempts", identity, callerHmac ?? ""]);
   // The id keeps a repeated idempotency key from making two tries look like
   // one event, which the store would drop without counting. A time and an id
   // are all a count holds.
@@ -246,8 +225,9 @@ export default async ({
   payload,
   context,
   claims,
-  // The caller's address, when the request came through a gateway.
-  ip,
+  // The caller's name: a keyed hash of its address that the gateway makes,
+  // when the request came through one. The address itself is not passed on.
+  callerHmac,
   // `events` are any events to write once the password is found right and
   // before the session is given the account: `session.save` works them out,
   // to hand the roles of the session's own principal to the account's.
@@ -270,7 +250,7 @@ export default async ({
 
   const counted = await countAttempt({
     identity: accountRoot,
-    ip,
+    callerHmac,
     aggregateFn,
     logEventsFn,
     generateRootFn,
