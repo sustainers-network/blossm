@@ -776,6 +776,46 @@ describe("Command handler unit tests", () => {
       deps.createJwt.firstCall.args[0].payload.context.challenge
     ).to.deep.equal({ method: "password", root, service, network });
   });
+  it("makes a challenge answered with an authenticator app's code with no code, mail or count, and keeps the account the code is checked against", async () => {
+    const logEventsFn = fake();
+    const account = { root: "some-account-root", service, network };
+    const { result, encryptFake } = await issue({
+      payload: {},
+      context,
+      claims,
+      options: { method: "app", account },
+      logEventsFn,
+    });
+
+    expect(logEventsFn).to.not.have.been.called;
+    expect(deps.randomIntOfLength).to.not.have.been.called;
+    expect(deps.hash).to.not.have.been.called;
+    expect(encryptFake).to.not.have.been.called;
+    expect(result.events[0].payload).to.deep.equal({
+      method: "app",
+      factorAccount: account,
+      claims,
+      issued: new Date().toISOString(),
+      expires: deps.moment().add(180, "s").toDate().toISOString(),
+    });
+    expect(
+      deps.createJwt.firstCall.args[0].payload.context.challenge.method
+    ).to.equal("app");
+  });
+  it("keeps that account beside a second proof that is an app's code, on a challenge that is mailed as any other", async () => {
+    const account = { root: "some-account-root", service, network };
+    const { result } = await issue({
+      context,
+      claims,
+      options: { required: { method: "app" }, account },
+    });
+
+    const [{ payload: issued }] = result.events;
+    expect(issued.required).to.deep.equal({ method: "app" });
+    expect(issued.factorAccount).to.deep.equal(account);
+    expect(issued.method).to.equal("email");
+    expect(issued.code).to.be.a("string");
+  });
   it("makes a challenge on the root its caller worked out, numbered 0, and makes no root of its own", async () => {
     const generateRootFn = fake.returns("some-request-id");
     const { result } = await issue({

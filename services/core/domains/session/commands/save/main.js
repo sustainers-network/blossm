@@ -356,12 +356,22 @@ export default async ({
     payload: { email },
     options: {
       events,
-      // The second proof an account asks for after the code: its password.
-      // The answered code then gives the session nothing, and what is said
-      // before it is answered is the same as for any address.
-      ...(account?.state.twoFactor?.enabled && {
-        required: { method: "password" },
-      }),
+      // The second proof an account asks for after the code: a code from
+      // its authenticator app, or its password. The answered code then
+      // gives the session nothing, and what is said before it is answered
+      // is the same as for any address.
+      ...(account?.state.twoFactor?.enabled &&
+        (account.state.twoFactor.method == "app"
+          ? {
+              required: { method: "app" },
+              // The account the app's code is checked against.
+              account: {
+                root: accountRoot,
+                service: process.env.SERVICE,
+                network: process.env.NETWORK,
+              },
+            }
+          : { required: { method: "password" } })),
       upgrade: {
         account: {
           root: accountRoot,

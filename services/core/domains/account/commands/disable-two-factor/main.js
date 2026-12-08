@@ -66,35 +66,60 @@ const countAttempt = async ({ account, aggregateFn, logEventsFn, generateRootFn 
   }
 };
 
-// Turns off the second proof of the username account in the caller's token.
-// The session is one proof and the account's password the other: a mail is
-// not asked for, so that someone who lost the mailbox and is still signed in
-// can turn it off.
+// Turns off the second proof of the account in the caller's token. The
+// session is one proof. The other is by what is being turned off. For a
+// mailed code it is the account's password: a mail is not asked for, so that
+// someone who lost the mailbox and is still signed in can turn it off. For
+// an authenticator app it is a code from the app or a recovery code, so
+// that the password alone does not turn it off.
 export default async ({
   payload,
   context,
   aggregateFn,
+  commandFn,
   logEventsFn,
   generateRootFn,
 }) => {
   const account = await aggregateFn(context.account.root);
 
-  // It is off already: there is nothing to do, and no password is compared.
+  // It is off already: there is nothing to do, and nothing is compared.
   if (!account.state.twoFactor?.enabled) return;
 
-  await countAttempt({ account, aggregateFn, logEventsFn, generateRootFn });
+  if (account.state.twoFactor.method == "app") {
+    // No code is a wrong one.
+    if (typeof payload.code != "string")
+      throw deps.invalidArgumentError.message("This code is wrong.", {
+        info: { reason: "wrong" },
+      });
 
-  // bcrypt reads only the first 72 bytes, so a longer password that starts
-  // with the right one would compare as right: it is compared all the same,
-  // for the time that takes, and is wrong.
-  const { password } = payload;
-  if (
-    !(await deps.compare(password, account.state.password)) ||
-    Buffer.byteLength(password) > 72
-  )
-    throw deps.badRequestError.message("This password is wrong.", {
-      info: { reason: "password" },
+    // The command that owns the codes counts the try and says whether the
+    // code is right. A wrong one is refused there. What it would have the
+    // account keep is not written: the event below is numbered from the
+    // same account, so the code turns it off once, and an account whose
+    // second proof is off asks for no code and has no use for the recovery
+    // codes it keeps.
+    await commandFn({
+      domain: "account",
+      name: "verify-authenticator",
+      payload: { code: payload.code },
+      options: { account: context.account.root, counted: true },
     });
+  } else {
+    await countAttempt({ account, aggregateFn, logEventsFn, generateRootFn });
+
+    // bcrypt reads only the first 72 bytes, so a longer password that starts
+    // with the right one would compare as right: it is compared all the same,
+    // for the time that takes, and is wrong. No password is a wrong one.
+    const { password } = payload;
+    if (
+      typeof password != "string" ||
+      !(await deps.compare(password, account.state.password)) ||
+      Buffer.byteLength(password) > 72
+    )
+      throw deps.badRequestError.message("This password is wrong.", {
+        info: { reason: "password" },
+      });
+  }
 
   return {
     events: [

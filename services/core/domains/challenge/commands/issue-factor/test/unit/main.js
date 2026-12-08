@@ -190,6 +190,40 @@ describe("Command handler unit tests", () => {
     expect(result.response.required).to.deep.equal({ method: "password" });
   });
 
+  it("asks for an authenticator app's code after either first proof, names the account it is checked against, and reads no address", async () => {
+    for (const first of [
+      proved({ required: { method: "app" }, factorAccount: account }),
+      {
+        lastEventNumber: 2,
+        state: {
+          answered: "some-date",
+          answerNumber: 1,
+          method: "email",
+          required: { method: "app" },
+          factorAccount: account,
+          claims,
+          outcome: "next-factor",
+        },
+      },
+    ]) {
+      const commandFn = fake(async ({ options }) => issued(options.root));
+      const aggregateFn = stores({ first });
+
+      const result = await main({ context, options: { proof }, aggregateFn, commandFn });
+
+      const [{ options }] = commandFn.firstCall.args;
+      expect(options).to.deep.equal({
+        root: options.root,
+        method: "app",
+        account,
+        ...(first.state.upgrade && { upgrade, events }),
+      });
+      expect(commandFn.firstCall.args[0].payload).to.deep.equal({});
+      expect(decrypt).to.not.have.been.called;
+      expect(result.response.required).to.deep.equal({ method: "app" });
+    }
+  });
+
   it("picks up a challenge that is there and can still sign in, and reads no address for it", async () => {
     for (const state of [
       // Not answered yet, with tries left and time to go.

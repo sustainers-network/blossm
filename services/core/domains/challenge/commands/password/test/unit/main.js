@@ -15,7 +15,7 @@ import deps from "../../deps.js";
 const merge = (state, payload) => ({ ...state, ...payload });
 const handlers = {
   // eslint-disable-next-line no-unused-vars
-  authenticate: ({ source, outcome, session, principal, account, events, required, ...state }, payload) => ({
+  authenticate: ({ source, outcome, session, principal, account, events, required, factorAccount, ...state }, payload) => ({
     ...state,
     ...payload,
   }),
@@ -126,7 +126,9 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
       {
         event: {
           headers: { root: accountRoot, action: "enable-two-factor" },
-          payload: { twoFactor: { method: "email", enabled: true } },
+          payload: {
+            twoFactor: { method: factor == "app" ? "app" : "email", enabled: true },
+          },
         },
       },
     ]);
@@ -1062,6 +1064,18 @@ describe("Password sign-in through the command runtime", () => {
         payload: { roles: [{ id: "SceneAdmin" }] },
       },
     ];
+
+    it("asks for a code of the account's authenticator app when that is its second proof, and names the account it is checked against", async () => {
+      const f = fixture({ factor: "app" });
+
+      await f.request(payload);
+
+      const proof = f.proof();
+      assert.deepEqual(proof.payload.required, { method: "app" });
+      assert.deepEqual(proof.payload.factorAccount, account);
+      assert.equal(f.upgrades.size, 0);
+      assert.deepEqual(f.signed, []);
+    });
 
     it("writes the proof with what is still owed, gives the session nothing, and answers with the second challenge and no access token", async () => {
       const f = fixture({ factor: true });

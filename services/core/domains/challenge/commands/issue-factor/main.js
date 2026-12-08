@@ -49,8 +49,15 @@ export default async ({
   commandFn,
 }) => {
   const first = proof && (await aggregateFn(proof, { notFoundThrows: false }));
-  const { required, upgrade, events, claims, answerNumber, authenticationNumber } =
-    first?.state || {};
+  const {
+    required,
+    factorAccount,
+    upgrade,
+    events,
+    claims,
+    answerNumber,
+    authenticationNumber,
+  } = first?.state || {};
   const number = answerNumber ?? authenticationNumber;
   if (number == undefined || !required)
     throw deps.badRequestError.message("This proof asks for nothing more.");
@@ -114,6 +121,9 @@ export default async ({
         options: {
           root,
           method,
+          // The account a code of an authenticator app is checked against,
+          // whatever the sign-in gives the session.
+          ...(factorAccount && { account: factorAccount }),
           ...(upgrade && { upgrade }),
           ...(events?.length && { events }),
         },

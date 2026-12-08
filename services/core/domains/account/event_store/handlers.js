@@ -44,6 +44,30 @@ export default {
     ...state,
     ...payload,
   }),
+  // An authenticator app as the second proof: its secret waiting for a
+  // first code, the secret confirmed with its recovery codes, the step of a
+  // code accepted, the recovery codes left after one was used, and new
+  // ones. Each writes only the fields it changes, and a list whole.
+  "begin-authenticator": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
+  "enable-authenticator": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
+  "record-totp-step": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
+  "use-recovery-code": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
+  "regenerate-recovery-codes": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
   // A count of registrations asked for. Its aggregate is keyed by the caller's
   // address, not by an account.
   request: (state, payload) => ({

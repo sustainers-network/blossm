@@ -721,6 +721,42 @@ for KEY in access challenge updates; do
 done
 ```
 
+### Authenticator secret key
+
+The secret an account shares with its authenticator app is kept encrypted
+with one key, `secret` in ring `authenticator`. The operator creates both,
+once, before the first deployment of `core.account.begin-authenticator` or
+`core.account.verify-authenticator`: a command's build creates no key, and
+a key ring and a key cannot be deleted. Creating them needs
+`roles/cloudkms.admin` on the project for the time it takes, as step 6
+does.
+
+```bash
+gcloud kms keyrings create authenticator --location=global \
+  --project=blossm-network-development --account="$OPERATOR"
+
+gcloud kms keys create secret --keyring=authenticator --location=global \
+  --purpose=encryption --rotation-period=90d --next-rotation-time=+p90d \
+  --project=blossm-network-development --account="$OPERATOR"
+
+gcloud kms keys describe secret --keyring=authenticator --location=global \
+  --project=blossm-network-development --account="$OPERATOR" \
+  --format="value(name,purpose,rotationPeriod)"
+```
+
+Every flag here is one the stable `gcloud kms` track accepts, and they are
+the ones step 6 uses for a store's `private` key: `--location`,
+`--keyring`, `--purpose`, `--rotation-period`, `--next-rotation-time`,
+`--project`, `--account` and `--format`. No `beta` or `alpha` command is
+needed. A rotation adds a version and keeps the old ones, so a secret
+encrypted before it is still read.
+
+The deployment of each command grants its own use, as for the token keys:
+`begin-authenticator` may encrypt with the key and
+`verify-authenticator` may decrypt with it. No other identity is given
+either. The `email/address` key was made the same way, by hand, and its
+creation is not written down here.
+
 ### Moving a key made before ML-DSA
 
 A key created with an elliptic-curve algorithm keeps its name. Its default

@@ -40,6 +40,14 @@ const refused = {
     deps.badRequestError.message("This session is terminated.", {
       info: { reason: "session-terminated" },
     }),
+  // The code that answered was used for the account at the same moment
+  // elsewhere, or the account changed between the code being checked and
+  // its use being written.
+  "factor-replayed": () =>
+    deps.conflictError.message(
+      "This code was just used. Sign in again with the next one.",
+      { info: { reason: "factor-replayed" } }
+    ),
 };
 
 // Whether what was sent answers the challenge. Most are answered with the
@@ -49,7 +57,46 @@ const refused = {
 // password that starts with the right one would compare as right: it is
 // compared all the same, for the time that takes, and is wrong. An answer of
 // the other kind, or none, is a wrong one.
-const answers = async ({ payload, state, aggregateFn }) => {
+//
+// One made for an account whose second proof is an authenticator app is
+// answered with a code from the app or a recovery code. The command that
+// owns those says whether it is right, and what the account is then to
+// keep so that the code is accepted once: that event is what a right answer
+// is here, as `factor`. Once the challenge is answered, what is sent again
+// is compared with a slow hash of the code that answered, kept on the
+// answer: the code itself is kept nowhere, and has been used.
+const answers = async ({ payload, state, aggregateFn, commandFn }) => {
+  if (state.method == "app") {
+    const { code } = payload;
+    if (typeof code != "string") return false;
+    if (state.answered)
+      return typeof state.proof == "string" && deps.compare(code, state.proof);
+
+    const { root, service } = state.factorAccount;
+    try {
+      const {
+        body: { number, proof },
+      } = await commandFn({
+        domain: "account",
+        name: "verify-authenticator",
+        payload: { code },
+        options: { account: root },
+      });
+      return {
+        factor: {
+          domain: "account",
+          service,
+          root,
+          correctNumber: number,
+          ...proof,
+        },
+      };
+    } catch (error) {
+      if (error.publicInfo?.reason != "wrong") throw error;
+      return false;
+    }
+  }
+
   if (state.method != "password")
     return (
       typeof payload.code == "string" &&
@@ -123,7 +170,7 @@ const complete = async ({
   commandFn,
   logEventsFn,
 }) => {
-  const { events = [], upgrade, required } = source.payload;
+  const { events = [], upgrade, required, factor } = source.payload;
 
   const done = (outcome, given) => ({
     events: [
@@ -143,6 +190,22 @@ const complete = async ({
   // nothing: all of it goes to the second challenge, which the request makes
   // once this is stored, and is written when that one is answered.
   if (required) return done("next-factor");
+
+  // The use of the code that answered, written to the account before
+  // anything else: the step of an authenticator app's code, or the recovery
+  // codes left without the one that was used. Numbered from the account as
+  // the code was checked against it.
+  if (factor)
+    try {
+      await logEventsFn([factor], { step: "factor" });
+    } catch (error) {
+      // The number is taken, and not by this step: the same code was used
+      // at the same moment elsewhere, or the account changed. It will stay
+      // taken, so this is recorded as how the answer ended and not tried
+      // forever. Nothing has been written.
+      if (error.statusCode != 412) throw error;
+      return done("factor-replayed");
+    }
 
   // The events the challenge carried, one step for each store they go to. A
   // store with a numbered event goes first: the session principal giving up
@@ -215,7 +278,8 @@ export default async ({
   // Get the root from the challenge context.
   const root = context.challenge.root;
 
-  // Whether this request's code has been compared and found right.
+  // Whether this request's code has been compared and found right. For a
+  // code of an authenticator app it is then what the account is to keep.
   let right = false;
 
   // The challenge is read again when the answer's number was taken, and
@@ -322,7 +386,8 @@ export default async ({
         },
       ]);
 
-      if (!(await answers({ payload, state, aggregateFn }))) throw wrong(state);
+      if (!(await answers({ payload, state, aggregateFn, commandFn })))
+        throw wrong(state);
       return {
         afterCommit: { rule, event: { root, number: state.answerNumber } },
         ...accepted,
@@ -334,7 +399,7 @@ export default async ({
     const expiresAt = Date.parse(state.expires);
     if (Number.isNaN(expiresAt) || expiresAt <= Date.now())
       throw deps.invalidArgumentError.message(
-        state.method == "password"
+        ["password", "app"].includes(state.method)
           ? "This sign-in expired. Start it again."
           : "This code expired.",
         { info: { reason: "expired" } }
@@ -345,6 +410,8 @@ export default async ({
       throw deps.invalidArgumentError.message(
         state.method == "password"
           ? "Too many passwords have been tried. Start the sign-in again."
+          : state.method == "app"
+          ? "Too many codes have been tried. Start the sign-in again."
           : "This code has been tried too many times.",
         {
           info: { reason: "attempts" },
@@ -354,7 +421,8 @@ export default async ({
     // Make sure the code is correct. A code found right is not compared
     // again when the answer's number was taken: the challenge's code does
     // not change.
-    if (!right && !(await answers({ payload, state, aggregateFn }))) {
+    right ||= await answers({ payload, state, aggregateFn, commandFn });
+    if (!right) {
       // Record the failed attempt before saying the code is wrong. The event is
       // numbered, so concurrent guesses compete for one slot and a guess that
       // isn't recorded fails on the event number without learning anything.
@@ -373,7 +441,19 @@ export default async ({
       throw wrong(state);
     }
 
-    right = true;
+    const { factor } = right;
+    // An event the challenge carried for the same account, numbered from
+    // the account as the code's use is: the use is written first, so that
+    // event's number is the one after. One numbered from an earlier state
+    // of the account is left as it is, and is refused.
+    const carried = state.events?.map((event) =>
+      factor &&
+      event.domain == factor.domain &&
+      event.root == factor.root &&
+      event.correctNumber == factor.correctNumber
+        ? { ...event, correctNumber: event.correctNumber + 1 }
+        : event
+    );
 
     const answerNumber = challengeAggregate.lastEventNumber + 1;
 
@@ -389,7 +469,13 @@ export default async ({
           payload: {
             answered: deps.stringDate(),
             answerNumber,
-            ...(state.events && { events: state.events }),
+            ...(carried && { events: carried }),
+            ...(factor && {
+              factor,
+              // For a caller that never got its answer and sends the code
+              // again: a slow hash of it, never the code.
+              proof: await deps.hash(payload.code),
+            }),
             ...(state.required && { required: state.required }),
             ...(state.upgrade && { upgrade: state.upgrade }),
             ...(state.claims && { claims: state.claims }),

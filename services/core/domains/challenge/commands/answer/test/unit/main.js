@@ -683,4 +683,252 @@ describe("Command handler unit tests", () => {
       expect(logEventsFn.firstCall.args[0][0].action).to.equal("fail");
     });
   });
+
+  describe("an authenticator app's code", () => {
+    const factorAccount = { root: "some-account-root", service: "core", network };
+    const proof = { action: "record-totp-step", payload: { totpStep: 7 } };
+    const factor = {
+      domain: "account",
+      service: "core",
+      root: "some-account-root",
+      correctNumber: 4,
+      ...proof,
+    };
+    const live = (state) => ({
+      lastEventNumber: 0,
+      state: {
+        method: "app",
+        factorAccount,
+        claims: challenge.claims,
+        expires: deps.moment().add(1, "m").toDate().toISOString(),
+        ...state,
+      },
+    });
+    const thrownBy = async (args) => {
+      try {
+        await main({ context, payload, ...args });
+      } catch (e) {
+        return e;
+      }
+    };
+    const refusal = (reason) =>
+      Object.assign(new Error("Refused."), { statusCode: 409, publicInfo: { reason } });
+
+    it("should have the code checked against the challenge's account, and keep the event of its use and a hash of it in the answer, never the code", async () => {
+      replace(deps, "hash", fake.resolves("some-hash-of-the-code"));
+      const commandFn = fake.resolves({ body: { number: 4, proof } });
+      const logEventsFn = fake.resolves();
+
+      await main({
+        payload,
+        context,
+        aggregateFn: fake.returns(live({ upgrade: challengeUpgrade })),
+        commandFn,
+        logEventsFn,
+      });
+
+      expect(commandFn).to.have.been.calledOnceWith({
+        domain: "account",
+        name: "verify-authenticator",
+        payload: { code },
+        options: { account: "some-account-root" },
+      });
+      expect(deps.hash).to.have.been.calledOnceWith(code);
+      const [[answer]] = logEventsFn.firstCall.args;
+      expect(answer.payload).to.deep.equal({
+        answered: deps.stringDate(),
+        answerNumber: 1,
+        factor,
+        proof: "some-hash-of-the-code",
+        upgrade: challengeUpgrade,
+        claims: challenge.claims,
+      });
+      expect(JSON.stringify(answer)).to.not.include(code);
+    });
+
+    it("should number an event carried for the same account after the code's use when both are numbered from the same account, and leave any other as it is", async () => {
+      replace(deps, "hash", fake.resolves("some-hash-of-the-code"));
+      const logEventsFn = fake.resolves();
+      const events = [
+        { domain: "account", service: "core", root: "some-account-root", action: "set-password", correctNumber: 4 },
+        { domain: "account", service: "core", root: "some-account-root", action: "set-email", correctNumber: 3 },
+        { domain: "account", service: "core", root: "some-claim-root", action: "claim-email", correctNumber: 4 },
+        { domain: "principal", service: "core", root: "some-account-root", action: "remove-roles", correctNumber: 4 },
+      ];
+
+      await main({
+        payload,
+        context,
+        aggregateFn: fake.returns(live({ events })),
+        commandFn: fake.resolves({ body: { number: 4, proof } }),
+        logEventsFn,
+      });
+
+      expect(logEventsFn.firstCall.args[0][0].payload.events).to.deep.equal([
+        { ...events[0], correctNumber: 5 },
+        events[1],
+        events[2],
+        events[3],
+      ]);
+    });
+
+    it("should count a code that is refused as wrong, a password and no answer as wrong answers", async () => {
+      for (const [sent, commandFn] of [
+        [payload, fake.rejects(refusal("wrong"))],
+        [{ password: "some-password" }, fake()],
+        [{}, fake()],
+      ]) {
+        const logEventsFn = fake.resolves();
+        const error = await thrownBy({
+          payload: sent,
+          aggregateFn: fake.returns(live()),
+          commandFn,
+          logEventsFn,
+          generateRootFn: fake.returns("some-attempt-id"),
+        });
+        expect(error.statusCode).to.equal(409);
+        expect(error.message).to.equal("This code is wrong.");
+        expect(logEventsFn.firstCall.args[0][0].action).to.equal("fail");
+      }
+    });
+
+    it("should pass on any other failure of the check, and count nothing", async () => {
+      const failure = refusal("requests");
+      const logEventsFn = fake.resolves();
+      const error = await thrownBy({
+        aggregateFn: fake.returns(live()),
+        commandFn: fake.rejects(failure),
+        logEventsFn,
+      });
+      expect(error).to.equal(failure);
+      expect(logEventsFn).to.not.have.been.called;
+    });
+
+    it("should compare a code sent again for an answered challenge with the hash kept on the answer, and check it nowhere else", async () => {
+      const compare = fake(async (sent, hash) => sent == code && hash == "some-hash-of-the-code");
+      replace(deps, "compare", compare);
+      const commandFn = fake();
+      const answered = live({ answered: "some-time", answerNumber: 1, proof: "some-hash-of-the-code" });
+
+      const result = await main({
+        payload,
+        context,
+        aggregateFn: fake.returns(answered),
+        commandFn,
+        logEventsFn: fake.resolves(),
+        generateRootFn: fake.returns("some-attempt-id"),
+      });
+      const error = await thrownBy({
+        payload: { code: "some-other-code" },
+        aggregateFn: fake.returns(answered),
+        commandFn,
+        logEventsFn: fake.resolves(),
+        generateRootFn: fake.returns("some-attempt-id"),
+      });
+
+      expect(result.afterCommit.event).to.deep.equal({ root: contextChallenge, number: 1 });
+      expect(error.message).to.equal("This code is wrong.");
+      expect(commandFn).to.not.have.been.called;
+    });
+
+    it("should write the code's use to the account as the first step, before what the challenge carried and the session's upgrade", async () => {
+      const order = [];
+      const logEventsFn = fake(async (events, { step }) => order.push(step));
+      const commandFn = fake(async ({ step }) => order.push(step));
+      const carried = [{ domain: "principal", service, action: "add-roles" }];
+
+      const result = await main({
+        operation: {
+          id: "some-answer-hash",
+          source: {
+            headers: { root: contextChallenge },
+            payload: { factor, events: carried, upgrade: { account: factorAccount } },
+          },
+        },
+        context,
+        commandFn,
+        logEventsFn,
+      });
+
+      expect(order).to.deep.equal(["factor", `carried:${service}.principal`, "session-upgrade"]);
+      expect(logEventsFn.firstCall.args).to.deep.equal([[factor], { step: "factor" }]);
+      expect(result.events[0].payload.outcome).to.equal("completed");
+    });
+
+    it("should end an answer whose code's number is taken as factor-replayed, with nothing else written, and refuse it with 409", async () => {
+      const taken = Object.assign(new Error("Taken."), { statusCode: 412 });
+      const logEventsFn = fake.rejects(taken);
+      const commandFn = fake();
+
+      const result = await main({
+        operation: {
+          id: "some-answer-hash",
+          source: {
+            headers: { root: contextChallenge },
+            payload: { factor, upgrade: { account: factorAccount } },
+          },
+        },
+        context,
+        commandFn,
+        logEventsFn,
+      });
+
+      expect(result).to.deep.equal({
+        events: [
+          {
+            action: "complete",
+            root: contextChallenge,
+            payload: { source: "some-answer-hash", outcome: "factor-replayed" },
+          },
+        ],
+      });
+      expect(logEventsFn).to.have.been.calledOnce;
+      expect(commandFn).to.not.have.been.called;
+
+      replace(deps, "hash", fake.resolves("some-hash-of-the-code"));
+      const { thenFn } = await main({
+        payload,
+        context,
+        aggregateFn: fake.returns(live()),
+        commandFn: fake.resolves({ body: { number: 4, proof } }),
+        logEventsFn: fake.resolves(),
+      });
+      let error;
+      try {
+        await thenFn({ completion: { payload: { outcome: "factor-replayed" } } });
+      } catch (e) {
+        error = e;
+      }
+      expect(error.statusCode).to.equal(409);
+      expect(error.toJSON().info).to.deep.equal({ reason: "factor-replayed" });
+    });
+
+    it("should pass on any other failure to write the code's use, to be tried again", async () => {
+      const failure = Object.assign(new Error("Down."), { statusCode: 500 });
+      let error;
+      try {
+        await main({
+          operation: {
+            id: "some-answer-hash",
+            source: { headers: { root: contextChallenge }, payload: { factor } },
+          },
+          context,
+          commandFn: fake(),
+          logEventsFn: fake.rejects(failure),
+        });
+      } catch (e) {
+        error = e;
+      }
+      expect(error).to.equal(failure);
+    });
+
+    it("should say a challenge of this kind expired or was tried too often in its own words", async () => {
+      const expired = await thrownBy({
+        aggregateFn: fake.returns(live({ expires: deps.moment().subtract(1, "m").toDate().toISOString() })),
+      });
+      const tried = await thrownBy({ aggregateFn: fake.returns(live({ attempts: 5 })) });
+      expect(expired.message).to.equal("This sign-in expired. Start it again.");
+      expect(tried.message).to.equal("Too many codes have been tried. Start the sign-in again.");
+    });
+  });
 });

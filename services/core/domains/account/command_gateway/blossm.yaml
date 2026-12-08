@@ -28,8 +28,23 @@ commands:
   - name: enable-email-factor
     privileges: none
   # POST /disable-two-factor: any valid access token, no privilege asked. The
-  # command itself asks for an account in the token, and for its password.
+  # command itself asks for an account in the token, and for its password or
+  # a code of its authenticator app.
   - name: disable-two-factor
+    privileges: none
+  # POST /begin-authenticator: any valid access token, no privilege asked.
+  # The command itself asks for an account in the token.
+  - name: begin-authenticator
+    privileges: none
+  # POST /confirm-authenticator: any valid access token, no privilege asked.
+  # The command itself asks for an account in the token, and for a code from
+  # the app.
+  - name: confirm-authenticator
+    privileges: none
+  # POST /regenerate-recovery-codes: any valid access token, no privilege
+  # asked. The command itself asks for an account in the token, and for a
+  # code from the app.
+  - name: regenerate-recovery-codes
     privileges: none
 
 #don't change

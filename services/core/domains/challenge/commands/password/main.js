@@ -350,11 +350,13 @@ export default async ({
         principal: account.state.principal,
       },
       // The second proof an account asks for after its password: a code
-      // mailed to its address, the one there is. Read with the password, so
-      // an account that asks for one is never signed in to without it.
-      ...(account.state.twoFactor?.enabled && {
-        required: { method: "email" },
-      }),
+      // from its authenticator app, or a code mailed to its address. Read
+      // with the password, so an account that asks for one is never signed
+      // in to without it.
+      ...(account.state.twoFactor?.enabled &&
+        (account.state.twoFactor.method == "app"
+          ? { required: { method: "app" }, factorAccount: account.state.account }
+          : { required: { method: "email" } })),
       ...(events?.length && { events }),
       ...(claims && { claims }),
     },

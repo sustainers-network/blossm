@@ -3,7 +3,7 @@
 // Every test holds both runs at a point after their reads and before a
 // write, so that neither can see what the other is about to store.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { test } from "node:test";
 import { compare, hash } from "@blossm/crypt";
 import runtime, { rendezvous } from "../runtime.mjs";
@@ -14,6 +14,8 @@ import adding from "../../services/core/domains/account/commands/add-email/deps.
 import recovering from "../../services/core/domains/account/commands/recover-password/deps.js";
 import enabling from "../../services/core/domains/account/commands/enable-email-factor/deps.js";
 import owing from "../../services/core/domains/challenge/commands/issue-factor/deps.js";
+import beginning from "../../services/core/domains/account/commands/begin-authenticator/deps.js";
+import verifying from "../../services/core/domains/account/commands/verify-authenticator/deps.js";
 
 // `session.access` is run for real, so that it refuses what it would refuse.
 // Signing needs a key: the token it makes here is a fixed text.
@@ -40,7 +42,7 @@ Object.assign(issue, {
   createJwt: async () => "some-challenge-token",
   randomIntOfLength: () => code,
 });
-for (const deps of [save, adding, recovering, enabling, owing])
+for (const deps of [save, adding, recovering, enabling, owing, beginning, verifying])
   Object.assign(deps, keys);
 
 const network = "local.network";
@@ -72,9 +74,14 @@ const start = async () => {
       `${core}/challenge/commands/password`,
       `${core}/account/commands/register`,
       `${core}/account/commands/add-email`,
+      `${core}/account/commands/set-password`,
       `${core}/account/commands/recover-password`,
       `${core}/account/commands/enable-email-factor`,
       `${core}/account/commands/disable-two-factor`,
+      `${core}/account/commands/begin-authenticator`,
+      `${core}/account/commands/confirm-authenticator`,
+      `${core}/account/commands/verify-authenticator`,
+      `${core}/account/commands/regenerate-recovery-codes`,
       `${system}/node/commands/register`,
       `${system}/node/commands/verify`,
       `${system}/key/commands/create`,
@@ -2305,4 +2312,511 @@ test("account.recover-password for an account that asks for a second proof: the 
   assert.equal(accountEvents(r, "set-password").length, 1);
   // It still asks for one afterwards.
   assert.deepEqual(await twoFactorOf(r), factorOn.twoFactor);
+});
+
+// An authenticator app: the code it shows for a secret, as the apps make it
+// (RFC 6238), `steps` steps of 30 seconds from now. Written here apart from
+// the command's own, so that the two are held against each other. The
+// secret is read as the app reads it, from base32.
+const base32Bytes = (text) =>
+  Buffer.from(
+    [...text]
+      .map((letter) =>
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(letter).toString(2).padStart(5, "0")
+      )
+      .join("")
+      .match(/.{8}/g)
+      .map((byte) => parseInt(byte, 2))
+  );
+const appCode = (secret, steps = 0) => {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + steps));
+  const mac = createHmac("sha1", secret).update(counter).digest();
+  const at = mac[19] & 15;
+  return String((mac.readUInt32BE(at) & 0x7fffffff) % 1e6).padStart(6, "0");
+};
+// The secret of the app the tests below hold, and two recovery codes with
+// what an account keeps of each.
+const appSecret = Buffer.from("some-secret-of-an-app");
+const recoveryCodes = [
+  "00112233445566778899aabbccddeeff",
+  "ffeeddccbbaa99887766554433221100",
+];
+const kept = (made, salt) =>
+  `${salt}:${createHash("sha256").update(`${salt}:${made}`).digest("hex")}`;
+const appOn = { method: "app", enabled: true };
+// The username account with an authenticator app as its second proof, as a
+// confirmed app leaves it, and with no email unless `email` asks for one.
+// No code of the app has been accepted yet.
+const withApp = async (r, { email = false } = {}) => {
+  await (email ? withEmail(r) : registered(r));
+  // A registered account's principal has its first role.
+  await r.store("core.principal").seed([
+    {
+      root: principal.root,
+      action: "add-roles",
+      payload: { roles: [{ id: "AccountAdmin", subject: usernameAccount }] },
+    },
+  ]);
+  await r.store("core.account").seed([
+    {
+      root: usernameAccount.root,
+      action: "enable-authenticator",
+      payload: {
+        twoFactor: appOn,
+        authenticatorSecret: await keys.encrypt({
+          message: appSecret.toString("hex"),
+        }),
+        totpStep: 1,
+        recoveryCodes: [
+          kept(recoveryCodes[0], "some-salt"),
+          kept(recoveryCodes[1], "some-other-salt"),
+        ],
+      },
+    },
+  ]);
+};
+const accountState = async (r) =>
+  (await r.store("core.account").aggregate(usernameAccount.root)).state;
+const begin = (r, from = mine) =>
+  r.request("begin-authenticator.account.core", { context: from, claims });
+const confirm = (r, sent, from = mine) =>
+  r.request("confirm-authenticator.account.core", {
+    payload: { code: sent },
+    context: from,
+    claims,
+  });
+const disableWith = (r, sent, from = mine) =>
+  r.request("disable-two-factor.account.core", {
+    payload: { code: sent },
+    context: from,
+    claims,
+  });
+const regenerate = (r, sent, from = mine) =>
+  r.request("regenerate-recovery-codes.account.core", {
+    payload: { code: sent },
+    context: from,
+    claims,
+  });
+// A username and password from a session of its own.
+const passwordFrom = (r, from) =>
+  r.request("save.session.core", {
+    payload: { username: "some-username", password: "some-password" },
+    context: from,
+    claims,
+  });
+
+test("an authenticator app is set up: the secret is answered once and kept encrypted, nothing is on until a code made from it is sent, and the recovery codes are answered once and kept as digests", async () => {
+  const r = await start();
+  await registered(r);
+
+  // Nothing is waiting yet.
+  const early = await confirm(r, "123456");
+  assert.equal(early.statusCode, 409);
+  assert.deepEqual(early.error.toJSON().info, { reason: "no-authenticator" });
+
+  const begun = await begin(r);
+
+  assert.equal(begun.statusCode, 202);
+  assert.deepEqual(Object.keys(begun.body).sort(), ["_id", "_tx", "secret", "uri"]);
+  const { secret, uri } = begun.body;
+  assert.match(secret, /^[A-Z2-7]{32}$/);
+  // The link names the network and the username, and no address.
+  assert.equal(
+    uri,
+    `otpauth://totp/${network}:some-username?secret=${secret}&issuer=${network}&algorithm=SHA1&digits=6&period=30`
+  );
+  assert.equal(await twoFactorOf(r), undefined);
+  const made = base32Bytes(secret);
+  // What is kept can be read back only with the key.
+  assert.equal(
+    await keys.decrypt({ message: (await accountState(r)).authenticatorPending }),
+    made.toString("hex")
+  );
+
+  // A wrong code, a recovery code and a code of another secret confirm
+  // nothing.
+  for (const sent of ["some-code", recoveryCodes[0], appCode(appSecret)]) {
+    const wrong = await confirm(r, sent);
+    assert.equal(wrong.statusCode, 409);
+    assert.deepEqual(wrong.error.toJSON().info, { reason: "wrong" });
+  }
+  assert.equal(await twoFactorOf(r), undefined);
+
+  // Of two confirmations at one moment one is written.
+  const replies = await Promise.all([
+    confirm(r, appCode(made)),
+    confirm(r, appCode(made)),
+  ]);
+
+  assert.deepEqual(statuses(replies).sort(), [202, 412]);
+  const reply = replies.find(({ statusCode }) => statusCode == 202);
+  assert.deepEqual(Object.keys(reply.body).sort(), [
+    "_id",
+    "_tx",
+    "receipt",
+    "recoveryCodes",
+  ]);
+  assert.equal(reply.body.recoveryCodes.length, 10);
+  assert.equal(new Set(reply.body.recoveryCodes).size, 10);
+  for (const given of reply.body.recoveryCodes) assert.match(given, /^[0-9a-f]{32}$/);
+  const state = await accountState(r);
+  assert.deepEqual(state.twoFactor, appOn);
+  assert.equal(state.authenticatorSecret, state.authenticatorPending);
+  assert.equal(state.totpStep, Math.floor(Date.now() / 30000));
+  assert.deepEqual(
+    state.recoveryCodes,
+    reply.body.recoveryCodes.map((given, index) =>
+      kept(given, state.recoveryCodes[index].split(":")[0])
+    )
+  );
+  assert.equal(accountEvents(r, "enable-authenticator").length, 1);
+  // The code that confirmed it is not taken again, here or at a sign-in.
+  const again = await regenerate(r, appCode(made));
+  assert.equal(again.statusCode, 409);
+  // A second proof is turned off before another is turned on.
+  for (const twice of [await begin(r), await confirm(r, appCode(made, 1))]) {
+    assert.equal(twice.statusCode, 409);
+    assert.deepEqual(twice.error.toJSON().info, { reason: "two-factor-enabled" });
+  }
+  nothingPlain(r, secret, made.toString("hex"), ...reply.body.recoveryCodes);
+});
+
+test("a username and password for an account with an authenticator app: the password gives the session nothing and mails nobody, a wrong code is counted, and the request and the notice of the app's code then give it the account once", async () => {
+  const r = await start();
+  await withApp(r);
+  const before = issues(r).length;
+
+  const first = await saveWithPassword(r, context);
+  await r.settled();
+
+  owes(first, "app");
+  assert.deepEqual((await held(r)).account, undefined);
+  // The second challenge has no code, and nobody is mailed.
+  const [second] = issues(r).slice(before);
+  assert.equal(issues(r).length, before + 1);
+  assert.equal(second.headers.root, first.body.receipt.challenge.root);
+  assert.equal(second.payload.method, "app");
+  assert.equal(second.payload.code, undefined);
+  assert.equal(second.payload.delivery, undefined);
+  assert.deepEqual(second.payload.factorAccount, usernameAccount);
+
+  // A wrong code, the password and a code of the step before last are each
+  // a wrong answer.
+  const wrong = await answerTo(r, first, context, "000000");
+  const passworded = await answerWithPassword(r, first);
+  const old = await answerTo(r, first, context, appCode(appSecret, -2));
+  for (const reply of [wrong, passworded, old]) {
+    assert.equal(reply.statusCode, 409);
+    assert.equal(reply.error.message, "This code is wrong.");
+  }
+  assert.deepEqual((await held(r)).account, undefined);
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const sent = appCode(appSecret);
+  const reply = await answerTo(r, first, context, sent);
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, {
+    ...signedIn,
+    challenge: first.body.receipt.challenge,
+  });
+  assert.deepEqual(reply.body._tokens, [
+    { network, type: "access", value: "some-signed-token" },
+  ]);
+  assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
+  assert.deepEqual(outcomes(r).slice(-1), ["completed"]);
+  // The code's step is the account's, written once.
+  assert.equal(accountEvents(r, "record-totp-step").length, 1);
+  assert.equal((await accountState(r)).totpStep, Math.floor(Date.now() / 30000));
+  assert.equal(
+    actions(r, "core.challenge").filter((action) => action == "fail").length,
+    3
+  );
+  nothingPlain(r, "some-password", sent, appSecret.toString("hex"));
+});
+
+test("an email for an account with an authenticator app: the answered code gives the session nothing, and the app's code then gives it the account", async () => {
+  const r = await start();
+  await withApp(r, { email: true });
+
+  const asked = await saveEmail(r);
+  // What is said before the code is answered is what any address is told.
+  assert.deepEqual(Object.keys(asked.body).sort(), ["_tokens", "receipt"]);
+  const first = await answerTo(r, asked);
+  await r.settled();
+
+  owes(first, "app");
+  assert.deepEqual((await held(r)).account, undefined);
+  // The mailed code does not answer the second challenge.
+  const coded = await answerTo(r, first);
+  assert.equal(coded.statusCode, 409);
+
+  const reply = await answerTo(r, first, context, appCode(appSecret));
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
+  assert.equal(accountEvents(r, "record-totp-step").length, 1);
+});
+
+test("one code of an app answers two sign-ins at one moment: one is signed in, and the other ends as replayed and is refused the same each time", async () => {
+  const r = await start();
+  await withApp(r);
+  const sessions = [context, { ...context, session: other }];
+  const firsts = [];
+  for (const from of sessions) firsts.push(await passwordFrom(r, from));
+  await r.settled();
+  firsts.forEach((first) => owes(first, "app"));
+  // Both codes are found right before either answer is written.
+  r.store("core.challenge").before.transaction = rendezvous(2);
+
+  const sent = appCode(appSecret);
+  const replies = await Promise.all(
+    firsts.map((first, index) => answerTo(r, first, sessions[index], sent))
+  );
+  done(await r.settled());
+
+  assert.deepEqual(statuses(replies).sort(), [202, 409]);
+  assert.deepEqual(outcomes(r).slice(-2).sort(), ["completed", "factor-replayed"]);
+  assert.equal(accountEvents(r, "record-totp-step").length, 1);
+  const lost = replies.findIndex(({ statusCode }) => statusCode == 409);
+  assert.deepEqual(replies[lost].error.toJSON().info, { reason: "factor-replayed" });
+  // Sent again, it is picked up and refused the same, and nothing more is
+  // written to the account.
+  const again = await answerTo(r, firsts[lost], sessions[lost], sent);
+  assert.deepEqual(again.error.toJSON(), replies[lost].error.toJSON());
+  assert.equal(accountEvents(r, "record-totp-step").length, 1);
+  // A third sign-in is not answered by that code any more.
+  r.store("core.challenge").before.transaction = undefined;
+  const third = { ...context, session: { ...session, root: "some-third-session-root" } };
+  await r.store("core.session").seed([{ root: third.session.root, action: "start" }]);
+  const late = await answerTo(r, await passwordFrom(r, third), third, sent);
+  assert.equal(late.statusCode, 409);
+  assert.deepEqual(late.error.toJSON().info, { reason: "wrong" });
+});
+
+test("a recovery code signs in once: a lost answer is picked up with the same code and uses no other, and the code answers no other sign-in, at one moment or later", async () => {
+  const r = await start();
+  await withApp(r);
+  const first = await saveWithPassword(r, context);
+  await r.settled();
+
+  const reply = await answerTo(r, first, context, recoveryCodes[0]);
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
+  assert.deepEqual((await accountState(r)).recoveryCodes, [
+    kept(recoveryCodes[1], "some-other-salt"),
+  ]);
+  // The answer never arrived: the same code is sent again.
+  const again = await answerTo(r, first, context, recoveryCodes[0]);
+  assert.equal(again.statusCode, 202);
+  assert.deepEqual(again.body.context, reply.body.context);
+  // Another code does not pick it up.
+  const other2 = await answerTo(r, first, context, recoveryCodes[1]);
+  assert.equal(other2.statusCode, 409);
+  assert.equal(accountEvents(r, "use-recovery-code").length, 1);
+  assert.equal(
+    actions(r, "core.challenge").filter((action) => action == "pickup").length,
+    2
+  );
+
+  // The one code that is left, from two more sessions at one moment.
+  const sessions = [
+    { ...context, session: other },
+    { ...context, session: { ...session, root: "some-third-session-root" } },
+  ];
+  await r.store("core.session").seed([{ root: sessions[1].session.root, action: "start" }]);
+  const firsts = [];
+  for (const from of sessions) firsts.push(await passwordFrom(r, from));
+  await r.settled();
+  r.store("core.challenge").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all(
+    firsts.map((asked, index) => answerTo(r, asked, sessions[index], recoveryCodes[1]))
+  );
+  done(await r.settled());
+
+  assert.deepEqual(statuses(replies).sort(), [202, 409]);
+  assert.deepEqual(outcomes(r).slice(-2).sort(), ["completed", "factor-replayed"]);
+  assert.equal(accountEvents(r, "use-recovery-code").length, 2);
+  assert.deepEqual((await accountState(r)).recoveryCodes, []);
+  nothingPlain(r, "some-password", ...recoveryCodes);
+});
+
+test("an app's code whose answer was lost is sent again: the sign-in is picked up from a hash of the code, and the account takes that code nowhere else", async () => {
+  const r = await start();
+  await withApp(r);
+  const first = await saveWithPassword(r, context);
+  await r.settled();
+  const sent = appCode(appSecret);
+
+  const reply = await answerTo(r, first, context, sent);
+  done(await r.settled());
+  const again = await answerTo(r, first, context, sent);
+  const wrong = await answerTo(r, first, context, appCode(appSecret, 1));
+
+  assert.equal(reply.statusCode, 202);
+  assert.equal(again.statusCode, 202);
+  assert.deepEqual(again.body.context, reply.body.context);
+  // The next code is right for the account and wrong for this answer.
+  assert.equal(wrong.statusCode, 409);
+  assert.equal(accountEvents(r, "record-totp-step").length, 1);
+  const [answered] = r
+    .store("core.challenge")
+    .events()
+    .filter(({ headers }) => headers.action == "answer")
+    .slice(-1);
+  assert(await compare(sent, answered.payload.proof));
+  nothingPlain(r, sent);
+});
+
+test("account.regenerate-recovery-codes: a code of the app replaces every recovery code, a recovery code does not, and tries are counted", async () => {
+  const r = await start();
+  await withApp(r);
+
+  const refused = await regenerate(r, recoveryCodes[0]);
+  assert.equal(refused.statusCode, 409);
+  assert.deepEqual(refused.error.toJSON().info, { reason: "wrong" });
+
+  const reply = await regenerate(r, appCode(appSecret, -1));
+
+  assert.equal(reply.statusCode, 202);
+  assert.equal(reply.body.recoveryCodes.length, 10);
+  const state = await accountState(r);
+  assert.equal(state.recoveryCodes.length, 10);
+  assert.deepEqual(state.twoFactor, appOn);
+  // The old ones answer nothing, and a new one signs in.
+  const first = await saveWithPassword(r, context);
+  await r.settled();
+  assert.equal((await answerTo(r, first, context, recoveryCodes[0])).statusCode, 409);
+  assert.equal(
+    (await answerTo(r, first, context, reply.body.recoveryCodes[3])).statusCode,
+    202
+  );
+  done(await r.settled());
+  assert.equal((await accountState(r)).recoveryCodes.length, 9);
+  // Five tries in fifteen minutes: two so far, three more, and the right
+  // code is then refused with the rest.
+  for (let tries = 0; tries < 3; tries++)
+    assert.deepEqual((await regenerate(r, "000000")).error.toJSON().info.reason, "wrong");
+  const limited = await regenerate(r, appCode(appSecret, 1));
+  assert.equal(limited.statusCode, 409);
+  assert.deepEqual(limited.error.toJSON().info, { reason: "requests" });
+  nothingPlain(r, ...reply.body.recoveryCodes);
+});
+
+test("account.disable-two-factor for an app: the password alone leaves it on, a code of the app or a recovery code turns it off, and of two at one moment one is written", async () => {
+  const r = await start();
+  await withApp(r);
+
+  const passworded = await disable(r);
+  assert.equal(passworded.statusCode, 409);
+  assert.deepEqual(passworded.error.toJSON().info, { reason: "wrong" });
+  const wrong = await disableWith(r, "000000");
+  assert.equal(wrong.statusCode, 409);
+  assert.deepEqual(await twoFactorOf(r), appOn);
+
+  const replies = await Promise.all([
+    disableWith(r, appCode(appSecret)),
+    disableWith(r, recoveryCodes[0]),
+  ]);
+
+  assert.deepEqual(statuses(replies).sort(), [202, 412]);
+  assert.equal(accountEvents(r, "disable-two-factor").length, 1);
+  assert.deepEqual(await twoFactorOf(r), { enabled: false });
+  // Off, the password alone signs in, and no code of the app is asked for.
+  const reply = await saveWithPassword(r, context);
+  done(await r.settled());
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, signedIn);
+  // The app can be set up again, with a new secret.
+  assert.equal((await begin(r)).statusCode, 202);
+});
+
+test("an app that is lost: a recovery code signs in, and with neither the app nor a code the password and the mailbox together give nothing", async () => {
+  const r = await start();
+  await withApp(r, { email: true });
+
+  // The password, then the mailbox: each is answered with a challenge only
+  // the app or a recovery code can answer.
+  const byPassword = await saveWithPassword(r, context);
+  owes(byPassword, "app");
+  const byMail = await answerTo(r, await saveEmail(r));
+  owes(byMail, "app");
+  // The mailbox does not turn the second proof into a mailed one.
+  const enabled = await enable(r, { ...mine, session: other });
+  assert.equal(enabled.statusCode, 409);
+  assert.deepEqual((await held(r)).account, undefined);
+
+  const reply = await answerTo(r, byMail, context, recoveryCodes[1]);
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual((await held(r)).account, usernameAccount);
+});
+
+test("account.recover-password for an account with an authenticator app: the mailed code replaces nothing, and the app's code then replaces the password once and signs the session in", async () => {
+  const r = await start();
+  await withApp(r, { email: true });
+
+  const first = await answerTo(r, await recover(r));
+  await r.settled();
+
+  owes(first, "app");
+  assert.equal(accountEvents(r, "set-password").length, 0);
+  assert.deepEqual((await held(r)).account, undefined);
+  assert(await compare("some-password", (await accountState(r)).password));
+  // Both runs of the answer get to the account store before either writes.
+  r.store("core.account").before.transaction = rendezvous(2);
+
+  const reply = await answerTo(r, first, context, appCode(appSecret));
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(outcomes(r).slice(-1), ["completed"]);
+  assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
+  // The code's use, then the password, each once and in that order.
+  assert.deepEqual(
+    r
+      .store("core.account")
+      .events()
+      .slice(-2)
+      .map(({ headers }) => headers.action),
+    ["record-totp-step", "set-password"]
+  );
+  const state = await accountState(r);
+  assert(await compare("some-new-password", state.password));
+  assert.deepEqual(state.twoFactor, appOn);
+  nothingPlain(r, "some-new-password");
+});
+
+test("account.recover-password for an account with an authenticator app, when the account changed after the code was mailed: the app's code is used, the password is not replaced, and the answer ends as out of date", async () => {
+  const r = await start();
+  await withApp(r, { email: true });
+  const first = await answerTo(r, await recover(r));
+  await r.settled();
+  // The password is replaced from a session of the account meanwhile.
+  assert.equal(
+    (
+      await r.request("set-password.account.core", {
+        payload: { password: "some-third-password" },
+        context: { ...mine, session: other },
+        claims,
+      })
+    ).statusCode,
+    202
+  );
+
+  const reply = await answerTo(r, first, context, appCode(appSecret));
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 409);
+  assert.deepEqual(reply.error.toJSON().info, { reason: "stale-account" });
+  assert.deepEqual(outcomes(r).slice(-1), ["stale-account"]);
+  assert(await compare("some-third-password", (await accountState(r)).password));
+  assert.deepEqual((await held(r)).account, undefined);
 });

@@ -20,10 +20,12 @@ events:
 # The fields a payload may hold and the type of each. The command refuses a
 # payload that breaks this (409) before its handler runs. `optional` lets a
 # field be left out. Each is optional here because a challenge is answered
-# one of two ways, and the handler tells which from the challenge: an answer
-# of the other kind, or none, is a wrong one.
+# with a code or with a password, and the handler tells which from the
+# challenge: an answer of the other kind, or none, is a wrong one.
 payload:
-  # The code mailed for the challenge.
+  # The code mailed for the challenge. For a challenge made as the second
+  # proof of an account whose second proof is an authenticator app: a code
+  # from the app, or a recovery code.
   code:
     type: string
     optional: true
@@ -120,6 +122,12 @@ testing:
     # once an answer whose account asks for one is stored as ended.
     - domain: challenge
       name: issue-factor
+      procedure: command
+      service: core
+    # The real command that owns an authenticator app's codes, called to say
+    # whether the code a challenge of that kind is answered with is right.
+    - domain: account
+      name: verify-authenticator
       procedure: command
       service: core
 
@@ -1113,6 +1121,142 @@ testing:
           service: some-service
           network: some.network
       code: 204
+
+    # Something that is no code of an app, for a challenge that is answered
+    # with one: 409, and one of its five wrong answers is used.
+    - pre:
+        # A username account.
+        - domain: account
+          service: core
+          root: some-app-account-root
+          action: register-username
+          payload:
+            username: some-app-username
+            password: "#some-app-password"
+            account:
+              root: some-app-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-app-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+        # Its setup, finished.
+        - domain: account
+          service: core
+          root: some-app-account-root
+          action: complete
+          payload:
+            source: some-register-event-hash
+            outcome: registered
+        # Its authenticator app, confirmed, with two recovery codes.
+        - domain: account
+          service: core
+          root: some-app-account-root
+          action: enable-authenticator
+          payload:
+            twoFactor:
+              method: app
+              enabled: true
+            authenticatorSecret: some-encrypted-secret
+            totpStep: 58000000
+            recoveryCodes:
+              - some-salt:07ac9274387f1712b139e61767f1786285d8fb05249584f0e719fe5c7eafdb85
+              - some-other-salt:2801276d8eaf2535934f3184eeb999a9883a1f912786e0bd68783e7403f0b68d
+        # The second challenge of a sign-in to it, answered with a code of
+        # its app.
+        - domain: challenge
+          service: core
+          root: some-app-root
+          action: issue
+          payload:
+            method: app
+            expires: 9999-12-31T00:00:00.000Z
+            factorAccount:
+              root: some-app-account-root
+              service: core
+              network: local.network
+            upgrade:
+              account:
+                root: some-app-account-root
+                service: core
+                network: local.network
+              principal:
+                root: some-app-principal-root
+                service: core
+                network: local.network
+            claims:
+              iss: some-iss
+              aud: some-aud
+              exp: 9999-12-31T00:00:00.000Z
+        # The session that answers.
+        - domain: session
+          service: core
+          root: some-app-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      payload:
+        code: some-code
+      context:
+        challenge:
+          root: some-app-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-app-session-root
+          service: some-service
+          network: some.network
+      code: 409
+
+    # One of the account's recovery codes: 202, with a context and an access
+    # token, and the challenge cookie cleared. The account is first left the
+    # one other code, on its next number.
+    - payload:
+        code: 00112233445566778899aabbccddeeff
+      context:
+        challenge:
+          root: some-app-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-app-session-root
+          service: some-service
+          network: some.network
+      response:
+        context:
+      tokens:
+        - network:
+          type: access
+          value:
+      revoke:
+        - type: challenge
+          network:
+      code: 202
+
+    # The same code again, as from a caller that never got its answer: 202
+    # with a context and tokens again. Only a `pickup` is written: the code
+    # is compared with the hash kept on the answer, and is used once.
+    - payload:
+        code: 00112233445566778899aabbccddeeff
+      context:
+        challenge:
+          root: some-app-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-app-session-root
+          service: some-service
+          network: some.network
+      response:
+        context:
+      tokens:
+        - network:
+          type: access
+          value:
+      code: 202
 
 #don't change
 procedure: command

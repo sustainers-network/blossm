@@ -1035,6 +1035,18 @@ describe("Command handler unit tests", () => {
     assert.equal(on.options.events.length, 2);
     assert.equal(on.options.upgrade.account.root, "some-username-account-root");
 
+    // An account whose second proof is an authenticator app is asked for a
+    // code of it, and the account it is checked against is named.
+    const app = await issued({ method: "app", enabled: true });
+    assert.deepEqual(app.options.required, { method: "app" });
+    assert.deepEqual(app.options.account, {
+      root: "some-username-account-root",
+      service,
+      network,
+    });
+    assert.equal("account" in on.options, false);
+    expect(app.result).to.deep.equal(on.result);
+
     // An account that turned it off, or never turned it on, is asked for none.
     const off = await issued({ enabled: false });
     const never = await issued();

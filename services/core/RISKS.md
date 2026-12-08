@@ -278,13 +278,77 @@ it is closed.
   proof: the address is the one the second proof's code would be mailed
   to. So the email second proof protects against a password that leaked,
   and not against a mailbox that was taken. A second proof that does not
-  go through the mailbox would change this.
+  go through the mailbox would change this: an authenticator app does.
+  An account whose second proof is an app has its password replaced only
+  once the mailed code is followed by a code of the app or a recovery
+  code, so a taken mailbox alone gets nothing.
 - **A stolen session can turn the second proof off.** It can replace the
   password with `set-password`, which asks for no old one, and then give
   the new one to `disable-two-factor`. Treat a stolen session as a stolen
   account, as below.
 - **Someone who lost both the mailbox and every session cannot turn the
   second proof off**, and nothing here does it for them.
+- **Someone who lost the app and every recovery code is locked out for
+  good**, signed in or not: a session that is still open cannot turn the
+  app off without one of them, the mailbox does not stand in for it, and
+  no operator procedure resets it. This is what the app is for, and it is
+  the cost.
+- **A stolen session can set up an authenticator app** on an account that
+  has no second proof, with a secret only the thief holds, and the owner
+  is then locked out of new sign-ins. `begin-authenticator` and
+  `confirm-authenticator` ask for no password. A stolen session cannot
+  turn an app off or make new recovery codes without a code.
+- **`account.verify-authenticator` is the only identity that can decrypt
+  an app's secret**, and `begin-authenticator` the only one that
+  encrypts one. Whoever can run code as the first, or holds
+  `cloudkms.cryptoKeyDecrypter` on `authenticator/secret` and can read the
+  account store, can compute every account's codes. The secret is a
+  shared one: it cannot be kept as a hash.
+- **An app's secret and the digests of its recovery codes stay in the
+  account's events for good**, also after the app is turned off, after
+  another secret replaced one that was waiting, and after codes were
+  regenerated. Turning the app off leaves `authenticatorSecret`,
+  `totpStep` and `recoveryCodes` in the state as well, where nothing reads
+  them while it is off; setting an app up again replaces them.
+- **A recovery code is 128 random bits kept as a salted SHA-256 digest**,
+  not a slow hash: at that length guessing is not the risk. A code of the
+  app is six digits, and what bounds guessing is five wrong answers per
+  challenge, behind a first proof that is itself limited; and five tries
+  in 15 minutes per account at `disable-two-factor` and
+  `regenerate-recovery-codes` together. `confirm-authenticator` counts
+  nothing: it needs the session, and the secret it checks is not yet a
+  proof of anything.
+- **A code of the app is good for up to 90 seconds**, from the step before
+  its own to the step after, for a clock that is off by one step. Used
+  once, it and every earlier step's code are refused.
+- **A bcrypt hash of the code that answered a challenge is kept on the
+  answer**, so that the same code sent again after a lost answer finds
+  it. Six digits under bcrypt are found in a million tries by whoever
+  reads the challenge store. By then the code is used: the account
+  refuses it and every earlier one. A recovery code's hash there is of
+  128 bits.
+- **An answered code is used even when the sign-in then ends in a
+  refusal.** The code's use is written before what the challenge carries,
+  so a recovery whose `set-password` then lost its place
+  (`stale-account`), or a sign-in refused because the session has another
+  account, has spent the code. With a recovery code that is one of ten
+  gone.
+- **`factor-replayed` is also what a right code is answered when the
+  account changed between the check and the write**, by a password
+  replaced at that moment say: the number the code's use was to take is
+  gone, and what took it is not read. The person signs in again with the
+  next code.
+- **A lost answer to `confirm-authenticator` loses the ten recovery
+  codes.** They are answered once and kept only as digests. The app is on
+  all the same, and `regenerate-recovery-codes` with a code of the app
+  makes others.
+- **Which second proof a sign-in asks for is read at the first proof.**
+  An account that turns its app off, or sets one up, while a sign-in is
+  between its two proofs is asked for what it had then: a second
+  challenge for an app that is now off refuses every code, and the
+  sign-in is started again.
+- **Nothing tells the account's owner that an app was set up, turned off
+  or that a recovery code was used.** No mail is sent for any of them.
 - **`twoFactor.enabled` is a Boolean in the account store's schema**,
   the first there. That a store built from it keeps `false` is read from
   the schema's handling and not run here; the generated steps of
@@ -394,7 +458,9 @@ it is closed.
 - **Five rules are copied between commands**, since a command's build holds
   only its own files: the shaping of a hash into a uuid root, in
   `scene.register`, `node.register`, `account.register`,
-  `challenge.password`, `session.save`, `account.add-email` and
+  `challenge.password`, `session.save`, `account.add-email`,
+  `account.verify-authenticator` (which also counts a try as
+  `account.disable-two-factor` does) and
   `account.recover-password`; the part of an address that
   names a caller, in `challenge.issue`, `account.register`,
   `challenge.password` and `account.add-email`, where `account.add-email`
