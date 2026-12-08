@@ -4,8 +4,10 @@ import deps from "./deps.js";
 
 const rule = "authenticate.challenge.core";
 
-// Passwords one caller can try for one username within the window. No more
-// than the request times the store keeps, see the event store's handlers.
+// Wrong passwords one caller can try for one username within the window: a
+// try is counted before its password is compared, and taken back when the
+// password is found right. No more than the request times the store keeps,
+// see the event store's handlers.
 const MAX_ATTEMPTS = 5;
 const ATTEMPT_WINDOW = 15 * 60 * 1000;
 
@@ -74,6 +76,9 @@ const caller = (ip) => {
 // again, until it is written or the limit is reached. Each lost number is
 // one more counted, so the limit ends the tries. A refused try counts
 // nowhere.
+//
+// Answers where the caller's try was counted, so that it can be taken back
+// if its password is found right.
 const countAttempt = async ({
   identity,
   ip,
@@ -91,6 +96,7 @@ const countAttempt = async ({
   });
 
   for (;;) {
+    const mine = tried();
     const count = await aggregateFn(root, { notFoundThrows: false });
     const recent = (count?.state.requests || []).filter(
       (requested) => Date.now() - new Date(requested).getTime() < ATTEMPT_WINDOW
@@ -101,24 +107,26 @@ const countAttempt = async ({
         { info: { reason: "requests" } }
       );
 
+    const number = count ? count.lastEventNumber + 1 : 0;
     try {
       await logEventsFn([
         {
           root,
           action: "request",
-          correctNumber: count ? count.lastEventNumber + 1 : 0,
-          payload: tried(),
+          correctNumber: number,
+          payload: mine,
         },
         // Everyone's tries together. Not numbered: it refuses nobody, so it
         // has no slot to compete for, and is written with the caller's count
-        // or not at all.
+        // or not at all. Nothing is taken back from it: it says how many
+        // passwords a username was sent, right ones among them.
         {
           root: rootFor(["password-attempts", identity]),
           action: "request",
           payload: tried(),
         },
       ]);
-      return;
+      return { root, number, requestId: mine.requestId };
     } catch (error) {
       if (error.statusCode != 412) throw error;
     }
@@ -260,7 +268,7 @@ export default async ({
   const accountRoot = rootFor(["account.identity", "username", username]);
   const root = rootFor(["password-auth", context.session.root]);
 
-  await countAttempt({
+  const counted = await countAttempt({
     identity: accountRoot,
     ip,
     aggregateFn,
@@ -277,9 +285,35 @@ export default async ({
   // username has an account. bcrypt reads only the first 72 bytes, so a
   // longer password that starts with the right one would compare as right:
   // it is compared all the same, for the time that takes, and is wrong.
-  const right = async () =>
-    (await deps.compare(password, account?.state.password || dummy)) &&
-    Buffer.byteLength(password) <= 72;
+  //
+  // A password found right takes its try back from the caller's count, so
+  // that only wrong passwords use the limit up: whoever knows the password
+  // signs in as often as they like. Taken back before anything else is
+  // written, by the id of this request's own try, so no other try is taken
+  // back with it, and numbered just after that try. It is tried once. If the
+  // number is taken, by another try from the same address at the same
+  // moment, or the store does not answer, the try stays counted and the
+  // sign-in goes on all the same.
+  const right = async () => {
+    if (
+      !(await deps.compare(password, account?.state.password || dummy)) ||
+      Buffer.byteLength(password) > 72
+    )
+      return false;
+    try {
+      await logEventsFn([
+        {
+          root: counted.root,
+          action: "release-request",
+          correctNumber: counted.number + 1,
+          payload: { requestId: counted.requestId },
+        },
+      ]);
+    } catch {
+      // The try stays counted.
+    }
+    return true;
+  };
 
   // The challenge for the second proof, when the account asks for one: made
   // by the command that owns it, on a root worked out from this session's

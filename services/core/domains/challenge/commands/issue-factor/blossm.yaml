@@ -39,7 +39,8 @@ testing:
   # command's own event store is started too, listed or not.
   dependencies:
     # The challenge store, the command's own: the first proof and the second
-    # challenge are read from it. Nothing is written to it here.
+    # challenge are read from it. A second challenge that is made is counted
+    # in it, for the caller and the account.
     - domain: challenge
       procedure: event-store
       service: core

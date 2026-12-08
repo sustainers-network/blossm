@@ -156,6 +156,9 @@ export default async ({
   // once the code is right.
   // `root` is the root to make it on, when the caller works one out: a
   // challenge already there is not made again, and only its token is signed.
+  // `flow` is where `challenge.issue-factor` counted this challenge as a
+  // second proof asked for, kept so that `challenge.answer` can take that
+  // back when it is answered right: a root and an id, and nothing else.
   options: {
     events,
     upgrade,
@@ -164,6 +167,7 @@ export default async ({
     required,
     method = "email",
     account,
+    flow,
     root: given,
   } = {},
   aggregateFn,
@@ -305,6 +309,7 @@ export default async ({
           ...(delivery && { delivery }),
           ...(required && { required }),
           ...(account && { factorAccount: account }),
+          ...(flow && { factorFlow: flow }),
           ...(upgrade && { upgrade }),
           ...(claims && { claims }),
           issued: deps.stringDate(),

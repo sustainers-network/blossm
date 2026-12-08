@@ -478,7 +478,28 @@ export default async ({
     // Make sure the code is correct. A code found right is not compared
     // again when the answer's number was taken: the challenge's code does
     // not change.
-    right ||= await answers({ payload, state, root, aggregateFn, commandFn });
+    if (!right) {
+      right = await answers({ payload, state, root, aggregateFn, commandFn });
+      // A second proof answered right takes back what
+      // `challenge.issue-factor` counted when it made this challenge, so
+      // that only second proofs left unanswered or answered wrong use that
+      // limit up. Taken back by the id the challenge keeps, before anything
+      // else is written, and tried once: if the store does not answer, it
+      // stays counted and the sign-in goes on all the same. Not numbered:
+      // nothing about the count is decided from it.
+      if (right && state.factorFlow)
+        try {
+          await logEventsFn([
+            {
+              root: state.factorFlow.root,
+              action: "release-request",
+              payload: { requestId: state.factorFlow.requestId },
+            },
+          ]);
+        } catch {
+          // It stays counted.
+        }
+    }
     if (!right) {
       // Record the failed attempt before saying the code is wrong. The event is
       // numbered, so concurrent guesses compete for one slot and a guess that

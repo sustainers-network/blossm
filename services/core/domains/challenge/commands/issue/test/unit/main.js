@@ -816,6 +816,21 @@ describe("Command handler unit tests", () => {
     expect(issued.method).to.equal("email");
     expect(issued.code).to.be.a("string");
   });
+  it("keeps where a second proof's challenge was counted, as its caller hands it on, and nothing of it otherwise", async () => {
+    const flow = { root: "some-flow-root", requestId: "some-request-id" };
+    const { result } = await issue({
+      payload: {},
+      context,
+      claims,
+      options: { method: "password", upgrade: "some-upgrade", flow },
+    });
+
+    expect(result.events[0].payload.factorFlow).to.deep.equal(flow);
+
+    restore();
+    const { result: plain } = await issue({ context, claims, options: {} });
+    expect(plain.events[0].payload).to.not.have.property("factorFlow");
+  });
   it("makes a challenge on the root its caller worked out, numbered 0, and makes no root of its own", async () => {
     const generateRootFn = fake.returns("some-request-id");
     const { result } = await issue({

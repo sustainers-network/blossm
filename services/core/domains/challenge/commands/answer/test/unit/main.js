@@ -684,6 +684,181 @@ describe("Command handler unit tests", () => {
     });
   });
 
+  describe("a second proof that was counted when its challenge was made", () => {
+    const account = { root: "some-account-root" };
+    const factorFlow = { root: "some-flow-root", requestId: "some-request-id" };
+    const live = (state) => ({
+      lastEventNumber: 0,
+      state: {
+        ...challenge,
+        expires: deps.moment().add(1, "m").toDate().toISOString(),
+        factorFlow,
+        ...state,
+      },
+    });
+    const release = {
+      root: factorFlow.root,
+      action: "release-request",
+      payload: { requestId: factorFlow.requestId },
+    };
+
+    it("should take the count back by its id when it is answered right, before the answer is written", async () => {
+      for (const [sent, state] of [
+        [payload, {}],
+        [
+          { password: "some-password" },
+          { code: undefined, method: "password", upgrade: { account } },
+        ],
+      ]) {
+        replace(deps, "compare", fake.resolves(true));
+        const logEventsFn = fake.resolves();
+
+        const result = await main({
+          payload: sent,
+          context,
+          aggregateFn: fake((asked, { domain } = {}) =>
+            domain == "account"
+              ? { state: { password: "some-password-hash" } }
+              : live(state)
+          ),
+          logEventsFn,
+        });
+
+        expect(result.statusCode).to.equal(202);
+        expect(logEventsFn).to.have.been.calledTwice;
+        // Not numbered, and nothing but the id.
+        expect(logEventsFn.firstCall.args).to.deep.equal([[release]]);
+        expect(logEventsFn.secondCall.args[0][0].action).to.equal("answer");
+        restore();
+      }
+    });
+
+    it("should take the count back for a code of an authenticator app that is found right", async () => {
+      const logEventsFn = fake.resolves();
+      replace(deps, "hash", fake.resolves("some-hash-of-the-code"));
+
+      await main({
+        payload,
+        context,
+        aggregateFn: fake.returns(
+          live({
+            code: undefined,
+            method: "app",
+            factorAccount: { root: account.root, service: "core" },
+          })
+        ),
+        commandFn: fake.resolves({
+          body: {
+            number: 3,
+            proof: { action: "record-totp-step", payload: { totpStep: 7 } },
+          },
+        }),
+        logEventsFn,
+      });
+
+      expect(logEventsFn.firstCall.args).to.deep.equal([[release]]);
+      expect(logEventsFn.secondCall.args[0][0].action).to.equal("answer");
+    });
+
+    it("should leave it counted for a wrong answer", async () => {
+      replace(deps, "compare", fake.resolves(false));
+      const logEventsFn = fake.resolves();
+
+      try {
+        await main({
+          payload,
+          context,
+          aggregateFn: fake.returns(live()),
+          logEventsFn,
+          generateRootFn: fake.returns("some-attempt-id"),
+        });
+      } catch {
+        // Wrong.
+      }
+
+      expect(logEventsFn).to.have.been.calledOnce;
+      expect(logEventsFn.firstCall.args[0][0].action).to.equal("fail");
+    });
+
+    it("should write the answer all the same when the count can't be taken back, and not try it again", async () => {
+      for (const statusCode of [412, 503]) {
+        replace(deps, "compare", fake.resolves(true));
+        const logEventsFn = fake(async ([{ action }]) => {
+          if (action == "release-request")
+            throw Object.assign(new Error("Refused."), { statusCode });
+        });
+
+        const result = await main({
+          payload,
+          context,
+          aggregateFn: fake.returns(live()),
+          logEventsFn,
+        });
+
+        expect(result.statusCode).to.equal(202);
+        expect(logEventsFn.args.map(([[{ action }]]) => action)).to.deep.equal([
+          "release-request",
+          "answer",
+        ]);
+        restore();
+      }
+    });
+
+    it("should take it back once when the answer's number is taken and the answer is written again", async () => {
+      replace(deps, "compare", fake.resolves(true));
+      let answers = 0;
+      const logEventsFn = fake(async ([{ action }]) => {
+        if (action == "answer" && !answers++)
+          throw Object.assign(new Error("Taken."), { statusCode: 412 });
+      });
+
+      await main({
+        payload,
+        context,
+        aggregateFn: fake.returns(live()),
+        logEventsFn,
+      });
+
+      expect(logEventsFn.args.map(([[{ action }]]) => action)).to.deep.equal([
+        "release-request",
+        "answer",
+        "answer",
+      ]);
+    });
+
+    it("should take nothing back for an answer picked up, for a challenge that was not counted, or in a notice's run", async () => {
+      replace(deps, "compare", fake.resolves(true));
+      for (const state of [
+        { answered: "some-date", answerNumber: 1 },
+        { factorFlow: undefined },
+      ]) {
+        const logEventsFn = fake.resolves();
+        await main({
+          payload,
+          context,
+          aggregateFn: fake.returns(live(state)),
+          logEventsFn,
+          generateRootFn: fake.returns("some-attempt-id"),
+        });
+        expect(
+          logEventsFn.args.map(([[{ action }]]) => action)
+        ).to.not.include("release-request");
+      }
+
+      const logEventsFn = fake.resolves();
+      await main({
+        operation: {
+          id: "some-answer-hash",
+          source: { headers: { root: contextChallenge }, payload: {} },
+        },
+        context,
+        commandFn: fake(),
+        logEventsFn,
+      });
+      expect(logEventsFn).to.not.have.been.called;
+    });
+  });
+
   describe("a second proof read when a sign-in's mailed code is accepted", () => {
     const factorAccount = { root: "some-account-root", service: "core", network };
     const mailed = (state) => ({

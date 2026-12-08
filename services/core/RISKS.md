@@ -140,14 +140,39 @@ it is closed.
   challenge. A known email costs a read of its principal that a new one
   does not, and a new one an encryption, so the time taken can differ. It
   is not measured. `challenge.issue` is on no gateway.
-- **A password can be guessed five times per caller per username in 15
-  minutes, and a caller is an address.** The username has no limit of its
+- **A wrong password can be tried five times per caller per username in
+  15 minutes, and a caller is an address.** A try whose password is found
+  right is taken back from the caller's count. The username has no limit of its
   own, by decision: one would let anyone lock its owner out. So someone
   with many addresses gets five guesses from each. Everyone's tries at a
   username are counted together on one root, and nothing reads that count
   or alerts on it yet. What bounds a spread-out guess is the password's
   length and a rate limit at the edge. Tries with no usable address share
-  one count of five per username.
+  one count of five per username. That count of everyone's tries holds
+  right passwords too: nothing is taken back from it.
+- **A right password can stay counted as a try.** It is taken back once,
+  at the number after its own. When another try from the same caller for
+  the same username took that number at that moment, when the store does
+  not answer, or when the request dies between the comparison and the
+  write, it stays counted for its 15 minutes and the sign-in goes on. So
+  someone signing in at the moment tries are made from their own address
+  can still be refused after fewer than five wrong ones. It errs towards
+  refusing, never towards more guesses.
+- **Someone with the password and not the second proof is made five
+  second challenges per caller per account in 15 minutes.** A right
+  password is no longer counted as a try, so this is what bounds them:
+  `challenge.issue-factor` counts each second challenge it makes, and the
+  count is taken back only when that challenge is answered right. It
+  bounds sign-ins started and left, codes mailed and sets of five guesses
+  at a code, from one address. It does not bound them for the account
+  across addresses: each address gets its own five, and a mailed code is
+  further held by `challenge.issue`'s limits. Calls with no usable address
+  share one count for the account. Two calls for one proof at one moment
+  may both be counted while one challenge is made, and the other's count
+  stays for its 15 minutes. So does the count of a challenge that is never
+  answered right, of one whose taking back failed (it is not numbered, and
+  tried once), and it is taken back for an app's code found right even
+  when that answer then ends as `factor-replayed`.
 - **That an unknown username is refused like a wrong password is read from
   the code, not measured.** Each does one read of the account and one
   bcrypt comparison of the same cost, the unknown one against a fixed hash.
@@ -482,8 +507,8 @@ it is closed.
   `account.verify-authenticator` (which also counts a try as
   `account.disable-two-factor` does) and
   `account.recover-password`; the part of an address that
-  names a caller, in `challenge.issue`, `account.register`,
-  `challenge.password` and `account.add-email`, where `account.add-email`
+  names a caller, in `challenge.issue`, `challenge.issue-factor`,
+  `account.register`, `challenge.password` and `account.add-email`, where `account.add-email`
   also counts a request as `account.register` does, until it is written or
   the limit is seen; the length a password must have, in
   `account.register`, `account.set-password` and
