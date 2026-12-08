@@ -67,7 +67,10 @@ describe("Command handler unit tests", () => {
       response: { context: { ...context, ...payload } },
       statusCode: 202,
     });
-    expect(Object.keys(deps)).to.deep.equal(["badRequestError"]);
+    expect(Object.keys(deps)).to.deep.equal([
+      "isDeepStrictEqual",
+      "badRequestError",
+    ]);
   });
   it("should return empty if payload is empty", async () => {
     const aggregateFake = fake();
@@ -97,7 +100,57 @@ describe("Command handler unit tests", () => {
     expect(error.message).to.equal("This session is terminated.");
     expect(logEventsFnFake).to.not.have.been.called;
   });
-  it("should read the session again once when its number was taken", async () => {
+  it("should write nothing when the session already holds what is asked for, even once terminated", async () => {
+    for (const state of [payload, { ...payload, terminated: "some-date" }]) {
+      const logEventsFnFake = fake();
+
+      const result = await main({
+        payload,
+        context,
+        aggregateFn: fake.returns({ lastEventNumber: 4, state }),
+        logEventsFn: logEventsFnFake,
+      });
+
+      expect(logEventsFnFake).to.not.have.been.called;
+      expect(result).to.deep.equal({
+        response: { context: { ...context, ...payload } },
+        statusCode: 202,
+      });
+    }
+  });
+  it("should write when the session holds another reference under the same name", async () => {
+    const logEventsFnFake = fake.resolves();
+
+    await main({
+      payload,
+      context,
+      aggregateFn: fake.returns({
+        lastEventNumber: 4,
+        state: { principal: { ...payload.principal, root: "some-other-root" } },
+      }),
+      logEventsFn: logEventsFnFake,
+    });
+
+    expect(logEventsFnFake).to.have.been.calledOnce;
+  });
+  it("should answer without a second write when the writer that took its number wrote the same", async () => {
+    const logEventsFnFake = fake.rejects(stale());
+
+    const result = await main({
+      payload,
+      context,
+      aggregateFn: stub()
+        .onFirstCall()
+        .returns({ lastEventNumber: 4, state: {} })
+        .onSecondCall()
+        .returns({ lastEventNumber: 5, state: payload }),
+      logEventsFn: logEventsFnFake,
+    });
+
+    expect(logEventsFnFake).to.have.been.calledOnce;
+    expect(result.statusCode).to.equal(202);
+  });
+  it("should read the session again when its number was taken", async () => {
     const aggregateFake = stub()
       .onFirstCall()
       .returns({ lastEventNumber: 4, state: {} })
@@ -135,14 +188,14 @@ describe("Command handler unit tests", () => {
 
     expect(error.statusCode).to.equal(400);
   });
-  it("should pass on a second refused number, and any other failure at once", async () => {
-    const twice = fake.rejects(stale());
+  it("should pass on a third refused number, and any other failure at once", async () => {
+    const always = fake.rejects(stale());
     const aggregateFake = fake.returns({ lastEventNumber: 4, state: {} });
     const refused = await thrownBy(() =>
-      main({ payload, context, aggregateFn: aggregateFake, logEventsFn: twice })
+      main({ payload, context, aggregateFn: aggregateFake, logEventsFn: always })
     );
     expect(refused.statusCode).to.equal(412);
-    expect(twice).to.have.been.calledTwice;
+    expect(always).to.have.been.calledThrice;
 
     const failure = new Error("the store was not reached");
     const once = fake.rejects(failure);
@@ -231,12 +284,12 @@ describe("Command handler unit tests", () => {
       expect(written).to.have.lengthOf(2);
       expect(again.status).to.equal(202);
     });
-    it("lands after another command's event that took its number", async () => {
+    it("writes one upgrade when two different steps ask for the same at the same moment", async () => {
       const { send, written } = runtime();
 
       const replies = await Promise.all([send("some-step"), send("another")]);
 
-      expect(written).to.have.lengthOf(3);
+      expect(written).to.have.lengthOf(2);
       expect(replies.map((reply) => reply.status)).to.deep.equal([202, 202]);
     });
   });

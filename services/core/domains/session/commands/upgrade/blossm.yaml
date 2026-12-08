@@ -114,7 +114,36 @@ testing:
             service: some-principal-service
             network: some.principal-network
       code: 202
-    # A terminated session: 400.
+    # The same principal again, once that session is terminated: 202, and
+    # nothing is written. The session already holds what is asked for.
+    - pre:
+        # The session of the step above is terminated.
+        - domain: session
+          service: core
+          root: some-root
+          action: terminate
+          payload:
+            terminated: 2019-12-31T00:00:00.000Z
+      payload:
+        principal:
+          root: some-principal-root
+          service: some-principal-service
+          network: some.principal-network
+      context:
+        some: context
+        session:
+          root: some-root
+          service: core
+          network: dianet.work
+      response:
+        context:
+          some: context
+          principal:
+            root: some-principal-root
+            service: some-principal-service
+            network: some.principal-network
+      code: 202
+    # A terminated session that holds no principal: 400.
     - pre:
         # A session with only a terminate event.
         - domain: session

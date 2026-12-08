@@ -48,33 +48,46 @@ describe("Command handler unit tests", () => {
     restore();
   });
   it("should write the node first, at a root worked out from the session and the idempotency value", async () => {
+    const logEventsFn = fake.resolves();
+
     const { thenFn, ...result } = await main({
       payload,
       context,
       idempotency,
       aggregateFn,
+      logEventsFn,
     });
 
     expect(thenFn).to.be.a("function");
+    expect(logEventsFn).to.have.been.calledOnceWith([
+      {
+        action: "register",
+        root,
+        payload: { network: payload.network },
+        correctNumber: 0,
+      },
+    ]);
+    // The work for the stored event is run before the answer.
     expect(result).to.deep.equal({
-      events: [
-        {
-          action: "register",
-          root,
-          payload: { network: payload.network },
-          correctNumber: 0,
-        },
-      ],
-      afterCommit: { rule, event: 0 },
+      afterCommit: { rule, event: { root, number: 0 } },
+      statusCode: 202,
     });
     // Nothing of the session or the value can be read in what is written.
     for (const part of [...Object.values(session), idempotency])
-      expect(JSON.stringify(result)).to.not.include(part);
+      expect(JSON.stringify(logEventsFn.firstCall.args)).to.not.include(part);
   });
   it("should give a session and a value the same node root every time, shaped as a v4 uuid", async () => {
     const nodeRoot = async (sent) =>
-      (await main({ payload, context, idempotency, aggregateFn, ...sent }))
-        .events[0].root;
+      (
+        await main({
+          payload,
+          context,
+          idempotency,
+          aggregateFn,
+          logEventsFn: async () => {},
+          ...sent,
+        })
+      ).afterCommit.event.root;
 
     expect(await nodeRoot()).to.equal(root);
     expect(root).to.match(
@@ -92,6 +105,22 @@ describe("Command handler unit tests", () => {
         context: { session: { ...session, root: "some-other-session-root" } },
       })
     ).to.not.equal(root);
+  });
+  it("should pass on a refused number when no node is there, and any other failure", async () => {
+    for (const statusCode of [412, 500]) {
+      const failure = Object.assign(new Error("some-error"), { statusCode });
+      expect(
+        await thrownBy(() =>
+          main({
+            payload,
+            context,
+            idempotency,
+            aggregateFn,
+            logEventsFn: fake.rejects(failure),
+          })
+        )
+      ).to.equal(failure);
+    }
   });
   it("should refuse a request with no idempotency value, before anything is read or written", async () => {
     const aggregateFake = fake();
@@ -446,6 +475,30 @@ describe("Command handler unit tests", () => {
       expect(error.message).to.not.include(idempotency);
       expect(await r.counts()).to.deep.equal(before);
       expect(r.signed).to.have.lengthOf(1);
+    });
+    it("registers one node when the same value is sent twice at the same moment, and answers both with it", async () => {
+      const r = runtime();
+
+      const replies = await Promise.all([r.request(), r.request()]);
+
+      expect(replies.map((reply) => reply.status)).to.deep.equal([202, 202]);
+      expect(replies[1].body.receipt).to.deep.equal(replies[0].body.receipt);
+      expect(await r.counts()).to.deep.equal({ "system.node": 2, scenes: 1 });
+    });
+    it("refuses the one of two at the same moment that asks for another network", async () => {
+      const r = runtime();
+
+      const results = await Promise.allSettled([
+        r.request(),
+        r.request(context, { payload: { network: "some.other-network" } }),
+      ]);
+
+      expect(results.map((result) => result.status)).to.deep.equal([
+        "fulfilled",
+        "rejected",
+      ]);
+      expect(results[1].reason.statusCode).to.equal(409);
+      expect(await r.counts()).to.deep.equal({ "system.node": 2, scenes: 1 });
     });
     it("refuses a request with no idempotency value, and writes nothing", async () => {
       const r = runtime();
