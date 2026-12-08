@@ -53,10 +53,6 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
-    # The account store, searched for the account with the email.
-    - domain: account
-      procedure: event-store
-      service: core
     # The challenge store, the command's own: the challenge and the count of
     # requests are written to it. Nothing is mailed here: the email command
     # runs on the saved `issue` event, and has its own build.
@@ -65,32 +61,26 @@ testing:
       service: core
 
   # Posts the build sends to the running command, in order and against the same
-  # stores. `pre` first writes the listed events to their stores. A `pre` value
-  # that starts with `#` is stored as the hash of the rest, and one with `type:
-  # hmac` as the HMAC of its `message` under the named secret. `options` is
-  # passed to the command beside the payload. `tokens` is held against the
-  # body's `_tokens` as `response` is against the body. `code` is the status
-  # expected. A `response` must be held in the body; a key with no value only
+  # stores. `options` is passed to the command beside the payload. `tokens` is
+  # held against the body's `_tokens` as `response` is against the body. `code`
+  # is the status expected. A `response` must be held in the body; a key with no value only
   # has to be there.
   steps:
-    # 0. Should return 409 if the email isn't found.
-    - payload:
-        email: some@email.com
-      code: 409
-    # 1. Should return successfully if upgrading a principal.
+    # 0. An email, with the upgrade its caller worked out: 202, with where the
+    # challenge is and a token for answering it.
     - options:
         upgrade:
+          account:
+            root: some-account-root
+            service: core
+            network: some.network
           principal:
             root: some-principal-root
             service: some-principal-service
             network: some.principal-network
       payload:
         email: some@email.com
-      context:
-        principal:
-          root: some-principal-root
-          service: some-principal-service
-          network: some-principal-network
+      context: {}
       response:
         receipt:
           challenge:
@@ -102,84 +92,31 @@ testing:
           type: challenge
           value:
       code: 202
-    # 2. Should return 400 if the context principal is
-    # different from the principal in the account.
-    - pre:
-        # An account for some@email.com whose principal is not the caller's.
-        - domain: account
-          service: core
-          root: some-account-root
-          action: register
-          payload:
-            emailHmac: 
-              type: hmac 
-              secretKey: email-hmac-key
-              message: some@email.com
-            principal:
-              root: some-principal
-              service: some-service
-              network: some.network
+    # 1 to 4. The same email can request a challenge five times in fifteen
+    # minutes. Step 0 was its first.
+    - context: {}
       payload:
         email: some@email.com
-      context:
-        principal:
-          root: some-context-principal-root
-      code: 400
-    # 3. Should return successfully if challenging an existing account.
-    - pre:
-        # An account for some@otheremail.com.
-        - domain: account
-          service: core
-          root: some-other-account-root
-          action: register
-          payload:
-            emailHmac: 
-              type: hmac 
-              secretKey: email-hmac-key
-              message: some@otheremail.com
-            principal:
-              root: some-principal
-              service: some-service
-              network: some.network
-      context: {}
-      payload:
-        email: some@otheremail.com
-      response:
-        receipt:
-          challenge:
-            root:
-            service:
-            network:
-      tokens:
-        - network:
-          type: challenge
-          value:
       code: 202
-    # 4 to 7. The same email can request a challenge five times in fifteen
-    # minutes. Step 3 was its first.
+    # 2. Its third request.
     - context: {}
       payload:
-        email: some@otheremail.com
+        email: some@email.com
       code: 202
-    # 5. Its third request.
+    # 3. Its fourth request.
     - context: {}
       payload:
-        email: some@otheremail.com
+        email: some@email.com
       code: 202
-    # 6. Its fourth request.
+    # 4. Its fifth request, the last one let through.
     - context: {}
       payload:
-        email: some@otheremail.com
+        email: some@email.com
       code: 202
-    # 7. Its fifth request, the last one let through.
+    # 5. Its sixth request is refused.
     - context: {}
       payload:
-        email: some@otheremail.com
-      code: 202
-    # 8. Its sixth request is refused.
-    - context: {}
-      payload:
-        email: some@otheremail.com
+        email: some@email.com
       code: 409
 
 #don't change

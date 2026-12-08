@@ -101,37 +101,6 @@ const countRequest = async ({
   );
 };
 
-const determineUpgrade = (account, payload, context) => {
-  // Make sure the email is recognized.
-  if (!account)
-    throw deps.invalidArgumentError.message("This email isn't recognized.", {
-      // Never the address: an error's info is logged.
-      info: { reason: "unknown-account" },
-    });
-
-  // If the context already has a principal, don't allow another principal to be challenged.
-  if (
-    context.principal &&
-    context.principal.root != account.state.principal.root
-  )
-    throw deps.badRequestError.message(
-      "This principal can't be challenged during the current session."
-    );
-
-  // No need to upgrade if the context already has an account.
-  if (context.account) return null;
-
-  return {
-    account: {
-      root: account.root,
-      service: process.env.SERVICE,
-      network: process.env.NETWORK,
-    },
-    // If the context already has a principal, no need to add it again.
-    ...(!context.principal && { principal: account.state.principal }),
-  };
-};
-
 export default async ({
   payload,
   context,
@@ -140,11 +109,11 @@ export default async ({
   ip,
   // `events` are any events to submit once the challenge is answered.
   // `upgrade` is an object of properties to add to the context of the
-  // access token returned by answering this issued challenge.
+  // access token returned by answering this issued challenge. The caller
+  // works both out: this command reads no account.
   options: { events, upgrade } = {},
   aggregateFn,
   logEventsFn,
-  queryAggregatesFn,
   generateRootFn,
 }) => {
   // The network the person is signing in to: the signed context's, never the
@@ -170,20 +139,6 @@ export default async ({
     logEventsFn,
     generateRootFn,
   });
-
-  // Check to see if there is an account with the provided email.
-  const [account] = await queryAggregatesFn({
-    domain: "account",
-    queryPairs: [
-      {
-        key: "emailHmac",
-        value: hmacEmail,
-      },
-    ],
-  });
-
-  // If a context upgrade object isn't provided, determine what it should be.
-  upgrade = upgrade || determineUpgrade(account, payload, context);
 
   // Create the root for this challenge.
   const root = generateRootFn();

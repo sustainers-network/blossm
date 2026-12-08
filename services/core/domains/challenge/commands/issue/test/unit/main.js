@@ -19,17 +19,6 @@ const accountRoot = "some-account-root";
 const email = "some-email";
 const hmacEmail = "some-hmac-email";
 const hmacSecret = "some-hmac-secret";
-const account = {
-  root: accountRoot,
-  state: {
-    principal: {
-      root: principalRoot,
-      service: principalService,
-      network: principalNetwork,
-    },
-  },
-};
-
 const payload = { email };
 const domain = "some-domain";
 const contextAccount = "some-context-account";
@@ -99,8 +88,6 @@ describe("Command handler unit tests", () => {
 
     const generateRootFnFake = fake.returns(root);
 
-    const queryAggregatesFnFake = fake.returns([account]);
-
     const signature = "some-signature";
     const signFake = fake.returns(signature);
     const signerFake = fake.resolves({
@@ -129,7 +116,6 @@ describe("Command handler unit tests", () => {
       payload,
       context,
       claims,
-      queryAggregatesFn: queryAggregatesFnFake,
       generateRootFn: generateRootFnFake,
     });
 
@@ -158,13 +144,6 @@ describe("Command handler unit tests", () => {
         },
       },
       tokens: [{ network, type: "challenge", value: token }],
-    });
-    expect(queryAggregatesFnFake).to.have.been.calledWith({
-      domain: "account",
-      queryPairs: [{
-        key: "emailHmac",
-        value: hmacEmail,
-      }],
     });
     expect(createJwtFake).to.have.been.calledWith({
       options: {
@@ -203,13 +182,11 @@ describe("Command handler unit tests", () => {
 
     expect(encryptFake).to.have.been.calledOnceWith(envelope);
   });
-  it("should return successfully without account in context, with a principal and network in context", async () => {
+  it("issues for a context with a principal and another network, and mails under that network's name", async () => {
     const encryptFake = fake.resolves(delivery);
     replace(deps, "encrypt", encryptFake);
 
     const generateRootFnFake = fake.returns(root);
-
-    const queryAggregatesFnFake = fake.returns([account]);
 
     const signature = "some-signature";
     const signFake = fake.returns(signature);
@@ -244,7 +221,7 @@ describe("Command handler unit tests", () => {
       payload,
       context,
       claims,
-      queryAggregatesFn: queryAggregatesFnFake,
+      options: { upgrade: { account: { root: accountRoot, service, network } } },
       generateRootFn: generateRootFnFake,
     });
 
@@ -280,13 +257,6 @@ describe("Command handler unit tests", () => {
         },
       },
       tokens: [{ network: contextNetwork, type: "challenge", value: token }],
-    });
-    expect(queryAggregatesFnFake).to.have.been.calledWith({
-      domain: "account",
-      queryPairs: [{
-        key: "emailHmac",
-        value: hmacEmail,
-      }],
     });
     expect(createJwtFake).to.have.been.calledWith({
       options: {
@@ -325,13 +295,11 @@ describe("Command handler unit tests", () => {
     
     expect(encryptFake).to.have.been.calledOnceWith(otherNetworkEnvelope);
   });
-  it("should return successfully without account or principal in context, with events in options", async () => {
+  it("keeps the events and the upgrade its caller passes", async () => {
     const encryptFake = fake.resolves(delivery);
     replace(deps, "encrypt", encryptFake);
 
     const generateRootFake = fake.returns(root);
-
-    const queryAggregatesFnFake = fake.returns([account]);
 
     const signature = "some-signature";
     const signFake = fake.returns(signature);
@@ -359,13 +327,16 @@ describe("Command handler unit tests", () => {
     const context = {};
 
     const events = [{ a: 1 }, { b: 2 }];
+    const upgrade = {
+      account: { root: accountRoot, service, network },
+      principal: { root: principalRoot },
+    };
     const result = await main({
       ...noRequestsYet,
       payload,
       context,
       claims,
-      options: { events },
-      queryAggregatesFn: queryAggregatesFnFake,
+      options: { events, upgrade },
       generateRootFn: generateRootFake,
     });
 
@@ -378,18 +349,7 @@ describe("Command handler unit tests", () => {
           payload: {
             code: hashedCode,
             delivery,
-            upgrade: {
-              account: {
-                root: accountRoot,
-                service,
-                network,
-              },
-              principal: {
-                root: principalRoot,
-                service: principalService,
-                network: principalNetwork,
-              },
-            },
+            upgrade,
             claims,
             issued: new Date().toISOString(),
             expires: deps.moment().add(180, "s").toDate().toISOString(),
@@ -407,13 +367,6 @@ describe("Command handler unit tests", () => {
         },
       },
       tokens: [{ network, type: "challenge", value: token }],
-    });
-    expect(queryAggregatesFnFake).to.have.been.calledWith({
-      domain: "account",
-      queryPairs: [{
-        key: "emailHmac",
-        value: hmacEmail,
-      }],
     });
     expect(createJwtFake).to.have.been.calledWith({
       options: {
@@ -488,7 +441,6 @@ describe("Command handler unit tests", () => {
       context,
       claims,
       options: { upgrade },
-      queryAggregatesFn: fake.returns([]),
       generateRootFn: generateRootFake,
     });
 
@@ -556,87 +508,6 @@ describe("Command handler unit tests", () => {
       180000
     );
   });
-  it("should throw correctly", async () => {
-    replace(deps, "secret", fake.returns(hmacSecret));
-    replace(deps, "hmacCreate", fake.returns(hmacEmail));
-    const errorMessage = "some-error";
-    const queryAggregatesFnFake = fake.rejects(new Error(errorMessage));
-
-    try {
-      await main({
-        ...noRequestsYet,
-        payload,
-        context,
-        claims,
-        queryAggregatesFn: queryAggregatesFnFake,
-      });
-
-      //shouldn't get called
-      expect(2).to.equal(3);
-    } catch (e) {
-      expect(e.message).to.equal(errorMessage);
-    }
-  });
-  it("should throw correctly if no emails found", async () => {
-    replace(deps, "secret", fake.returns(hmacSecret));
-    replace(deps, "hmacCreate", fake.returns(hmacEmail));
-    const queryAggregatesFnFake = fake.returns([]);
-
-    const error = "some-error";
-    const messageFake = fake.returns(error);
-    replace(deps, "invalidArgumentError", {
-      message: messageFake,
-    });
-
-    try {
-      await main({
-        ...noRequestsYet,
-        payload,
-        claims,
-        context,
-        queryAggregatesFn: queryAggregatesFnFake,
-      });
-
-      //shouldn't get called
-      expect(2).to.equal(3);
-    } catch (e) {
-      expect(messageFake).to.have.been.calledWith(
-        "This email isn't recognized."
-      );
-      expect(e).to.equal(error);
-    }
-  });
-  it("should throw correctly if context.principal doesn't match the account's principal", async () => {
-    replace(deps, "secret", fake.returns(hmacSecret));
-    replace(deps, "hmacCreate", fake.returns(hmacEmail));
-    const generateRootFake = fake.returns(root);
-
-    const queryAggregatesFnFake = fake.returns([account]);
-
-    const error = "some-error";
-    const messageFake = fake.returns(error);
-    replace(deps, "badRequestError", {
-      message: messageFake,
-    });
-    try {
-      await main({
-        ...noRequestsYet,
-        payload,
-        context: { principal: { root: "some-bogus " } },
-        queryAggregatesFn: queryAggregatesFnFake,
-        generateRootFn: generateRootFake,
-      });
-
-      //shouldn't get called
-      expect(2).to.equal(3);
-    } catch (e) {
-      expect(messageFake).to.have.been.calledWith(
-        "This principal can't be challenged during the current session."
-      );
-      expect(e).to.equal(error);
-    }
-  });
-
   it("saves what to mail, encrypted, and mails nothing itself", async () => {
     replace(deps, "signer", fake.resolves({}));
     replace(deps, "createJwt", fake.returns(token));
@@ -654,7 +525,6 @@ describe("Command handler unit tests", () => {
       context,
       claims,
       commandFn: commandFnFake,
-      queryAggregatesFn: fake.returns([account]),
     });
 
     // No other command is called, so no mail can go out before the `issue`
@@ -686,7 +556,6 @@ describe("Command handler unit tests", () => {
         ...noRequestsYet,
         logEventsFn,
         payload,
-        queryAggregatesFn: fake.returns([account]),
         ...given,
       });
       return { result, encryptFake };
@@ -735,33 +604,11 @@ describe("Command handler unit tests", () => {
       restore();
     }
   });
-  it("doesn't put the address in the error for an unknown email", async () => {
-    replace(deps, "secret", fake.returns(hmacSecret));
-    replace(deps, "hmacCreate", fake.returns(hmacEmail));
-    let error;
-    try {
-      await main({
-        ...noRequestsYet,
-        payload,
-        claims,
-        context,
-        queryAggregatesFn: fake.returns([]),
-      });
-    } catch (e) {
-      error = e;
-    }
-    expect(error.statusCode).to.equal(409);
-    expect(error.message).to.equal("This email isn't recognized.");
-    expect(error.info()).to.deep.equal({ reason: "unknown-account" });
-    expect(JSON.stringify(error)).to.not.include(email);
-  });
-
   describe("request limit", () => {
     const upgrade = { some: "upgrade" };
     const run = async ({
       aggregate,
       logEventsFn = fake(),
-      accounts = [],
       ip,
       aggregates,
     } = {}) => {
@@ -788,7 +635,6 @@ describe("Command handler unit tests", () => {
           options: { upgrade },
           aggregateFn,
           logEventsFn,
-          queryAggregatesFn: fake.returns(accounts),
           generateRootFn: fake.returns(root),
         });
       } catch (e) {
