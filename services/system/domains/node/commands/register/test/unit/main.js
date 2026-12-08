@@ -48,33 +48,46 @@ describe("Command handler unit tests", () => {
     restore();
   });
   it("should write the node first, at a root worked out from the session and the idempotency value", async () => {
+    const logEventsFn = fake.resolves();
+
     const { thenFn, ...result } = await main({
       payload,
       context,
       idempotency,
       aggregateFn,
+      logEventsFn,
     });
 
     expect(thenFn).to.be.a("function");
+    expect(logEventsFn).to.have.been.calledOnceWith([
+      {
+        action: "register",
+        root,
+        payload: { network: payload.network },
+        correctNumber: 0,
+      },
+    ]);
+    // The work for the stored event is run before the answer.
     expect(result).to.deep.equal({
-      events: [
-        {
-          action: "register",
-          root,
-          payload: { network: payload.network },
-          correctNumber: 0,
-        },
-      ],
-      afterCommit: { rule, event: 0 },
+      afterCommit: { rule, event: { root, number: 0 } },
+      statusCode: 202,
     });
     // Nothing of the session or the value can be read in what is written.
     for (const part of [...Object.values(session), idempotency])
-      expect(JSON.stringify(result)).to.not.include(part);
+      expect(JSON.stringify(logEventsFn.firstCall.args)).to.not.include(part);
   });
   it("should give a session and a value the same node root every time, shaped as a v4 uuid", async () => {
     const nodeRoot = async (sent) =>
-      (await main({ payload, context, idempotency, aggregateFn, ...sent }))
-        .events[0].root;
+      (
+        await main({
+          payload,
+          context,
+          idempotency,
+          aggregateFn,
+          logEventsFn: async () => {},
+          ...sent,
+        })
+      ).afterCommit.event.root;
 
     expect(await nodeRoot()).to.equal(root);
     expect(root).to.match(
