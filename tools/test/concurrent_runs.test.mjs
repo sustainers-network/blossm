@@ -1719,6 +1719,42 @@ test("an email account stored before accounts named themselves, on a root not wo
   assert.equal(accountEvents(r, "register").length, 1);
 });
 
+test("account.add-email: an account that asks about addresses is answered five times in fifteen minutes, sent at one moment or not, and then refused the same whatever the address", async () => {
+  const r = await start();
+  await registered(r);
+  await alsoRegistered(r);
+  await answerTo(r, await addEmail(r, theirs), theirs);
+  await r.settled();
+  const free = "some-free@email.com";
+  // From an address of its own, so that it is counted apart from the other
+  // account's request above.
+  const probe = (r, from, email) =>
+    r.request("add-email.account.core", {
+      payload: { email },
+      context: from,
+      claims,
+      ip: "203.0.113.7",
+    });
+
+  // Five at one moment, taken and free: each is counted, none lost.
+  const asked = await Promise.all(
+    [address, free, address, free, address].map((email) => probe(r, mine, email))
+  );
+  assert.deepEqual(statuses(asked), [409, 202, 409, 202, 409]);
+  assert.deepEqual(
+    asked.filter(({ error }) => error).map(({ error }) => error.toJSON().info),
+    Array(3).fill({ reason: "email-unavailable" })
+  );
+
+  const sixth = [await probe(r, mine, address), await probe(r, mine, free)];
+  assert.deepEqual(statuses(sixth), [409, 409]);
+  assert.deepEqual(sixth[0].error.toJSON().info, { reason: "requests" });
+  assert.equal(sixth[1].error.message, sixth[0].error.message);
+  assert.deepEqual(sixth[1].error.toJSON().info, sixth[0].error.toJSON().info);
+  // The account that has the address is still told so, uncounted.
+  assert.equal((await addEmail(r, theirs)).statusCode, 204);
+});
+
 // The username account with an email, as an answered `add-email` leaves it.
 const withEmail = async (r) => {
   await registered(r);

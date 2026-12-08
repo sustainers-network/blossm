@@ -270,9 +270,13 @@ it is closed.
   has an account of its own.
 - **Someone signed in to a username account can learn whether an address
   has an account**, since `add-email` has to refuse one that does, 409
-  `email-unavailable`, where an address nobody has is mailed a code. The
-  refusal comes before anything is counted, so asking is limited only by
-  what limits the gateway. An account that has an email is told nothing of
+  `email-unavailable`, where an address nobody has is mailed a code. Each
+  such request is counted before it is answered: five in fifteen minutes
+  by one account, and five from one address whatever the account. A
+  refusal by the count says nothing of the address. Someone with many
+  accounts and many addresses is held back by neither, and usernames are
+  limited the same way, per address. People behind one shared address
+  share its five. A rate limit at the edge is what bounds the rest. An account that has an email is told nothing of
   any other address. `session.save` and `recover-password` tell nobody.
 - **An address is nobody's until its code is answered.** Two accounts can
   each be mailed a code for one address, and the first answer has it. So
@@ -328,8 +332,10 @@ it is closed.
   had, and the request is answered 403 by `session.access`. The username
   account is whole and is signed in to with its password from a new
   session.
-- **Registration counts are never removed.** There is one small aggregate
-  per address, and one claim per session that registered. Every counted
+- **Registration counts are never removed**, nor are the counts of
+  addresses asked about with `add-email`. There is one small aggregate
+  per address, one per address and one per account that asked to add an
+  email, and one claim per session that registered. Every counted
   request stays as an event: an address that registers without pause adds
   about 175,000 a year.
 - **The hash of the session keeps its reference out of the account's state,
@@ -342,8 +348,10 @@ it is closed.
   `scene.register`, `node.register`, `account.register`,
   `challenge.password`, `session.save`, `account.add-email` and
   `account.recover-password`; the part of an address that
-  names a caller, in `challenge.issue`, `account.register` and
-  `challenge.password`; the length a password must have, in
+  names a caller, in `challenge.issue`, `account.register`,
+  `challenge.password` and `account.add-email`, where `account.add-email`
+  also counts a request as `account.register` does, until it is written or
+  the limit is seen; the length a password must have, in
   `account.register`, `account.set-password` and
   `account.recover-password`, with its 72 bytes also in
   `challenge.password`; the root an email's claim or account is on, worked

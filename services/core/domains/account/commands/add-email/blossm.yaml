@@ -54,7 +54,8 @@ testing:
   # command's own event store is started too, listed or not.
   dependencies:
     # The account store, the command's own: the account is read from it, and
-    # it is searched for what has the address. Nothing is written to it here.
+    # it is searched for what has the address. Only the counts of requests
+    # are written to it here.
     - domain: account
       procedure: event-store
       service: core
@@ -71,7 +72,9 @@ testing:
   # `type: hmac` as the HMAC of its `message` under the named secret. `tokens`
   # is held against the body's `_tokens` as `response` is against the body.
   # `code` is the status expected. A `response` must be held in the body; a key
-  # with no value only has to be there.
+  # with no value only has to be there. `ip` is sent as the caller's address;
+  # the steps that send none share one count of callers, which the four of
+  # them that are counted do not fill.
   steps:
     # An account that signs in with an email has no username: 400.
     - pre:
@@ -275,6 +278,97 @@ testing:
       context:
         account:
           root: some-account-root
+          service: some-service
+          network: some.network
+      code: 409
+
+    # A sixth request by one account within 15 minutes: 409, for an address
+    # another account has as for one nobody has, with nothing mailed. The
+    # count's root is the one worked out from the account's root.
+    - pre:
+        # A username account.
+        - domain: account
+          service: core
+          root: some-limited-account-root
+          action: register-username
+          payload:
+            username: some-limited-username
+            password: "#some-password"
+            account:
+              root: some-limited-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-limited-principal-root
+              service: core
+              network: local.network
+            initiator: some-limited-session-hash
+        # Its setup, finished.
+        - domain: account
+          service: core
+          root: some-limited-account-root
+          action: complete
+          payload:
+            source: some-limited-register-event-hash
+            outcome: registered
+        # The first of five requests counted for the account, dated so that
+        # it is always within the last 15 minutes.
+        - domain: account
+          service: core
+          root: 546bc67d-7ecb-4093-a298-c6e2695ccb8a
+          action: request
+          payload:
+            requested: 9999-12-31T00:00:00.000Z
+            requestId: some-request-id-1
+        # The second, dated the same.
+        - domain: account
+          service: core
+          root: 546bc67d-7ecb-4093-a298-c6e2695ccb8a
+          action: request
+          payload:
+            requested: 9999-12-31T00:00:00.000Z
+            requestId: some-request-id-2
+        # The third, dated the same.
+        - domain: account
+          service: core
+          root: 546bc67d-7ecb-4093-a298-c6e2695ccb8a
+          action: request
+          payload:
+            requested: 9999-12-31T00:00:00.000Z
+            requestId: some-request-id-3
+        # The fourth, dated the same.
+        - domain: account
+          service: core
+          root: 546bc67d-7ecb-4093-a298-c6e2695ccb8a
+          action: request
+          payload:
+            requested: 9999-12-31T00:00:00.000Z
+            requestId: some-request-id-4
+        # The fifth, dated the same.
+        - domain: account
+          service: core
+          root: 546bc67d-7ecb-4093-a298-c6e2695ccb8a
+          action: request
+          payload:
+            requested: 9999-12-31T00:00:00.000Z
+            requestId: some-request-id-5
+      ip: 203.0.113.9
+      payload:
+        email: registered@email.com
+      context:
+        account:
+          root: some-limited-account-root
+          service: some-service
+          network: some.network
+      code: 409
+
+    # The same account asks for an address nobody has: the same 409.
+    - ip: 203.0.113.9
+      payload:
+        email: some-free@email.com
+      context:
+        account:
+          root: some-limited-account-root
           service: some-service
           network: some.network
       code: 409

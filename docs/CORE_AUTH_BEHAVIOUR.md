@@ -856,7 +856,11 @@ the caller sees for such an error is unknown.
   email's already. Its setup has finished, or 409 with
   `reason: registering`. It has no other email, or 409 with
   `reason: account-has-email`: an account keeps the address it has, and one
-  that has an address is told nothing about another. No other account has
+  that has an address is told nothing about another. Fewer than 5 requests
+  that got this far by this account in 15 minutes, and fewer than 5 from
+  this caller's address, an IPv6 /64 counting as one address and requests
+  with no usable address sharing one count, or 409 with `reason: requests`,
+  the same whether or not the address is anyone's. No other account has
   the address, by registration or by a claim, or 409 with
   `reason: email-unavailable` and "This email isn't available.", never with
   the address. Then those of `challenge.issue`.
@@ -868,7 +872,11 @@ the caller sees for such an error is unknown.
   Answering the code is answered 202 by `challenge.answer`, with the
   `challenge` cookie cleared and no token, since the session has the
   account already.
-- Events: none of its own. It works out the two events the challenge
+- Events: `request` on the count for the caller's address and on the count
+  for the account, each on a root worked out from what it counts, numbered,
+  written together in core.account with a time and an id and nothing else,
+  before the address is refused or mailed. None for the 204, nor for the
+  refusals before it. It works out the two events the challenge
   carries, for one step in core.account: `claim-email` on a root worked out
   from the address's HMAC (SHA-256 of `account.identity`, `email` and the
   HMAC, shaped as a uuid), numbered 0, with the HMAC and the account's
@@ -877,9 +885,12 @@ the caller sees for such an error is unknown.
   `email/address` key and the claim's reference. The address is in neither
   as it was sent.
 - Timing: calls `challenge.issue` and waits for it. See that row.
-- Idempotency: none before the code is answered: each call issues another
+- Idempotency: none before the code is answered: each call counts, issues another
   challenge and counts against the email's limits. After it, 204.
-- Concurrency: two accounts that are each mailed a code for one address
+- Concurrency: a count that loses its number to another request at the
+  same moment is read and checked again, until it is written or a limit is
+  seen: each lost number is one more counted, so the limit ends the tries.
+  Two accounts that are each mailed a code for one address
   and answer both: the claim's number is taken once, the other answer's
   step is refused whole, so neither of its events is written, and it ends
   as `identity-taken`. Two addresses answered for one account: the
@@ -889,7 +900,8 @@ the caller sees for such an error is unknown.
   `challenge.answer`. Each is run at one moment in
   `tools/test/concurrent_runs.test.mjs`.
 - Failure: a failure reading the secret, the account or KMS is thrown before
-  any challenge. Whatever `challenge.issue` refuses is passed on.
+  any challenge. A request refused by a limit counts nowhere. A failure
+  after the counts are written leaves them counted. Whatever `challenge.issue` refuses is passed on.
 - Tests: `services/core/domains/account/commands/add-email/test/unit/main.js`,
   `services/core/domains/account/commands/add-email/blossm.yaml`,
   `tools/e2e/scenarios/10_username.mjs`
@@ -968,9 +980,9 @@ the caller sees for such an error is unknown.
 ### S.core.account
 
 - Procedure: `services/core/domains/account/event_store`
-- Caller: `session.save`, `challenge.answer`, `challenge.password`,
-  `account.add-email` and `account.recover-password` (which
-  only read), `account.register` and `account.set-password`, inside the
+- Caller: `session.save`, `challenge.answer`, `challenge.password`
+  and `account.recover-password` (which
+  only read), `account.add-email` (which writes only counts), `account.register` and `account.set-password`, inside the
   deployment. On no
   gateway.
 - Input: actions `register`, `set-password`, `register-username`,
@@ -979,7 +991,9 @@ the caller sees for such an error is unknown.
   reference of the username account the email was added to), a
   session's claim on the one username it registered (worked out from the
   session's hash, holding the account's reference), or a count of
-  registrations from one address (worked out from the address, holding the
+  registrations from one address, or of addresses asked about with
+  `account.add-email` from one address or by one account (each worked out
+  from what it counts, holding the
   times of its last five). An account registered with an email is on the
   root worked out from that email's HMAC, as a claim would be, so an email
   has one or the other. An account an email was added to holds the address

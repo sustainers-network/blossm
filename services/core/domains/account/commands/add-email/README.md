@@ -53,7 +53,7 @@ The account already has this address. Nothing is mailed.
 - 409 `reason: registering`: the account is still being set up.
 - 409 `reason: account-has-email`: the account already has another address.
 - 409 `reason: email-unavailable`: another account has the address. The answer never repeats the address.
-- 409 `reason: requests`: too many codes were asked for, as `challenge.issue` counts them.
+- 409 `reason: requests`: more than five addresses were asked about in 15 minutes, by this account or from this caller's address, or too many codes were asked for one address, as `challenge.issue` counts them. The refusal is the same whether or not the address is anyone's.
 
 Answering the code can still be refused, with 409:
 
@@ -62,7 +62,13 @@ Answering the code can still be refused, with 409:
 
 ## Events
 
-This command writes none. It has the challenge carry two events for the
+Of its own, only `request` on two counts in the account store, one for the
+caller's address and one for the account, each with a time and an id and
+nothing else. They are written before the answer says whether the address
+is anyone's. The address the account already has, and an account that has
+another, are answered without being counted.
+
+It has the challenge carry two events for the
 account store, written together by `challenge.answer` once the code is
 answered, or not at all:
 
@@ -72,5 +78,5 @@ answered, or not at all:
 ## Security
 
 - The address is stored only encrypted or as its HMAC. It is in no event, step, notice, log or error as it was sent.
-- A signed-in username account can learn whether an address has an account, by asking to add it. The answer does not say which account.
+- A signed-in username account can learn whether an address has an account, by asking to add it, five times in 15 minutes. The answer does not say which account.
 - An address added to an account signs in to it with a mailed code, and can replace its password through `recover-password`. Whoever controls the mailbox controls the account.

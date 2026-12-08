@@ -1,4 +1,12 @@
+import { isIP, isIPv6 } from "node:net";
+
 import deps from "./deps.js";
+
+// Addresses one caller, and one account, can ask about within the window,
+// as `account.register` counts registrations. No more than the request
+// times the store keeps, see the event store's handlers.
+const MAX_REQUESTS = 5;
+const REQUEST_WINDOW = 15 * 60 * 1000;
 
 // A root worked out from what it is the root of, as `account.register` works
 // out an account's from its username: a copy, since a command's build holds
@@ -18,6 +26,88 @@ const rootFor = (parts) => {
   ].join("-");
 };
 
+// The part of an address that says who is calling, as `challenge.issue` works
+// it out: a copy, since a command's build holds only its own files. A host on
+// IPv6 is usually handed a whole /64, so its first four groups are what stay
+// the same. Anything that isn't one address is no caller at all.
+const caller = (ip) => {
+  if (!isIP(ip)) return undefined;
+  if (!isIPv6(ip)) return ip;
+  // Write out the groups that "::" stands for, then keep the first four.
+  const [head, tail] = ip.split("::");
+  const before = head ? head.split(":") : [];
+  const after = tail ? tail.split(":") : [];
+  return (
+    tail === undefined
+      ? before
+      : [...before, ...Array(8 - before.length - after.length).fill("0"), ...after]
+  )
+    .slice(0, 4)
+    .join(":");
+};
+
+// Counts this request against the caller's address and against the account,
+// and refuses it if either limit is reached. Requests with no usable address
+// share one count.
+//
+// The answer that follows says whether an address has an account, so asking
+// is what is limited, whatever the address: the refusal is made before that
+// answer and says nothing of it. Each count is an aggregate of its own in
+// the account store, on a root worked out from what it counts. Both limits
+// are checked before anything is written, and both counts are then written
+// together, numbered. A write that loses a number to another at the same
+// moment is read and checked again, until it is written or a limit is
+// reached. Each lost number is one more counted, so the limits end the
+// tries.
+const countRequest = async ({
+  ip,
+  account,
+  aggregateFn,
+  logEventsFn,
+  generateRootFn,
+}) => {
+  const roots = [
+    rootFor(["account.add-email", "caller", caller(ip) ?? ""]),
+    rootFor(["account.add-email", "account", account.root]),
+  ];
+
+  for (;;) {
+    const counts = await Promise.all(
+      roots.map((root) => aggregateFn(root, { notFoundThrows: false }))
+    );
+    for (const count of counts) {
+      const recent = (count?.state.requests || []).filter(
+        (requested) =>
+          Date.now() - new Date(requested).getTime() < REQUEST_WINDOW
+      );
+      if (recent.length >= MAX_REQUESTS)
+        throw deps.invalidArgumentError.message(
+          "Too many emails have been asked for. Try again in a few minutes.",
+          { info: { reason: "requests" } }
+        );
+    }
+
+    try {
+      await logEventsFn(
+        roots.map((root, index) => ({
+          root,
+          action: "request",
+          correctNumber: counts[index] ? counts[index].lastEventNumber + 1 : 0,
+          // The id keeps a repeated idempotency key from making two requests
+          // look like one event, which the store would drop without counting.
+          payload: {
+            requested: new Date().toISOString(),
+            requestId: generateRootFn(),
+          },
+        }))
+      );
+      return;
+    } catch (error) {
+      if (error.statusCode != 412) throw error;
+    }
+  }
+};
+
 // Asks for an email to be added to the username account in the caller's
 // token. Nothing is added here: a code is mailed to the address, and the
 // events that add it are written by `challenge.answer` once that code is
@@ -25,9 +115,13 @@ const rootFor = (parts) => {
 export default async ({
   payload,
   context,
+  // The caller's address, when the request came through a gateway.
+  ip,
   commandFn,
   aggregateFn,
   queryAggregatesFn,
+  logEventsFn,
+  generateRootFn,
 }) => {
   const account = await aggregateFn(context.account.root);
 
@@ -69,6 +163,16 @@ export default async ({
     throw deps.conflictError.message("This account already has an email.", {
       info: { reason: "account-has-email" },
     });
+
+  // From here the answer says whether the address is anyone's, so the
+  // request is counted first.
+  await countRequest({
+    ip,
+    account,
+    aggregateFn,
+    logEventsFn,
+    generateRootFn,
+  });
 
   // Never said with the address.
   if (held)
