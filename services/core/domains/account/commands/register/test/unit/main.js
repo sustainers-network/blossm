@@ -1,0 +1,718 @@
+import * as chai from "chai";
+import sinonChai from "sinon-chai";
+import { replace, restore, fake } from "sinon";
+import { compare } from "@blossm/crypt";
+
+import commandPost from "@blossm/command-post";
+import { run } from "@blossm/command-event";
+import rerun from "@blossm/command-event/rerun.js";
+
+import main from "../../main.js";
+import normalize from "../../normalize.js";
+import deps from "../../deps.js";
+
+chai.use(sinonChai);
+const { expect } = chai;
+
+const username = "some_user-1";
+const password = "some-password";
+const payload = { username, password };
+// Worked out from the username, the same every time.
+const root = "f5e0a36b-8f13-4de5-b6e8-764ba8af93c5";
+const service = "core";
+const network = "some-network";
+const session = {
+  root: "some-context-session-root",
+  service: "some-session-service",
+  network: "some-session-network",
+};
+const context = { session, network: "some-context-network" };
+const account = { root, service, network };
+
+const rule = "register-username.account.core";
+
+process.env.NAME = "register";
+process.env.DOMAIN = "account";
+process.env.SERVICE = service;
+process.env.NETWORK = network;
+
+const thrownBy = async (fn) => {
+  try {
+    await fn();
+  } catch (e) {
+    return e;
+  }
+};
+
+describe("Command handler unit tests", () => {
+  afterEach(() => {
+    restore();
+  });
+  it("should write the account first, with the password only as its hash and a hash of the session", async () => {
+    const principalRoot = "some-principal-root";
+    replace(deps, "uuid", fake.returns(principalRoot));
+
+    const { thenFn, ...result } = await main({
+      payload,
+      context,
+      aggregateFn: async () => undefined,
+    });
+
+    const [{ payload: { password: hash, initiator } }] = result.events;
+    expect(thenFn).to.be.a("function");
+    expect(result).to.deep.equal({
+      events: [
+        {
+          action: "register-username",
+          root,
+          payload: {
+            username,
+            password: hash,
+            account,
+            principal: { root: principalRoot, service, network },
+            initiator,
+          },
+          correctNumber: 0,
+        },
+      ],
+      afterCommit: { rule, event: 0 },
+    });
+    expect(await compare(password, hash)).to.be.true;
+    expect(JSON.stringify(result)).to.not.include(password);
+    // A hash, which holds nothing of the session it was made from.
+    expect(initiator).to.match(/^[0-9a-f]{64}$/);
+    for (const part of Object.values(session))
+      expect(JSON.stringify(result)).to.not.include(part);
+  });
+  it("should give a username the same account root every time, shaped as a v4 uuid", async () => {
+    replace(deps, "hash", fake.resolves("some-hash"));
+    const accountRoot = async (sent, sentContext = context) =>
+      (
+        await main({
+          payload: { username: sent, password },
+          context: sentContext,
+          aggregateFn: async () => undefined,
+        })
+      ).events[0].root;
+
+    expect(await accountRoot(username)).to.equal(root);
+    expect(root).to.match(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    );
+    // Whoever asks, from whichever session.
+    expect(
+      await accountRoot(username, {
+        session: { ...session, root: "some-other-session-root" },
+      })
+    ).to.equal(root);
+    expect(await accountRoot("some_user-2")).to.not.equal(root);
+  });
+  it("should lowercase the username and leave the password as it is", () => {
+    expect(
+      normalize({ username: "Some_USER-1", password: "Some-Password", some: "other" })
+    ).to.deep.equal({ username, password: "Some-Password" });
+  });
+  it("should take a username of 5 to 30 letters, digits, - and _ that starts with a letter or digit", async () => {
+    replace(deps, "hash", fake.resolves("some-hash"));
+    const register = (sent) =>
+      main({
+        payload: { username: sent, password },
+        context,
+        aggregateFn: async () => undefined,
+      });
+
+    for (const ok of [
+      "abcde",
+      "12345",
+      "a-b_c",
+      "0____",
+      "a----",
+      "a".repeat(30),
+      // Reserved names are refused whole, and only whole.
+      "admin1",
+      "systems",
+    ])
+      expect((await register(ok)).events[0].payload.username).to.equal(ok);
+
+    for (const bad of [
+      "",
+      "abcd",
+      "a".repeat(31),
+      "-abcd",
+      "_abcd",
+      "ab@cd",
+      "ab.cd",
+      "ab cd",
+      "ab+cd",
+      "ab/cd",
+      "abcd!",
+      "abcdé",
+      "abcde\n",
+      // normalize.js lowercases before the handler sees it.
+      "Abcde",
+    ]) {
+      const error = await thrownBy(() => register(bad));
+      expect(error.statusCode, JSON.stringify(bad)).to.equal(409);
+      expect(error.toJSON().info.reason).to.equal("username-invalid");
+      if (bad) expect(error.message).to.not.include(bad);
+    }
+  });
+  it("should refuse a reserved username as it does one that is taken, before anything is read", async () => {
+    const aggregateFake = fake();
+    for (const name of [
+      "admin",
+      "administrator",
+      "authenticator",
+      "blossm",
+      "security",
+      "support",
+      "system",
+    ]) {
+      const error = await thrownBy(() =>
+        main({
+          payload: { username: name, password },
+          context,
+          aggregateFn: aggregateFake,
+        })
+      );
+      expect(error.statusCode).to.equal(409);
+      expect(error.toJSON().info.reason).to.equal("username-unavailable");
+      expect(error.message).to.not.include(name);
+    }
+    expect(aggregateFake).to.not.have.been.called;
+  });
+  it("should take a password of at least 10 characters and at most 72 bytes", async () => {
+    const hashFake = fake.resolves("some-hash");
+    replace(deps, "hash", hashFake);
+    const aggregateFake = fake();
+    const register = (sent) =>
+      main({
+        payload: { username, password: sent },
+        context,
+        aggregateFn: aggregateFake,
+      });
+
+    for (const ok of [
+      "a".repeat(10),
+      "a".repeat(72),
+      // 10 characters of 4 bytes each.
+      "😀".repeat(10),
+      // 18 characters, 72 bytes.
+      "😀".repeat(18),
+      " ".repeat(10),
+    ])
+      expect((await register(ok)).events).to.have.lengthOf(1);
+    // Hashed as it was sent.
+    expect(hashFake.lastCall.args).to.deep.equal([" ".repeat(10)]);
+
+    aggregateFake.resetHistory();
+    hashFake.resetHistory();
+    for (const bad of [
+      "",
+      "a".repeat(9),
+      "a".repeat(73),
+      // 9 characters, though 36 bytes and 18 UTF-16 units.
+      "😀".repeat(9),
+      // 19 characters, 76 bytes.
+      "😀".repeat(19),
+      // 37 characters, 74 bytes.
+      "é".repeat(37),
+    ]) {
+      const error = await thrownBy(() => register(bad));
+      expect(error.statusCode, JSON.stringify(bad)).to.equal(400);
+      expect(error.toJSON().info.reason).to.equal("password_length");
+      if (bad) expect(error.message).to.not.include(bad);
+    }
+    // Refused before anything is read or hashed.
+    expect(aggregateFake).to.not.have.been.called;
+    expect(hashFake).to.not.have.been.called;
+  });
+
+  // The command as the runtime runs it: @blossm/command-post for a request,
+  // and @blossm/command-event for the saved `register-username` event, by the
+  // request and by the event's notice alike.
+  describe("run by the runtime", () => {
+    const steps = ["principal-setup", "session-upgrade", "complete"];
+    const claims = { iss: "some-iss", aud: "some-aud", exp: "some-exp" };
+
+    // Stores that number each root's events and keep a step once, the session
+    // commands as seams, and the order things happen in. `fail` names what
+    // fails while it is set, and `ended` holds the sessions that have ended.
+    const runtime = ({ push } = {}) => {
+      const stores = new Map();
+      const kept = new Map();
+      const upgrades = new Map();
+      const ended = new Set();
+      const order = [];
+      const signed = [];
+      const fail = {};
+      let pushed;
+
+      const events = (store) =>
+        stores.get(store) || stores.set(store, []).get(store);
+
+      // One transaction: every number is checked before anything is added.
+      const write = (store, eventData) => {
+        const counts = {};
+        const count = (root) =>
+          (counts[root] ??= events(store).filter(
+            (e) => e.headers.root == root
+          ).length);
+        const stored = eventData.map(({ event, number }) => {
+          const allotted = count(event.headers.root);
+          if (number != undefined && number != allotted)
+            throw Object.assign(new Error("Event number incorrect."), {
+              statusCode: 412,
+            });
+          counts[event.headers.root]++;
+          return {
+            ...event,
+            hash: `${store} ${event.headers.root} ${allotted}`,
+            headers: { ...event.headers, number: allotted },
+          };
+        });
+        events(store).push(...stored);
+        return stored;
+      };
+
+      const terminated = () =>
+        Object.assign(new Error("This session is terminated."), {
+          statusCode: 400,
+        });
+
+      const none = () => () => undefined;
+      const options = {
+        mainFn: main,
+        normalizeFn: normalize,
+        rules: [
+          { id: rule, action: "register-username", domain: "account", service },
+        ],
+        readStepFn: async ({ operation, step }) =>
+          kept.get(`${operation} ${step}`) || [],
+        commitStepFn: async ({ domain, service, operation, step, eventData }) => {
+          if (fail.step == step) throw fail.error;
+          const id = `${operation} ${step}`;
+          if (kept.has(id)) return { outcome: "duplicate", events: kept.get(id) };
+          kept.set(id, write(`${service}.${domain}`, eventData));
+          order.push(step);
+          return { outcome: "committed", events: kept.get(id) };
+        },
+        // The account store, or the principal store when it is named. Every
+        // action's payload is merged into the state.
+        aggregateFn:
+          () =>
+          async (root, { domain = "account", notFoundThrows = true } = {}) => {
+            const written = events(`core.${domain}`).filter(
+              (e) => e.headers.root == root
+            );
+            if (!written.length) {
+              if (!notFoundThrows) return;
+              throw Object.assign(new Error("Not found."), { statusCode: 404 });
+            }
+            return {
+              lastEventNumber: written.length - 1,
+              state: Object.assign({}, ...written.map((e) => e.payload)),
+            };
+          },
+        queryAggregatesFn: none,
+        readFactFn: none,
+        streamFactFn: none,
+        countFn: none,
+        // The two session commands, each of which refuses a session that has
+        // ended. The upgrade's store drops a second send with the same
+        // idempotency value, which a step always sends.
+        commandFn: (set) => async (command) => {
+          expect(command.domain).to.equal("session");
+          if (command.name == "upgrade") {
+            if (fail.step == "session-upgrade") throw fail.error;
+            if (ended.has(set.context.session.root)) throw terminated();
+            if (!upgrades.has(set.idempotency)) {
+              upgrades.set(set.idempotency, command.payload);
+              order.push("session-upgrade");
+            }
+            return { body: { context: { ...set.context, ...command.payload } } };
+          }
+          expect(command.name).to.equal("access");
+          if (fail.step == "access") throw fail.error;
+          if (ended.has(command.context.session.root)) throw terminated();
+          order.push("access");
+          signed.push({
+            context: command.context,
+            claims: command.claims ?? set.claims,
+          });
+          return {
+            body: {
+              context: command.context,
+              _tokens: [{ type: "access", value: `signed-token-${signed.length}` }],
+            },
+          };
+        },
+        // The account's own store, written directly by a request.
+        addFn: async ({ domain, service, eventData }) => {
+          const stored = write(`${service}.${domain}`, eventData);
+          order.push("register-username");
+          // The store publishes the saved event, and its notice reaches the
+          // command while the request is still at work.
+          if (push) pushed = runEvent({ rule, event: stored[0] });
+          return { body: { outcomes: ["committed"], events: stored } };
+        },
+        eventFn: async ({ root, number }) =>
+          events("core.account").find(
+            (e) => e.headers.root == root && e.headers.number == number
+          ),
+      };
+      const runEvent = run(options);
+      const request = async (sentContext = context, sentPayload = payload) => {
+        const reply = {};
+        const res = {
+          set: () => res,
+          status: (status) => ((reply.status = status), res),
+          send: (body) => {
+            order.push("answered");
+            reply.body = body;
+          },
+        };
+        await commandPost({ ...options, runEventFn: runEvent })(
+          {
+            body: {
+              payload: sentPayload,
+              context: sentContext,
+              claims,
+              headers: {},
+            },
+          },
+          res
+        );
+        return reply;
+      };
+      const register = () => events("core.account")[0];
+      const counts = async () =>
+        Object.fromEntries([
+          ...[...stores].map(([store, written]) => [store, written.length]),
+          ["upgrades", upgrades.size],
+        ]);
+      return {
+        request,
+        runEvent,
+        options,
+        order,
+        signed,
+        fail,
+        ended,
+        events,
+        kept,
+        upgrades,
+        register,
+        counts,
+        pushed: () => pushed,
+      };
+    };
+
+    const other = { ...context, session: { ...session, root: "some-other-session-root" } };
+
+    it("writes the account, then its principal, the upgrade and the completion, and only then signs and answers", async () => {
+      const r = runtime();
+
+      // Sent in capitals, as someone might type it.
+      const reply = await r.request(context, { username: "Some_USER-1", password });
+
+      expect(r.order).to.deep.equal([
+        "register-username",
+        ...steps,
+        "access",
+        "answered",
+      ]);
+
+      const register = r.register();
+      const { principal } = register.payload;
+      expect(register.headers.root).to.equal(root);
+      expect(register.headers.number).to.equal(0);
+      expect(register.payload.username).to.equal(username);
+      expect(register.payload.account).to.deep.equal(account);
+      expect(principal.root).to.be.a("string");
+
+      // The role and the subject are one step, and so one transaction.
+      const subject = { ...account, domain: "account" };
+      expect(
+        r.kept
+          .get(`${register.hash} principal-setup`)
+          .map((e) => [e.headers.root, e.headers.domain, e.headers.action, e.payload])
+      ).to.deep.equal([
+        [
+          principal.root,
+          "principal",
+          "add-roles",
+          { roles: [{ id: "AccountAdmin", subject }] },
+        ],
+        [principal.root, "principal", "set-subject", { subject }],
+      ]);
+      expect([...r.upgrades.values()]).to.deep.equal([{ account, principal }]);
+
+      const [complete] = r.kept.get(`${register.hash} complete`);
+      expect(complete.headers.root).to.equal(root);
+      expect(complete.headers.action).to.equal("complete");
+      expect(complete.headers.number).to.equal(1);
+      expect(complete.payload).to.deep.equal({
+        source: register.hash,
+        outcome: "completed",
+        account,
+        principal,
+      });
+
+      // The token is for the session as upgraded, with the caller's claims.
+      const upgraded = { ...context, account, principal };
+      expect(r.signed).to.deep.equal([{ context: upgraded, claims }]);
+      expect(reply.status).to.equal(202);
+      expect(reply.body.receipt).to.deep.equal({ account, principal });
+      expect(reply.body.context).to.deep.equal(upgraded);
+      expect(reply.body._tokens).to.deep.equal([
+        { type: "access", value: "signed-token-1" },
+      ]);
+
+      // The password is in no event, step or answer, only its hash in the
+      // account's first event.
+      const everything = JSON.stringify([
+        [...r.kept.values()],
+        ...["core.account", "core.principal"].map((store) => r.events(store)),
+        reply,
+      ]);
+      expect(everything).to.not.include(password);
+      expect(everything.split(register.payload.password)).to.have.lengthOf(2);
+    });
+    it("keeps the principal of a session that has one with no subject", async () => {
+      const r = runtime();
+      const principal = { root: "some-principal-root", service, network };
+      r.events("core.principal").push({
+        headers: { root: principal.root },
+        payload: { roles: [] },
+      });
+
+      const reply = await r.request({ ...context, principal });
+
+      expect(r.register().payload.principal).to.deep.equal(principal);
+      expect(reply.status).to.equal(202);
+      expect(reply.body.receipt).to.deep.equal({ account, principal });
+    });
+    it("refuses a session whose principal is already an account's, and writes nothing", async () => {
+      const r = runtime();
+      const principal = { root: "some-principal-root", service, network };
+      r.events("core.principal").push({
+        headers: { root: principal.root },
+        payload: { subject: { root: "some-account-root", domain: "account" } },
+      });
+
+      const error = await thrownBy(() => r.request({ ...context, principal }));
+
+      expect(error.statusCode).to.equal(400);
+      expect(r.events("core.account")).to.deep.equal([]);
+    });
+    for (const step of [...steps, "access"]) {
+      it(`answers nothing when ${step} fails, and the session that registered then gets the account and its token`, async () => {
+        const r = runtime();
+        r.fail.step = step;
+        r.fail.error = new Error("the store was not reached");
+
+        const error = await thrownBy(() => r.request());
+
+        // The account is written and nothing was answered.
+        expect(error).to.equal(r.fail.error);
+        expect(r.order).to.deep.equal([
+          "register-username",
+          ...steps.slice(0, step == "access" ? steps.length : steps.indexOf(step)),
+        ]);
+        expect(r.signed).to.deep.equal([]);
+
+        // Nobody else gets the username in the meantime.
+        expect((await thrownBy(() => r.request(other))).statusCode).to.equal(409);
+
+        // The caller still holds the token that names no account.
+        r.fail.step = undefined;
+        const reply = await r.request();
+
+        // No second account, each step once, and the token in this response.
+        const { principal } = r.register().payload;
+        expect(r.order).to.deep.equal([
+          "register-username",
+          ...steps,
+          "access",
+          "answered",
+        ]);
+        expect(r.events("core.account")).to.have.lengthOf(2);
+        expect(r.upgrades.size).to.equal(1);
+        expect(reply.status).to.equal(202);
+        expect(reply.body.receipt).to.deep.equal({ account, principal });
+        expect(reply.body.context).to.deep.equal({ ...context, account, principal });
+        expect(reply.body._tokens[0].value).to.equal("signed-token-1");
+      });
+    }
+    it("answers the session that registered with the same receipt again, whatever password it sends, and writes nothing more", async () => {
+      const r = runtime();
+      const first = await r.request();
+      const before = await r.counts();
+
+      // The caller's answer was lost, so it asks again.
+      const again = await r.request();
+      const mistyped = await r.request(context, {
+        username,
+        password: "some-other-password",
+      });
+
+      for (const [index, reply] of [again, mistyped].entries()) {
+        expect(reply.status).to.equal(202);
+        expect(reply.body.receipt).to.deep.equal(first.body.receipt);
+        expect(reply.body.context).to.deep.equal(first.body.context);
+        expect(reply.body._tokens[0].value).to.equal(`signed-token-${index + 2}`);
+      }
+      expect(await r.counts()).to.deep.equal(before);
+    });
+    it("tells anyone else the username is taken, in any case, and writes and signs nothing for them", async () => {
+      const r = runtime();
+      await r.request();
+      const before = await r.counts();
+
+      for (const [sentContext, sent] of [
+        [other, username],
+        [other, "SOME_USER-1"],
+        [{ ...context, session: { ...session, network: "some-other-network" } }, username],
+      ]) {
+        const error = await thrownBy(() =>
+          r.request(sentContext, { username: sent, password })
+        );
+        expect(error.statusCode).to.equal(409);
+        expect(error.toJSON().info.reason).to.equal("username-unavailable");
+        expect(error.message.toLowerCase()).to.not.include(username);
+      }
+
+      expect(await r.counts()).to.deep.equal(before);
+      expect(r.signed).to.have.lengthOf(1);
+    });
+    it("registers one of two sessions that ask for a username at the same moment, and the other is then told it is taken", async () => {
+      const r = runtime();
+
+      const results = await Promise.allSettled([r.request(), r.request(other)]);
+
+      expect(results.map((result) => result.status).sort()).to.deep.equal([
+        "fulfilled",
+        "rejected",
+      ]);
+      expect(
+        results.find((result) => result.status == "rejected").reason.statusCode
+      ).to.equal(412);
+      expect(
+        r
+          .events("core.account")
+          .filter((e) => e.headers.action == "register-username")
+      ).to.have.lengthOf(1);
+      expect(r.order.filter((entry) => steps.includes(entry))).to.deep.equal(steps);
+
+      // Asking again is answered for good: the token for one, a refusal for
+      // the other.
+      const loser = results[0].status == "rejected" ? context : other;
+      const winner = loser == context ? other : context;
+      expect((await thrownBy(() => r.request(loser))).statusCode).to.equal(409);
+      expect((await r.request(winner)).status).to.equal(202);
+    });
+    it("finishes a pushed registration without signing, and the session then gets its token", async () => {
+      const r = runtime();
+      r.fail.step = "principal-setup";
+      r.fail.error = new Error("the store was not reached");
+      await thrownBy(() => r.request());
+      r.fail.step = undefined;
+
+      // The event's notice, with nobody waiting.
+      const completion = await r.runEvent({ rule, event: r.register() });
+
+      expect(r.order).to.deep.equal(["register-username", ...steps]);
+      expect(completion.payload.source).to.equal(r.register().hash);
+      expect(r.signed).to.deep.equal([]);
+
+      const reply = await r.request();
+
+      expect(reply.status).to.equal(202);
+      expect(reply.body._tokens[0].value).to.equal("signed-token-1");
+    });
+    it("does the work once when the request and the notice run at the same moment", async () => {
+      const r = runtime({ push: true });
+
+      const reply = await r.request();
+      const completion = await r.pushed();
+
+      expect(r.order).to.deep.equal([
+        "register-username",
+        ...steps,
+        "access",
+        "answered",
+      ]);
+      expect(r.upgrades.size).to.equal(1);
+      expect(completion).to.deep.equal(
+        r.kept.get(`${r.register().hash} complete`)[0]
+      );
+      expect(reply.status).to.equal(202);
+      // Only the request signed.
+      expect(r.signed).to.have.lengthOf(1);
+    });
+    it("finishes the account of a session that ended before its upgrade, on every run", async () => {
+      const r = runtime();
+      r.fail.step = "principal-setup";
+      r.fail.error = new Error("the store was not reached");
+      await thrownBy(() => r.request());
+      r.fail.step = undefined;
+      r.ended.add(session.root);
+
+      const completion = await rerun({
+        options: r.options,
+        rule,
+        event: r.register(),
+        countsFn: r.counts,
+      });
+
+      // The account has its principal, and the session was left alone.
+      const { principal } = r.register().payload;
+      expect(r.order).to.deep.equal([
+        "register-username",
+        "principal-setup",
+        "complete",
+      ]);
+      expect(completion.headers.number).to.equal(1);
+      expect(completion.payload).to.deep.equal({
+        source: r.register().hash,
+        outcome: "registered",
+        account,
+        principal,
+      });
+      expect(r.upgrades.size).to.equal(0);
+
+      // The ended session is refused its token by `session.access`, and the
+      // username stays the account's.
+      expect((await thrownBy(() => r.request())).statusCode).to.equal(400);
+      expect((await thrownBy(() => r.request(other))).statusCode).to.equal(409);
+      expect(r.signed).to.deep.equal([]);
+    });
+    it("leaves an upgrade that fails for any other reason to be tried again", async () => {
+      const r = runtime();
+      r.fail.step = "session-upgrade";
+      r.fail.error = Object.assign(new Error("some-error"), { statusCode: 500 });
+
+      const error = await thrownBy(() => r.request());
+
+      expect(error).to.equal(r.fail.error);
+      expect(r.kept.has(`${r.register().hash} complete`)).to.be.false;
+    });
+    it("writes the same steps when the work is run again", async () => {
+      const r = runtime();
+      r.fail.step = "principal-setup";
+      r.fail.error = new Error("the store was not reached");
+      await thrownBy(() => r.request());
+      r.fail.step = undefined;
+
+      await rerun({
+        options: r.options,
+        rule,
+        event: r.register(),
+        countsFn: r.counts,
+      });
+
+      expect(r.order).to.deep.equal(["register-username", ...steps]);
+    });
+  });
+});

@@ -1,0 +1,413 @@
+name: register
+domain: account
+service: core
+
+# The command refuses a request (403) whose context does not name a session:
+# the account is given to the session that registers it. The build first posts
+# with an empty context and expects that 403.
+contexts:
+  - session
+
+# The events this command also runs on. A request saves the account's
+# `register-username` event, and the command is then run for that event to make
+# the account's principal its admin and give the session the account: by the
+# request itself before it answers, and by the event's notice, pushed until
+# that work is stored as done.
+events:
+  - domain: account
+    service: core
+    actions:
+      - register-username
+
+# The fields a payload may hold and the type of each. The command refuses a
+# payload that breaks this (409) before its handler runs. Only the types are
+# checked here. What a username may hold and how long a password is are checked
+# by the handler, see the steps below.
+payload:
+  username: string
+  password: string
+
+dependencies:
+  "@blossm/uuid": "*"
+  "@blossm/crypt": "*"
+  "@blossm/errors": "*"
+
+devDependencies:
+  "mocha": "^11.6.0"
+  "chai": "^5.2.0"
+  "sinon": "^21.0.0"
+  "sinon-chai": "^4.0.0"
+  "@blossm/command-post": ">=0.0.315"
+
+# What the build runs against this command before deploying it.
+testing:
+  # Payloads for the validation made from `payload` above.
+  validate:
+    # Each of these must pass validation.
+    ok:
+      # A username and a password that are strings.
+      - username: some-username
+        password: some-password
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409. The first is also posted to the running command,
+    # which must answer 409.
+    bad:
+      # A username that is a number.
+      - username: 3
+      # A password that is a number.
+      - password: 3
+
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
+  normalize:
+    # The username is lowercased, the password is kept as it is, and a field
+    # that is not in `payload` is dropped.
+    - payload:
+        username: Some-UserName
+        password: Some-Password
+        email: some@email.com
+      normalized:
+        username: some-username
+        password: Some-Password
+
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
+  dependencies:
+    # The real session upgrade command, called to write the account and its
+    # principal to the session that registers.
+    - name: upgrade
+      domain: session
+      procedure: command
+      service: core
+    # The real session access command, called for that session's token once
+    # the account is finished.
+    - name: access
+      domain: session
+      procedure: command
+      service: core
+    # The principal store, where the account's admin role and subject are
+    # written, and where a session's own principal is read.
+    - domain: principal
+      procedure: event-store
+      service: core
+
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. `claims` are
+  # sent as the claims of the caller's token. `tokens` is held against the
+  # body's `_tokens` as `response` is against the body. `code` is the status
+  # expected. A `response` must be held in the body; a key with no value only
+  # has to be there. A step with an `event` is no post: it saves that event to
+  # its store and pushes its notice to the command as Pub/Sub does, once, once
+  # more, then twice at the same time. Each must be answered `code`, and none
+  # after the first may add an event to any store. The work is then run again
+  # with its stored completion hidden, and must write nothing new.
+  steps:
+    # A session with no principal registers a username: 202, with a receipt
+    # naming the account and a new principal, a context and tokens. The
+    # account's root is the one worked out from the username. The answer comes
+    # after the account, its principal's role and subject, the session's
+    # upgrade and `complete` are written.
+    - pre:
+        # The session that registers.
+        - domain: session
+          service: core
+          root: some-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      payload:
+        username: some-username
+        password: some-password
+      context:
+        network: some.network
+        session:
+          root: some-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      response:
+        receipt:
+          account:
+            root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+            service: core
+            network:
+          principal:
+            root:
+            service:
+            network:
+        context:
+      tokens:
+        - network:
+          type: access
+          value:
+      code: 202
+    # The same session asks again with the token it had before, which names no
+    # account, as a caller that never got its answer does: 202 with the same
+    # account, a context and tokens again. The password is not looked at.
+    - payload:
+        username: some-username
+        password: some-password
+      context:
+        network: some.network
+        session:
+          root: some-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      response:
+        receipt:
+          account:
+            root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+            service: core
+            network:
+          principal:
+            root:
+            service:
+            network:
+        context:
+      tokens:
+        - network:
+          type: access
+          value:
+      code: 202
+    # Another session asks for the same username, written in capitals: 409.
+    - pre:
+        # The other session.
+        - domain: session
+          service: core
+          root: some-other-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      payload:
+        username: SOME-USERNAME
+        password: some-other-password
+      context:
+        network: some.network
+        session:
+          root: some-other-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      code: 409
+    # A username with a character that is not a letter, a digit, - or _: 409.
+    - payload:
+        username: some@username
+        password: some-password
+      context:
+        network: some.network
+        session:
+          root: some-other-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      code: 409
+    # A username nobody can register: 409, as for one that is taken.
+    - payload:
+        username: administrator
+        password: some-password
+      context:
+        network: some.network
+        session:
+          root: some-other-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      code: 409
+    # A password of 9 characters: 400.
+    - payload:
+        username: some_other-username
+        password: short-pwd
+      context:
+        network: some.network
+        session:
+          root: some-other-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      code: 400
+    # A session whose principal is already an account's: 400.
+    - pre:
+        # A principal with a subject.
+        - domain: principal
+          service: core
+          root: some-used-principal-root
+          action: set-subject
+          payload:
+            subject:
+              root: some-subject-root
+              domain: account
+              service: core
+              network: some.network
+      payload:
+        username: some_other-username
+        password: some-password
+      context:
+        network: some.network
+        session:
+          root: some-other-session-root
+          service: some-session-service
+          network: some.session-network
+        principal:
+          root: some-used-principal-root
+          service: core
+          network: some.network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      code: 400
+    # A session that has a principal with no subject registers a username: 202,
+    # and the account's principal is the session's.
+    - pre:
+        # A principal with a role and no subject.
+        - domain: principal
+          service: core
+          root: some-principal-root
+          action: add-roles
+          payload:
+            roles:
+              - id: some-role
+                subject:
+                  root: some-role-subject-root
+                  domain: some-domain
+                  service: some-service
+                  network: some.network
+      payload:
+        username: some_other-username
+        password: some-password
+      context:
+        network: some.network
+        session:
+          root: some-other-session-root
+          service: some-session-service
+          network: some.session-network
+        principal:
+          root: some-principal-root
+          service: core
+          network: some.network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      response:
+        receipt:
+          account:
+            root: 537ecfba-0e98-44e9-b9ef-976994c3f9a6
+            service: core
+            network:
+          principal:
+            root: some-principal-root
+            service: core
+            network: some.network
+        context:
+      tokens:
+        - network:
+          type: access
+          value:
+      code: 202
+    # A saved `register-username` event whose request never finished the work:
+    # 204 once the principal's role and subject, the session's upgrade and
+    # `complete` are stored. No token is signed: nobody is waiting for one.
+    - pre:
+        # The session the account was registered from.
+        - domain: session
+          service: core
+          root: some-pushed-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      event:
+        action: register-username
+        domain: account
+        service: core
+      root: some-pushed-account-root
+      payload:
+        username: some-pushed-username
+        password: some-password-hash
+        account:
+          root: some-pushed-account-root
+          service: core
+          network: some.network
+        principal:
+          root: some-pushed-principal-root
+          service: core
+          network: some.network
+        initiator: some-session-hash
+      context:
+        network: some.network
+        session:
+          root: some-pushed-session-root
+          service: some-session-service
+          network: some.session-network
+      code: 204
+    # The same for a session that has ended since: 204 all the same, with the
+    # account finished and the session left as it is.
+    - pre:
+        # The session the account was registered from, started and ended.
+        - domain: session
+          service: core
+          root: some-ended-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+        # Its end.
+        - domain: session
+          service: core
+          root: some-ended-session-root
+          action: terminate
+          payload:
+            terminated: 2019-12-31T00:00:00.000Z
+      event:
+        action: register-username
+        domain: account
+        service: core
+      root: some-ended-account-root
+      payload:
+        username: some-ended-username
+        password: some-password-hash
+        account:
+          root: some-ended-account-root
+          service: core
+          network: some.network
+        principal:
+          root: some-ended-principal-root
+          service: core
+          network: some.network
+        initiator: some-session-hash
+      context:
+        network: some.network
+        session:
+          root: some-ended-session-root
+          service: some-session-service
+          network: some.session-network
+      code: 204
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-account-register@blossm-network-development.iam.gserviceaccount.com

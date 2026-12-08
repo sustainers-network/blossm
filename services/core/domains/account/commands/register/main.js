@@ -1,0 +1,225 @@
+import deps from "./deps.js";
+
+const rule = "register-username.account.core";
+
+// Names nobody can register. Some are too short to pass the pattern anyway.
+const reserved = [
+  "admin",
+  "administrator",
+  "api",
+  "auth",
+  "authenticator",
+  "blossm",
+  "root",
+  "security",
+  "support",
+  "system",
+  "www",
+];
+
+const digest = (parts) =>
+  deps.createHash("sha256").update(JSON.stringify(parts)).digest();
+
+// A username has one account. The account's root is worked out from the
+// username, so a second registration lands on the same root, where the store
+// refuses it. Shaped as a version 4 UUID, which is what a root is checked to
+// be.
+const rootFor = (username) => {
+  const hash = digest(["account.identity", "username", username]);
+  hash[6] = (hash[6] & 0x0f) | 0x40;
+  hash[8] = (hash[8] & 0x3f) | 0x80;
+  const hex = hash.subarray(0, 16).toString("hex");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
+};
+
+// What an account keeps of the session that registered it: enough to know
+// that session again, and nothing that names it.
+const hashOf = ({ root, service, network }) =>
+  digest([network, service, root]).toString("hex");
+
+const unavailable = () =>
+  deps.conflictError.message("This username isn't available.", {
+    info: { reason: "username-unavailable" },
+  });
+
+// Run because an account's `register-username` event was saved: by the request
+// that saved it, before it answers, and by that event's notice until the work
+// is stored as done. `operation.source` is the stored event and `operation.id`
+// its hash. Everything written is taken from that event, so a second run
+// writes the same. No token is signed here: a notice has nobody to hand one
+// to.
+const setUp = async ({ operation: { id, source }, commandFn, logEventsFn }) => {
+  const { account, principal } = source.payload;
+  const subject = { ...account, domain: "account" };
+
+  // The principal is made the account's admin and the account its subject,
+  // both written together.
+  await logEventsFn(
+    [
+      {
+        domain: "principal",
+        service: principal.service,
+        action: "add-roles",
+        root: principal.root,
+        payload: { roles: [{ id: "AccountAdmin", subject }] },
+      },
+      {
+        domain: "principal",
+        service: principal.service,
+        action: "set-subject",
+        root: principal.root,
+        payload: { subject },
+      },
+    ],
+    { step: "principal-setup" }
+  );
+
+  // Writes the account and its principal to the session that registered. It
+  // signs nothing. A session that has ended since is refused with a 400 on
+  // every try, so the account is finished without it: left unfinished, its
+  // username could never be used by anyone.
+  let outcome = "completed";
+  try {
+    await commandFn({
+      domain: "session",
+      name: "upgrade",
+      payload: { account, principal },
+      step: "session-upgrade",
+    });
+  } catch (error) {
+    if (error.statusCode != 400) throw error;
+    outcome = "registered";
+  }
+
+  return {
+    events: [
+      {
+        action: "complete",
+        root: source.headers.root,
+        correctNumber: source.headers.number + 1,
+        // References only.
+        payload: { source: id, outcome, account, principal },
+      },
+    ],
+  };
+};
+
+export default async ({
+  operation,
+  payload,
+  context,
+  commandFn,
+  aggregateFn,
+  logEventsFn,
+}) => {
+  if (operation) return setUp({ operation, commandFn, logEventsFn });
+
+  const { username, password } = payload;
+
+  // 5 to 30 letters, digits, `-` and `_`, starting with a letter or a digit.
+  // normalize.js has lowercased it.
+  if (!/^[a-z0-9][a-z0-9_-]{4,29}$/.test(username))
+    throw deps.invalidArgumentError.message(
+      "A username is 5 to 30 letters, digits, - or _, and starts with a letter or digit.",
+      { info: { reason: "username-invalid" } }
+    );
+
+  // At least 10 characters. bcrypt reads only the first 72 bytes, so a longer
+  // password would be silently cut short.
+  if ([...password].length < 10 || Buffer.byteLength(password) > 72)
+    throw deps.badRequestError.message(
+      "A password must be at least 10 characters and at most 72 bytes long.",
+      { info: { reason: "password_length" } }
+    );
+
+  if (reserved.includes(username)) throw unavailable();
+
+  const accountRoot = rootFor(username);
+  const initiator = hashOf(context.session);
+
+  // What a registered account is answered with, the first time and every time
+  // it is asked for again. It runs once the work above is stored as done,
+  // whoever did it, and `completion` is that stored `complete` event.
+  const thenFn = async ({ completion }) => {
+    const { account, principal } = completion.payload;
+
+    // Sign a token for the session as it is now stored. Nothing is written,
+    // so asking again signs another for the same session and expiry.
+    const {
+      body: { _tokens, context: newContext },
+    } = await commandFn({
+      domain: "session",
+      name: "access",
+      context: { ...context, account, principal },
+    });
+
+    return {
+      response: { receipt: { account, principal }, context: newContext },
+      tokens: _tokens,
+    };
+  };
+
+  // Registering again is answered with the account that is there, to the
+  // session it was registered from, which may never have got the token that
+  // names it. The password is not asked about: the session is the proof.
+  // Anyone else is told the username is taken. The work for the stored event
+  // is finished first if it was not.
+  const existing = await aggregateFn(accountRoot, { notFoundThrows: false });
+  if (existing) {
+    if (existing.state.initiator != initiator) throw unavailable();
+    return {
+      afterCommit: { rule, event: { root: accountRoot, number: 0 } },
+      statusCode: 202,
+      thenFn,
+    };
+  }
+
+  // A session that has a principal keeps it, as when it is saved to an email.
+  // One that is already an account's can't become another's.
+  if (context.principal) {
+    const { state } = await aggregateFn(context.principal.root, {
+      domain: "principal",
+      service: context.principal.service,
+      network: context.principal.network,
+    });
+    if (state.subject)
+      throw deps.badRequestError.message(
+        "The session already belongs to a different subject."
+      );
+  }
+
+  const reference = (root) => ({
+    root,
+    service: process.env.SERVICE,
+    network: process.env.NETWORK,
+  });
+
+  return {
+    events: [
+      // The account, written before anything else. It is the claim on the
+      // username and names everything the work above needs. The password is
+      // kept only as its hash.
+      {
+        action: "register-username",
+        root: accountRoot,
+        payload: {
+          username,
+          password: await deps.hash(password),
+          account: reference(accountRoot),
+          principal: context.principal || reference(deps.uuid()),
+          initiator,
+        },
+        correctNumber: 0,
+      },
+    ],
+    // The work above runs for the stored event before the request answers.
+    afterCommit: { rule, event: 0 },
+    thenFn,
+  };
+};
