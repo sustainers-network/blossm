@@ -169,15 +169,12 @@ it is closed.
   project's dead letters, where nothing alerts anyone yet, until an operator
   mends the fault and sends it again. The same code sent again also tries
   again, up to five times while the challenge token lasts.
-- **A session terminated between an accepted answer and its upgrade leaves
-  that answer unfinished for good.** `session.upgrade` refuses a terminated
-  session with 400, so the answer never gets its `complete`. The request is
-  answered that 400. So is each repeat of the code, which also uses one of
-  the five pickups; after five a repeat is answered 409 without reaching the
-  upgrade, and one that loses its number to another gets 412. The notice is
-  retried and ends in the dead letters, and the user starts again with a new session and
-  a new code. Recording it as a finished outcome, as a stale merge is, would
-  stop the retries.
+- **A code answered for a session that has ended has already written what
+  its challenge carried.** `session.upgrade` refuses an ended session for
+  good, and the answer ends as `session-terminated`, after the carried
+  events: a new email's account is registered, or roles are handed to the
+  account's principal. The person starts a new session and asks for a new
+  code.
 - **Someone who holds the challenge token of an accepted answer gets five
   guesses at its six-digit code.** An accepted answer can be picked up with
   the same code, by a caller that never got its response. Each try, right or

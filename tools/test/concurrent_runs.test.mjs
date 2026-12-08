@@ -1180,3 +1180,32 @@ test("a session signed in with an email, then a password sent with a token from 
   );
   assert.deepEqual(await held(r), { account: emailAccount, upgrades: 1 });
 });
+
+test("a session that ended before its code was answered: the answer ends, is refused the same each time, and its notice is not sent again", async () => {
+  const r = await start();
+  await r.store("core.session").seed([
+    {
+      root: session.root,
+      action: "terminate",
+      payload: { terminated: "some-date" },
+    },
+  ]);
+  await issued(r, { upgrade: { account: emailAccount, principal } });
+
+  const replies = [await answer(r)];
+  const notices = await r.settled();
+  replies.push(await answer(r));
+
+  for (const reply of replies) {
+    assert.equal(reply.statusCode, 400);
+    assert.deepEqual(reply.error.toJSON().info, { reason: "session-terminated" });
+  }
+  assert.deepEqual(statuses(notices), [204]);
+  assert.deepEqual(actions(r, "core.challenge"), [
+    "issue",
+    "answer",
+    "complete",
+    "pickup",
+  ]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "terminate"]);
+});

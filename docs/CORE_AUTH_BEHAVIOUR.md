@@ -427,6 +427,8 @@ the caller sees for such an error is unknown.
   the cookie: a new code is needed. A session that was given another
   account before this answer's upgrade is answered 409 with
   `reason: session-has-account`, every time: the session keeps its account.
+  A session that ended before it is answered 400 with
+  `reason: session-terminated`, every time.
 - Events: `answer` on the challenge root, numbered, in core.challenge, with
   the time, its own number, the events the challenge carries, the upgrade and
   the claims kept from the token the challenge was issued for. Never the
@@ -440,8 +442,8 @@ the caller sees for such an error is unknown.
   `session-upgrade`, a call to `session.upgrade`. Last `complete` on the
   challenge root, not numbered so that a pickup cannot take its place and
   kept once by its step, with `source` (the hash of
-  the `answer` event), `outcome` (`completed`, `stale-merge` or
-  `session-has-account`), the
+  the `answer` event), `outcome` (`completed`, `stale-merge`,
+  `session-has-account` or `session-terminated`), the
   `session`, and the `principal` and `account` it was given. No code, token
   or address is in any event or step.
 - Timing: `answer` is written first. The command is then run for that stored
@@ -475,8 +477,8 @@ the caller sees for such an error is unknown.
   kept, and the same code gets the token. If the pickup cannot be written,
   the code is not compared. A stale merge writes nothing but `complete` with
   `outcome: stale-merge`. An upgrade refused because the session has another
-  account writes `complete` with `outcome: session-has-account` after the
-  carried events, which are not undone, see Risks.
+  account, or has ended, writes `complete` with that as its `outcome` after
+  the carried events, which are not undone, see Risks.
 - Tests: `services/core/domains/challenge/commands/answer/test/unit/consumption.js`,
   `services/core/domains/challenge/commands/answer/test/unit/main.js`,
   `services/core/domains/challenge/commands/answer/blossm.yaml`,
@@ -485,9 +487,7 @@ the caller sees for such an error is unknown.
   notice that ends in the dead letters. The request and the notice at one
   moment against real stores (the unit test runs them over a model). Expiry
   at the exact moment (the unit test covers at and past it with a fixed
-  clock). A session terminated between the answer and its upgrade: the
-  upgrade is refused with 400, that answer's work never finishes, and its
-  notice ends in the dead letters.
+  clock).
 - Risks: `services/core/RISKS.md` (Session, Challenge)
 
 ### C.core.challenge.password

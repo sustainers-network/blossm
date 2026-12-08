@@ -722,7 +722,8 @@ describe("Challenge consumption through the command runtime", () => {
     it("does not take any other refusal of the upgrade for it", async () => {
       for (const refusal of [
         { statusCode: 409 },
-        { statusCode: 400, publicInfo: { reason: "session-terminated" } },
+        { statusCode: 400 },
+        { statusCode: 400, publicInfo: { reason: "some-other-reason" } },
       ]) {
         const f = fixture();
         f.fail.step = "session-upgrade";
@@ -731,6 +732,48 @@ describe("Challenge consumption through the command runtime", () => {
         assert.equal(await thrownBy(f.request), f.fail.error);
         assert(!f.order.includes("complete"));
       }
+    });
+  });
+
+  describe("a session that ended after its answer was accepted", () => {
+    // `session.upgrade` refuses it, each time it is asked.
+    const endedFixture = () => {
+      const f = fixture();
+      f.fail.step = "session-upgrade";
+      f.fail.error = Object.assign(new Error("This session is terminated."), {
+        statusCode: 400,
+        publicInfo: { reason: "session-terminated" },
+      });
+      return f;
+    };
+
+    it("ends the answer once what it carried is written, and says so with a 400 and no token, each time it is asked", async () => {
+      const f = endedFixture();
+
+      const errors = [await thrownBy(f.request), await thrownBy(f.request)];
+
+      for (const error of errors) {
+        assert.equal(error.statusCode, 400);
+        assert.equal(error.info().reason, "session-terminated");
+      }
+      const [complete] = f.kept.get(`${f.answer().hash} complete`);
+      assert.deepEqual(complete.payload, {
+        source: f.answer().hash,
+        outcome: "session-terminated",
+      });
+      assert.equal(f.upgrades.size, 0);
+      assert.deepEqual(f.signed, []);
+    });
+
+    it("is finished by the notice too, which is then not sent again", async () => {
+      const f = endedFixture();
+
+      const completion = await f.runEvent({ rule, event: (await thrownBy(f.request), f.answer()) });
+
+      assert.equal(completion.payload.outcome, "session-terminated");
+      // A second notice finds the work done and calls nothing.
+      f.fail.error = new Error("called again");
+      assert.deepEqual(await f.runEvent({ rule, event: f.answer() }), completion);
     });
   });
 
