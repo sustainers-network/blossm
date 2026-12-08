@@ -29,7 +29,7 @@ name the procedure has. The check works the id out from the procedure.
 
 ## Rules every row shares
 
-Read from the Toolbox packages that `@blossm/cli` 0.0.1992 builds with. None of
+Read from the Toolbox packages that `@blossm/cli` 0.0.1993 builds with. None of
 this is tested in this repository except where an end-to-end scenario is named.
 
 **Addresses.** A command route is `POST https://c.<domain>.<service>.<network>/<name>`
