@@ -81,14 +81,12 @@ const getEventsForPermissionsMerge = async ({
   };
 };
 
-// The root a username's account has, as `account.register` works it out: a
-// copy, since a command's build holds only its own files. Shaped as a version
-// 4 UUID, which is what a root is checked to be.
-const usernameAccountRoot = (username) => {
-  const hash = deps
-    .createHash("sha256")
-    .update(JSON.stringify(["account.identity", "username", username]))
-    .digest();
+// A root worked out from what it is the root of, as `account.register` works
+// out an account's from its username: a copy, since a command's build holds
+// only its own files. Shaped as a version 4 UUID, which is what a root is
+// checked to be.
+const rootFor = (parts) => {
+  const hash = deps.createHash("sha256").update(JSON.stringify(parts)).digest();
   hash[6] = (hash[6] & 0x0f) | 0x40;
   hash[8] = (hash[8] & 0x3f) | 0x80;
   const hex = hash.subarray(0, 16).toString("hex");
@@ -110,10 +108,10 @@ const getEventsForUsernameMerge = async ({ username, context, aggregateFn }) => 
   // A session with no principal has nothing to hand over.
   if (!context.principal) return;
 
-  const account = await aggregateFn(usernameAccountRoot(username), {
-    domain: "account",
-    notFoundThrows: false,
-  });
+  const account = await aggregateFn(
+    rootFor(["account.identity", "username", username]),
+    { domain: "account", notFoundThrows: false }
+  );
   // Nor has it anyone to hand it to: no account, or one whose setup has not
   // given its principal a first role yet.
   if (account?.state.outcome != "registered") return;
