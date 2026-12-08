@@ -163,6 +163,13 @@ it is closed.
   twenty from everyone together. Someone with four or more addresses can
   still use up an email's twenty and lock its owner out for the window, or
   have it sent twenty codes. A rate limit at the edge is what bounds that.
+- **Nothing here limits how many addresses one caller has codes sent to.**
+  The limits are on a caller together with one address, and on one address:
+  none is on the caller alone. One caller can have a code mailed to any
+  number of different addresses, five each, by `session.save` from a
+  session with or without an account. Only a rate limit at the edge bounds
+  that. `account.add-email` is held to five addresses per caller and per
+  account, see Account.
 - **The per-caller limit only works behind a gateway that passes on one
   address.** A gateway that passes on a whole forwarding header gives this
   command a list, which it treats as no address: the limit is then five per
@@ -182,8 +189,13 @@ it is closed.
   minutes by callers who know only the username, beside the twenty sign-in
   codes its own count allows, and using up a username's count keeps its
   owner from asking for a recovery for the window.
-- **The mail for an added email and for a recovery says "sign in".** The
-  subject and message are the ones a sign-in's code is mailed with.
+- **A code's mail says what the code does, and not who asked.** A
+  recovery's says it replaces the password of the reader's account, and an
+  added email's that it makes the address the recovery and sign-in address
+  of an account. Neither names the account or its username, so someone
+  mailed a code to add their address to an account they do not know is
+  told only that. Every mail still says the network "uses Blossm for
+  sign-in" when it is not Blossm's own.
 - **An answer whose carried account events lost their place reads why, and
   two runs can read differently once.** The request's run and the notice's
   each read what holds the email's root. Both conflicts have to be true at
@@ -291,7 +303,8 @@ it is closed.
   and not in the same time.** Each reads the account and makes one bcrypt
   hash. Only an account with an email has its address decrypted, a mail's
   text encrypted and events stored with the challenge. Someone who measures
-  can tell a recoverable account from the rest. Not measured.
+  can tell a recoverable account from the rest, which is to learn that an
+  account has an email, though not which. Not measured.
 - **A recovery or an added email whose code is answered after the account
   changed is refused**, `stale-account`: a password replaced, or an email
   added, since the code was sent. The person asks for a new code.

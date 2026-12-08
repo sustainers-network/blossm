@@ -18,12 +18,22 @@ const MAX_REQUESTS = 5;
 const MAX_EMAIL_REQUESTS = 20;
 const REQUEST_WINDOW = 15 * SECONDS_IN_MINUTE * 1000;
 
-// What is mailed with a code: the subject, and the line that says what the
-// code is for.
+// What is mailed with a code, by what the challenge is for: the subject, and
+// the line that says what answering the code does. The mail names no
+// account, username or address: whoever reads it is told what the code
+// does, and nothing else about who asked.
 const mails = {
   "sign-in": ({ code, network }) => ({
     subject: `Your sign-in code for ${network}`,
     line: `${code} is your code to sign in to ${network}.`,
+  }),
+  "recover-password": ({ code, network }) => ({
+    subject: `Your password reset code for ${network}`,
+    line: `${code} is your code to replace the password of your account on ${network}.`,
+  }),
+  "add-email": ({ code, network }) => ({
+    subject: `Your code to add this email to an account on ${network}`,
+    line: `${code} is your code to make this email address the recovery and sign-in address of an account on ${network}.`,
   }),
 };
 
@@ -124,8 +134,10 @@ export default async ({
   // works both out: this command reads no account. `identity` is what to
   // count the request against in place of the email: a caller that must
   // answer alike whether or not there is an address to mail names one that
-  // is there either way.
-  options: { events, upgrade, identity } = {},
+  // is there either way. `purpose` is what the code is for, which the mail
+  // says: one of the purposes above, a sign-in when none is named. It comes
+  // from the command that calls this one, never from a payload.
+  options: { events, upgrade, identity, purpose = "sign-in" } = {},
   aggregateFn,
   logEventsFn,
   generateRootFn,
@@ -134,6 +146,9 @@ export default async ({
   // payload's. The mail names it and is sent under its name, so it has to be a
   // domain as a browser would write it. Anything else, a quote say, could
   // change who the mail says it is from.
+  if (!Object.hasOwn(mails, purpose))
+    throw deps.badRequestError.message("A challenge has no such purpose.");
+
   const network = context.network || process.env.NETWORK;
   if (deps.domain(network, { fn: (domain) => domainToASCII(domain) == domain }))
     throw deps.badRequestError.message(
@@ -189,7 +204,7 @@ export default async ({
 
   // Create a challenge code.
   const code = deps.randomIntOfLength(CODE_LENGTH);
-  const { subject, line } = mails["sign-in"]({ code, network });
+  const { subject, line } = mails[purpose]({ code, network });
 
   // The mail is not sent here. What to send is saved in the challenge, readable
   // only with the `email/address` key, and the email command sends it because

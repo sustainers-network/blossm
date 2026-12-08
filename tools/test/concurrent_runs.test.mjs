@@ -1524,6 +1524,15 @@ test("account.add-email: nothing is the account's until the code is answered, an
   assert.equal(asked.statusCode, 202);
   assert.deepEqual(Object.keys(asked.body).sort(), ["_tokens", "receipt"]);
   assert.deepEqual(accountActions(r), ["register-username", "complete"]);
+  // The mail says what the code does.
+  const [{ payload: issued }] = r
+    .store("core.challenge")
+    .events()
+    .filter(({ headers }) => headers.action == "issue");
+  assert.equal(
+    JSON.parse(Buffer.from(issued.delivery, "base64").toString()).subject,
+    `Your code to add this email to an account on ${network}`
+  );
   r.store("core.account").before.transaction = rendezvous(2);
 
   const reply = await answerTo(r, asked, mine);
@@ -1880,10 +1889,12 @@ test("account.recover-password: a username nobody has, an account with no email 
       [false, false],
     ]
   );
-  assert.equal(
-    JSON.parse(Buffer.from(issued[0].payload.delivery, "base64").toString()).to,
-    address
+  const mailed = JSON.parse(
+    Buffer.from(issued[0].payload.delivery, "base64").toString()
   );
+  assert.equal(mailed.to, address);
+  // The mail says what the code does.
+  assert.equal(mailed.subject, `Your password reset code for ${network}`);
 
   // A wrong code is refused alike for each.
   const wrong = [];

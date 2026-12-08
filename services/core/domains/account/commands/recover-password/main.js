@@ -76,6 +76,8 @@ export default async ({ payload, context, commandFn, aggregateFn }) => {
       // username, which is there whether or not an account is. So each
       // username is refused after as many requests, whatever it has.
       identity: accountRoot,
+      // What the mail says the code is for, when there is a mail.
+      purpose: "recover-password",
       ...(recoverable && {
         events: [
           {

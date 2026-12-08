@@ -211,6 +211,8 @@ export default async ({
     domain: "challenge",
     payload: { email: payload.email },
     options: {
+      // What the mail says the code is for.
+      purpose: "add-email",
       // Written together once the code is answered, to one store, both
       // numbered: the claim as its root's first event, so of two accounts
       // that answer for one address one is refused, and the address as the

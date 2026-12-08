@@ -575,6 +575,76 @@ describe("Command handler unit tests", () => {
     expect(encryptFake).to.have.been.calledOnceWith(otherNetworkEnvelope);
     expect(result.tokens[0].network).to.equal("some.context.network");
   });
+  // What a code's mail says it is for, by the purpose its caller names, for
+  // this service's own network and for another: every character of it.
+  const dontShare =
+    "If you didn't ask for this code, ignore this email and don't share the code.";
+  for (const [purpose, subject, line] of [
+    [
+      "sign-in",
+      "Your sign-in code for <network>",
+      "123 is your code to sign in to <network>.",
+    ],
+    [
+      "recover-password",
+      "Your password reset code for <network>",
+      "123 is your code to replace the password of your account on <network>.",
+    ],
+    [
+      "add-email",
+      "Your code to add this email to an account on <network>",
+      "123 is your code to make this email address the recovery and sign-in address of an account on <network>.",
+    ],
+  ])
+    it(`mails what a code for ${purpose} does, for its own network and for another`, async () => {
+      for (const [network, sent] of [
+        ["some.network", context],
+        ["some.context.network", { ...context, network: "some.context.network" }],
+      ]) {
+        const { encryptFake } = await issue({
+          context: sent,
+          options: { purpose },
+        });
+
+        expect(encryptFake).to.have.been.calledOnceWith(
+          mail({
+            subject: subject.replace("<network>", network),
+            message: [
+              line.replace("<network>", network),
+              ...(network == "some.network"
+                ? []
+                : [`${network} uses Blossm for sign-in.`]),
+              dontShare,
+            ].join("\n\n"),
+          })
+        );
+        restore();
+      }
+    });
+  it("mails a sign-in's words when no purpose is named, as before purposes", async () => {
+    const { encryptFake } = await issue({ context, options: {} });
+
+    expect(encryptFake).to.have.been.calledOnceWith(envelope);
+  });
+  it("refuses a purpose it has no mail for with 400, before anything is counted or encrypted, and takes none from the payload", async () => {
+    for (const purpose of ["some-purpose", "constructor", "toString", ""]) {
+      const { error, encryptFake, logEventsFn } = await issue({
+        context,
+        options: { purpose },
+      });
+
+      expect(error.statusCode, purpose).to.equal(400);
+      expect(logEventsFn).to.not.have.been.called;
+      expect(encryptFake).to.not.have.been.called;
+      restore();
+    }
+    // A purpose in the payload is not one: the mail is a sign-in's.
+    const { encryptFake } = await issue({
+      payload: { ...payload, purpose: "recover-password" },
+      context,
+    });
+    expect(encryptFake).to.have.been.calledOnceWith(envelope);
+  });
   it("names its own network when the payload sends another and the context has none", async () => {
     const { encryptFake } = await issue({
       payload: { ...payload, network: "some.payload.network" },

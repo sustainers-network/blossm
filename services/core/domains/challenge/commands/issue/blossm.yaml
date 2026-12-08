@@ -186,6 +186,17 @@ testing:
       context: {}
       code: 202
 
+    # A purpose this command has no mail for: 400, with nothing counted. What
+    # a code is for is named by the command that calls this one, in
+    # `options.purpose`: a sign-in when none is named, `recover-password` or
+    # `add-email`.
+    - options:
+        purpose: some-purpose
+      payload:
+        email: some-purpose@email.com
+      context: {}
+      code: 400
+
 #don't change
 procedure: command
 

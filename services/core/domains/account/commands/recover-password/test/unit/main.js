@@ -125,6 +125,7 @@ describe("Command handler unit tests", () => {
           payload: { email },
           options: {
             identity: accountRoot,
+            purpose: "recover-password",
             events: [
               {
                 domain: "account",
@@ -179,7 +180,7 @@ describe("Command handler unit tests", () => {
             name: "issue",
             domain: "challenge",
             payload: {},
-            options: { identity: accountRoot },
+            options: { identity: accountRoot, purpose: "recover-password" },
           },
         ],
       ]);

@@ -129,6 +129,7 @@ describe("Command handler unit tests", () => {
           domain: "challenge",
           payload: { email },
           options: {
+            purpose: "add-email",
             events: [
               {
                 domain: "account",
