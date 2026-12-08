@@ -416,7 +416,7 @@ testing:
           payload:
             requested: 9999-12-31T00:00:00.000Z
             requestId: some-request-id-5
-      callerHmac: 7777777777777777777777777777777777777777777777777777777777777777
+      callerHmac: "7777777777777777777777777777777777777777777777777777777777777777"
       payload:
         username: some-limited-username
         password: some-password

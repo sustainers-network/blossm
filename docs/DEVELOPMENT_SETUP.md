@@ -68,9 +68,11 @@ since is `@blossm/cli` `0.0.1992`, from Toolbox source
 2026-12-08. Do not deploy with an earlier CLI than `0.0.1992`: from it on a
 command gateway names each caller with a keyed hash of its address, commands
 are handed that name as `callerHmac` where they were handed `ip`, and stores
-refuse a transaction that carries anything else. A command built by an
-earlier CLI is handed no caller at all, so every request would share one
-count. Before any command gateway is built, make the
+keep no address: one sent by an earlier gateway is dropped, and a name that
+is not 64 lowercase hex characters is refused. A command built by this CLI
+behind a gateway built by an earlier one is handed no caller at all, so
+every request shares one count until the gateway is deployed too: deploy
+stores, commands and gateways in one run. Before any command gateway is built, make the
 [caller name secret](#caller-name-secret). Versions before `0.0.1959`
 generate MongoDB event stores only and ignore the fields this profile depends
 on: `defaults.eventStore: postgres`,

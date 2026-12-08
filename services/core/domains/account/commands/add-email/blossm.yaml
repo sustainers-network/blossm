@@ -352,7 +352,7 @@ testing:
           payload:
             requested: 9999-12-31T00:00:00.000Z
             requestId: some-request-id-5
-      callerHmac: 9999999999999999999999999999999999999999999999999999999999999999
+      callerHmac: "9999999999999999999999999999999999999999999999999999999999999999"
       payload:
         email: registered@email.com
       context:
@@ -363,7 +363,7 @@ testing:
       code: 409
 
     # The same account asks for an address nobody has: the same 409.
-    - callerHmac: 9999999999999999999999999999999999999999999999999999999999999999
+    - callerHmac: "9999999999999999999999999999999999999999999999999999999999999999"
       payload:
         email: some-free@email.com
       context:

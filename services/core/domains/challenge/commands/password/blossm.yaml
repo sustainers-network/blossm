@@ -343,7 +343,7 @@ testing:
         password: some-password
       # An address of its own, so that this try is not counted with the
       # others at this username.
-      callerHmac: 2121212121212121212121212121212121212121212121212121212121212121
+      callerHmac: "2121212121212121212121212121212121212121212121212121212121212121"
       context:
         network: some.network
         session:
@@ -399,7 +399,7 @@ testing:
         password: some-password
       # An address of its own, so that this try is not counted with the
       # others at this username.
-      callerHmac: 2222222222222222222222222222222222222222222222222222222222222222
+      callerHmac: "2222222222222222222222222222222222222222222222222222222222222222"
       context:
         network: some.network
         session:
@@ -460,7 +460,7 @@ testing:
           payload:
             requested: 9999-12-31T00:00:00.000Z
             requestId: some-request-id-5
-      callerHmac: 7777777777777777777777777777777777777777777777777777777777777777
+      callerHmac: "7777777777777777777777777777777777777777777777777777777777777777"
       payload:
         username: some-limited-username
         password: some-password

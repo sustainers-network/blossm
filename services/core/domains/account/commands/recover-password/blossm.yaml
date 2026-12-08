@@ -101,7 +101,7 @@ testing:
     - payload:
         username: some-unknown-username
         newPassword: some-new-password
-      callerHmac: 7777777777777777777777777777777777777777777777777777777777777777
+      callerHmac: "7777777777777777777777777777777777777777777777777777777777777777"
       response:
         message: If this account has a recovery email, a code was sent.
         receipt:
@@ -148,7 +148,7 @@ testing:
       payload:
         username: Some-Username
         newPassword: some-new-password
-      callerHmac: 7777777777777777777777777777777777777777777777777777777777777777
+      callerHmac: "7777777777777777777777777777777777777777777777777777777777777777"
       response:
         message: If this account has a recovery email, a code was sent.
         receipt:
@@ -168,31 +168,31 @@ testing:
     - payload:
         username: some-username
         newPassword: some-new-password
-      callerHmac: 7777777777777777777777777777777777777777777777777777777777777777
+      callerHmac: "7777777777777777777777777777777777777777777777777777777777777777"
       code: 202
     # Its third.
     - payload:
         username: some-username
         newPassword: some-new-password
-      callerHmac: 7777777777777777777777777777777777777777777777777777777777777777
+      callerHmac: "7777777777777777777777777777777777777777777777777777777777777777"
       code: 202
     # Its fourth.
     - payload:
         username: some-username
         newPassword: some-new-password
-      callerHmac: 7777777777777777777777777777777777777777777777777777777777777777
+      callerHmac: "7777777777777777777777777777777777777777777777777777777777777777"
       code: 202
     # Its fifth, the last one let through.
     - payload:
         username: some-username
         newPassword: some-new-password
-      callerHmac: 7777777777777777777777777777777777777777777777777777777777777777
+      callerHmac: "7777777777777777777777777777777777777777777777777777777777777777"
       code: 202
     # Its sixth is refused, as `challenge.issue` refuses a sixth code.
     - payload:
         username: some-username
         newPassword: some-new-password
-      callerHmac: 7777777777777777777777777777777777777777777777777777777777777777
+      callerHmac: "7777777777777777777777777777777777777777777777777777777777777777"
       code: 409
 
 #don't change

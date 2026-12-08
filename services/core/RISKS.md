@@ -211,10 +211,6 @@ it is closed.
   session with or without an account. Only a rate limit at the edge bounds
   that. `account.add-email` is held to five addresses per caller and per
   account, see Account.
-- **The per-caller limit only works behind a gateway that passes on one
-  address.** A gateway that passes on a whole forwarding header gives this
-  command a list, which it treats as no address: the limit is then five per
-  email from anyone, and one caller can lock an owner out.
 - **Callers that arrive through another network's gateway share that node's
   address**, and so one caller count.
 - **Request counts are never removed.** There is one small aggregate per
