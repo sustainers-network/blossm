@@ -12,6 +12,8 @@ import issue from "../../services/core/domains/challenge/commands/issue/deps.js"
 import save from "../../services/core/domains/session/commands/save/deps.js";
 import adding from "../../services/core/domains/account/commands/add-email/deps.js";
 import recovering from "../../services/core/domains/account/commands/recover-password/deps.js";
+import enabling from "../../services/core/domains/account/commands/enable-email-factor/deps.js";
+import owing from "../../services/core/domains/challenge/commands/issue-factor/deps.js";
 
 // `session.access` is run for real, so that it refuses what it would refuse.
 // Signing needs a key: the token it makes here is a fixed text.
@@ -38,7 +40,8 @@ Object.assign(issue, {
   createJwt: async () => "some-challenge-token",
   randomIntOfLength: () => code,
 });
-for (const deps of [save, adding, recovering]) Object.assign(deps, keys);
+for (const deps of [save, adding, recovering, enabling, owing])
+  Object.assign(deps, keys);
 
 const network = "local.network";
 const core = "services/core/domains";
@@ -64,11 +67,14 @@ const start = async () => {
       `${core}/scene/commands/register`,
       `${core}/scene/commands/delete`,
       `${core}/challenge/commands/issue`,
+      `${core}/challenge/commands/issue-factor`,
       `${core}/challenge/commands/answer`,
       `${core}/challenge/commands/password`,
       `${core}/account/commands/register`,
       `${core}/account/commands/add-email`,
       `${core}/account/commands/recover-password`,
+      `${core}/account/commands/enable-email-factor`,
+      `${core}/account/commands/disable-two-factor`,
       `${system}/node/commands/register`,
       `${system}/node/commands/verify`,
       `${system}/key/commands/create`,
@@ -1913,4 +1919,390 @@ test("account.recover-password: a username nobody has, an account with no email 
   assert.deepEqual(shape(sixth[2]), shape(sixth[0]));
   // No account's password changed.
   assert.deepEqual(accountEvents(r, "set-password"), []);
+});
+
+// A second proof. An account that asks for one is signed in to with its
+// password and then a code mailed to its address, or with a code and then
+// its password. `challenge.issue-factor` makes the second challenge, and all
+// of it is run for real.
+const factorOn = { twoFactor: { method: "email", enabled: true } };
+// The username account with an email and its second proof on, as an
+// answered `enable-email-factor` leaves it.
+const withFactor = async (r) => {
+  await withEmail(r);
+  // A registered account's principal has its first role.
+  await r.store("core.principal").seed([
+    {
+      root: principal.root,
+      action: "add-roles",
+      payload: { roles: [{ id: "AccountAdmin", subject: usernameAccount }] },
+    },
+  ]);
+  await r
+    .store("core.account")
+    .seed([
+      { root: usernameAccount.root, action: "enable-two-factor", payload: factorOn },
+    ]);
+};
+const twoFactorOf = async (r) =>
+  (await r.store("core.account").aggregate(usernameAccount.root)).state.twoFactor;
+// The challenges issued, in order, and the address each is mailed to.
+const issues = (r) =>
+  r
+    .store("core.challenge")
+    .events()
+    .filter(({ headers }) => headers.action == "issue");
+const mailedTo = ({ payload }) =>
+  payload.delivery &&
+  JSON.parse(Buffer.from(payload.delivery, "base64").toString()).to;
+// An answer with a password, to the challenge a reply names.
+const answerWithPassword = (r, reply, password = "some-password") =>
+  r.request("answer.challenge.core", {
+    payload: { password },
+    context: { ...context, challenge: reply.body.receipt.challenge },
+    claims,
+  });
+// A first proof's answer: where the second challenge is, how it is answered
+// and a token for answering it, and nothing that signs anyone in.
+const owes = (reply, method) => {
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(Object.keys(reply.body).sort(), [
+    "_tokens",
+    "receipt",
+    "required",
+  ]);
+  assert.deepEqual(Object.keys(reply.body.receipt), ["challenge"]);
+  assert.deepEqual(reply.body.required, { method });
+  assert.deepEqual(
+    reply.body._tokens.map(({ type }) => type),
+    ["challenge"]
+  );
+};
+
+test("a username and password for an account that asks for a second proof: the password gives the session nothing, and the request and the notice of the mailed code's answer then give it the account once", async () => {
+  const r = await start();
+  await withFactor(r);
+  const before = issues(r).length;
+
+  const first = await saveWithPassword(r, context);
+  await r.settled();
+
+  owes(first, "email");
+  assert.deepEqual((await held(r)).account, undefined);
+  assert.deepEqual(outcomes(r).slice(-1), ["next-factor"]);
+  // One code, mailed to the address the account has.
+  const [second] = issues(r).slice(before);
+  assert.equal(issues(r).length, before + 1);
+  assert.equal(second.headers.root, first.body.receipt.challenge.root);
+  assert.equal(second.headers.number, 0);
+  assert.equal(mailedTo(second), address);
+  assert.deepEqual(second.payload.upgrade, { account: usernameAccount, principal });
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const reply = await answerTo(r, first);
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, {
+    ...signedIn,
+    challenge: first.body.receipt.challenge,
+  });
+  assert.deepEqual(reply.body._tokens, [
+    { network, type: "access", value: "some-signed-token" },
+  ]);
+  assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
+  assert.deepEqual(outcomes(r).slice(-1), ["completed"]);
+  nothingPlain(r, "some-password");
+});
+
+test("an email for an account that asks for a second proof: the answered code gives the session nothing, wrong passwords are counted, and the password then gives it the account", async () => {
+  const r = await start();
+  await withFactor(r);
+
+  const asked = await saveEmail(r);
+  // What is said before the code is answered is what any address is told.
+  assert.deepEqual(Object.keys(asked.body).sort(), ["_tokens", "receipt"]);
+  const first = await answerTo(r, asked);
+  await r.settled();
+
+  owes(first, "password");
+  assert.deepEqual((await held(r)).account, undefined);
+  // The second challenge has no code, and nobody is mailed.
+  const second = issues(r).at(-1);
+  assert.equal(second.headers.root, first.body.receipt.challenge.root);
+  assert.equal(second.payload.method, "password");
+  assert.equal(second.payload.code, undefined);
+  assert.equal(mailedTo(second), undefined);
+
+  // A wrong password and the code are each a wrong answer.
+  const wrong = await answerWithPassword(r, first, "some-wrong-password");
+  const coded = await answerTo(r, first);
+  assert.equal(wrong.statusCode, 409);
+  assert.equal(wrong.error.message, "This password is wrong.");
+  assert.deepEqual(coded.error.toJSON(), wrong.error.toJSON());
+  assert.deepEqual((await held(r)).account, undefined);
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const reply = await answerWithPassword(r, first);
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, {
+    ...signedIn,
+    challenge: first.body.receipt.challenge,
+  });
+  assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
+  assert.deepEqual(
+    actions(r, "core.challenge").filter((action) => action == "fail").length,
+    2
+  );
+  nothingPlain(r, "some-password", "some-wrong-password");
+});
+
+test("a first proof whose answer was lost is sent again: the same second challenge is answered, one code is mailed, and a lost final answer is picked up too", async () => {
+  const r = await start();
+  await withFactor(r);
+  const before = issues(r).length;
+
+  // A password, twice.
+  const first = await saveWithPassword(r, context);
+  const again = await saveWithPassword(r, context);
+  await r.settled();
+
+  owes(again, "email");
+  assert.deepEqual(again.body.receipt, first.body.receipt);
+  assert.equal(issues(r).length, before + 1);
+  assert.deepEqual(proofActions(r).filter((a) => a == "authenticate"), ["authenticate"]);
+
+  // Its code, twice: the second time is a pickup, and signs again.
+  const signed = await answerTo(r, first);
+  const picked = await answerTo(r, first);
+  done(await r.settled());
+
+  assert.equal(signed.statusCode, 202);
+  assert.deepEqual(picked.body.context, signed.body.context);
+  assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
+});
+
+test("an answered code whose answer was lost is sent again: the same password challenge is answered, at the cost of a pickup", async () => {
+  const r = await start();
+  await withFactor(r);
+  const asked = await saveEmail(r);
+
+  const first = await answerTo(r, asked);
+  const again = await answerTo(r, asked);
+  await r.settled();
+
+  owes(again, "password");
+  assert.deepEqual(again.body.receipt, first.body.receipt);
+  assert.equal(
+    issues(r).filter(({ payload }) => payload.method == "password").length,
+    1
+  );
+  assert.equal(
+    actions(r, "core.challenge").filter((action) => action == "pickup").length,
+    1
+  );
+  assert.equal((await answerWithPassword(r, again)).statusCode, 202);
+  assert.deepEqual((await held(r)).account, usernameAccount);
+});
+
+test("challenge.issue-factor: two requests for one proof's second challenge at one moment make one challenge, mail one code and are both answered with it", async () => {
+  const r = await start();
+  await withFactor(r);
+  await r.store("core.challenge").seed([
+    {
+      root: proofRoot,
+      action: "authenticate",
+      payload: {
+        authenticated: "some-date",
+        authenticationNumber: 0,
+        method: "password",
+        required: { method: "email" },
+        upgrade: { account: usernameAccount, principal },
+      },
+      context,
+    },
+    {
+      root: proofRoot,
+      action: "complete",
+      payload: { source: "some-authenticate-event-hash", outcome: "next-factor" },
+    },
+  ]);
+  const before = issues(r).length;
+  const ask = () =>
+    r.request("issue-factor.challenge.core", {
+      options: { proof: proofRoot },
+      context,
+      claims,
+    });
+  // Both have found no challenge before either counts or writes one. They
+  // then compete for the count's number and for the challenge's.
+  r.store("core.challenge").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([ask(), ask()]);
+
+  assert.deepEqual(statuses(replies), [202, 202]);
+  assert.deepEqual(replies[0].body.receipt, replies[1].body.receipt);
+  for (const reply of replies) owes(reply, "email");
+  assert.equal(issues(r).length, before + 1);
+  assert.equal(mailedTo(issues(r).at(-1)), address);
+});
+
+test("a second challenge that ran out: the same password is proved again, at the cost of a pickup, and a new code is mailed on a new challenge", async () => {
+  const r = await start();
+  await withFactor(r);
+  const first = await saveWithPassword(r, context);
+  await r.settled();
+  // The code is answered wrong five times.
+  for (let tries = 0; tries < 5; tries++)
+    assert.equal((await answerTo(r, first, context, "some-wrong-code")).statusCode, 409);
+  const spent = await answerTo(r, first);
+  assert.equal(spent.error.toJSON().info.reason, "attempts");
+  const before = issues(r).length;
+
+  const again = await saveWithPassword(r, context);
+  await r.settled();
+
+  owes(again, "email");
+  assert.notEqual(
+    again.body.receipt.challenge.root,
+    first.body.receipt.challenge.root
+  );
+  assert.equal(issues(r).length, before + 1);
+  const proofs = r
+    .store("core.challenge")
+    .events()
+    .filter(({ headers }) => headers.root == proofRoot)
+    .map(({ headers }) => headers.action);
+  assert.deepEqual(proofs, [
+    "authenticate",
+    "complete",
+    "pickup",
+    "authenticate",
+    "complete",
+  ]);
+  const reply = await answerTo(r, again);
+  done(await r.settled());
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
+});
+
+const enable = (r, from = mine) =>
+  r.request("enable-email-factor.account.core", { context: from, claims });
+const disable = (r, password = "some-password", from = mine) =>
+  r.request("disable-two-factor.account.core", {
+    payload: { password },
+    context: from,
+    claims,
+  });
+
+test("account.enable-email-factor: nothing is on until the mailed code is answered, and the request and the notice of the answer then turn it on once", async () => {
+  const r = await start();
+  await registered(r);
+  // An account with no email has no address to mail.
+  const none = await enable(r);
+  assert.equal(none.statusCode, 409);
+  assert.deepEqual(none.error.toJSON().info, { reason: "no-email" });
+  await answerTo(r, await addEmail(r), mine);
+  await r.settled();
+
+  const asked = await enable(r);
+
+  assert.equal(asked.statusCode, 202);
+  assert.deepEqual(Object.keys(asked.body).sort(), ["_tokens", "receipt"]);
+  assert.equal(await twoFactorOf(r), undefined);
+  const mail = JSON.parse(
+    Buffer.from(issues(r).at(-1).payload.delivery, "base64").toString()
+  );
+  assert.equal(mail.to, address);
+  assert.equal(mail.subject, `Your code to turn on two-step sign-in for ${network}`);
+  r.store("core.account").before.transaction = rendezvous(2);
+
+  const reply = await answerTo(r, asked, mine);
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(await twoFactorOf(r), factorOn.twoFactor);
+  assert.equal(accountEvents(r, "enable-two-factor").length, 1);
+  // The session had the account already: it is given nothing.
+  assert.equal(reply.body.context, undefined);
+  // Asked for again, it is on already.
+  const twice = await enable(r);
+  assert.equal(twice.statusCode, 409);
+  assert.deepEqual(twice.error.toJSON().info, { reason: "two-factor-enabled" });
+  nothingPlain(r);
+});
+
+test("account.enable-email-factor: two codes are answered at one moment, and one turns it on while the other is refused", async () => {
+  const r = await start();
+  await registered(r);
+  await answerTo(r, await addEmail(r), mine);
+  await r.settled();
+  const asked = [await enable(r), await enable(r)];
+  // Both answers' requests and both their notices get to the account store
+  // before any of the four has written.
+  r.store("core.account").before.transaction = rendezvous(4);
+
+  const answered = await Promise.all(asked.map((reply) => answerTo(r, reply, mine)));
+  done(await r.settled());
+
+  assert.deepEqual(statuses(answered).sort(), [202, 409]);
+  assert.deepEqual(outcomes(r).slice(-2).sort(), ["completed", "stale-account"]);
+  assert.equal(accountEvents(r, "enable-two-factor").length, 1);
+  assert.deepEqual(await twoFactorOf(r), factorOn.twoFactor);
+});
+
+test("account.disable-two-factor: a wrong password leaves it on, the right one turns it off, and of two at one moment one is written", async () => {
+  const r = await start();
+  await withFactor(r);
+
+  const wrong = await disable(r, "some-wrong-password");
+  assert.equal(wrong.statusCode, 400);
+  assert.deepEqual(wrong.error.toJSON().info, { reason: "password" });
+  assert.deepEqual(await twoFactorOf(r), factorOn.twoFactor);
+  // Both have read the account and counted before either writes to it.
+  const turned = () => accountEvents(r, "disable-two-factor").length;
+  const replies = await Promise.all([disable(r), disable(r)]);
+
+  assert.deepEqual(statuses(replies).sort(), [202, 412]);
+  assert.equal(turned(), 1);
+  assert.deepEqual(await twoFactorOf(r), { enabled: false });
+  // Asked for again, it is off already, whatever is sent.
+  assert.equal((await disable(r, "some-wrong-password")).statusCode, 204);
+  assert.equal(turned(), 1);
+  nothingPlain(r, "some-password", "some-wrong-password");
+});
+
+test("a mailbox that is lost: a session still signed in turns the second proof off with the password, and the password alone then signs in. Without that session it gives nothing", async () => {
+  const r = await start();
+  await withFactor(r);
+
+  // No session of the account: the password is answered with a challenge
+  // only its mailbox can answer.
+  owes(await saveWithPassword(r, context), "email");
+  assert.deepEqual((await held(r)).account, undefined);
+
+  // A session of the account, the other one, turns it off.
+  assert.equal((await disable(r, "some-password", { ...mine, session: other })).statusCode, 202);
+  const reply = await saveWithPassword(r, context);
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, signedIn);
+  assert.deepEqual((await held(r)).account, usernameAccount);
+});
+
+test("account.recover-password for an account that asks for a second proof: the mailed code alone replaces the password and signs the session in", async () => {
+  const r = await start();
+  await withFactor(r);
+
+  const reply = await answerTo(r, await recover(r));
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual((await held(r)).account, usernameAccount);
+  assert.equal(accountEvents(r, "set-password").length, 1);
+  // It still asks for one afterwards.
+  assert.deepEqual(await twoFactorOf(r), factorOn.twoFactor);
 });

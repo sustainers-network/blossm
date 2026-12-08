@@ -104,12 +104,6 @@ describe("Command handler unit tests", () => {
         event: { root: contextChallenge, number: 1 },
       },
       statusCode: 202,
-      revoke: [
-        {
-          type: "challenge",
-          network,
-        },
-      ],
     });
     expect(aggregateFake).to.have.been.calledWith(contextChallenge);
     expect(compareFake).to.have.been.calledWith(code, hashedCode);
@@ -121,9 +115,11 @@ describe("Command handler unit tests", () => {
     const after = await thenFn({
       completion: { payload: { outcome: "completed", principal, account } },
     });
+    // The challenge's cookie is cleared with the answer, and not before.
     expect(after).to.deep.equal({
       response: { context: newContext },
       tokens: _tokens,
+      revoke: [{ type: "challenge", network }],
     });
     expect(commandFnFake).to.have.been.calledOnceWith({
       domain: "session",
@@ -160,7 +156,7 @@ describe("Command handler unit tests", () => {
 
     expect(
       await thenFn({ completion: { payload: { outcome: "completed" } } })
-    ).to.be.undefined;
+    ).to.deep.equal({ revoke: [{ type: "challenge", network }] });
     expect(commandFnFake).not.to.have.been.called;
 
     expect(logEventsFnFake).to.have.been.calledOnceWith([
@@ -180,12 +176,6 @@ describe("Command handler unit tests", () => {
         event: { root: contextChallenge, number: 1 },
       },
       statusCode: 202,
-      revoke: [
-        {
-          type: "challenge",
-          network,
-        },
-      ],
     });
   });
   describe("when a right answer's number is taken", () => {
@@ -230,7 +220,6 @@ describe("Command handler unit tests", () => {
           event: { root: contextChallenge, number: 1 },
         },
         statusCode: 202,
-        revoke: [{ type: "challenge", network }],
       });
     });
     it("should write at the next number after a wrong guess took it", async () => {
@@ -334,7 +323,6 @@ describe("Command handler unit tests", () => {
         event: { root: contextChallenge, number: 3 },
       },
       statusCode: 202,
-      revoke: [{ type: "challenge", network }],
     });
     // Counted before the code is compared.
     expect(order).to.deep.equal(["pickup", "compare"]);
@@ -527,5 +515,172 @@ describe("Command handler unit tests", () => {
       expect(compareFake).to.not.have.been.called;
       expect(e).to.equal(error);
     }
+  });
+
+  describe("a second proof", () => {
+    const account = { root: "some-account-root" };
+    const required = { method: "password" };
+    const live = (state) => ({
+      lastEventNumber: 0,
+      state: {
+        ...challenge,
+        expires: deps.moment().add(1, "m").toDate().toISOString(),
+        ...state,
+      },
+    });
+    const thrownBy = async (args) => {
+      try {
+        await main({ context, ...args });
+      } catch (e) {
+        return e;
+      }
+    };
+
+    it("should keep the second proof its challenge asks for in the answer, and then hand out that challenge's token with no access token and no revoke", async () => {
+      replace(deps, "compare", fake.returns(true));
+      const logEventsFn = fake.resolves();
+      const next = { root: "some-factor-root" };
+      const commandFn = fake.resolves({
+        body: {
+          _tokens: [{ type: "challenge", value: "some-factor-token" }],
+          receipt: { challenge: next },
+          required,
+        },
+      });
+
+      const { thenFn } = await main({
+        payload,
+        context,
+        aggregateFn: fake.returns(live({ required, upgrade: { account } })),
+        commandFn,
+        logEventsFn,
+      });
+
+      expect(logEventsFn.firstCall.args[0][0].payload.required).to.deep.equal(
+        required
+      );
+      const after = await thenFn({
+        completion: { payload: { outcome: "next-factor" } },
+      });
+      expect(after).to.deep.equal({
+        response: { receipt: { challenge: next }, required },
+        tokens: [{ type: "challenge", value: "some-factor-token" }],
+      });
+      expect(commandFn).to.have.been.calledOnceWith({
+        domain: "challenge",
+        name: "issue-factor",
+        options: { proof: contextChallenge },
+      });
+    });
+
+    it("should end an answer whose challenge asks for a second proof as next-factor, with nothing written and the session given nothing", async () => {
+      const commandFn = fake();
+      const logEventsFn = fake();
+
+      const result = await main({
+        operation: {
+          id: "some-answer-hash",
+          source: {
+            headers: { root: contextChallenge },
+            payload: {
+              required,
+              upgrade: { account },
+              events: [{ domain: "principal", service, action: "add-roles" }],
+            },
+          },
+        },
+        context,
+        commandFn,
+        logEventsFn,
+      });
+
+      expect(result).to.deep.equal({
+        events: [
+          {
+            action: "complete",
+            root: contextChallenge,
+            payload: { source: "some-answer-hash", outcome: "next-factor" },
+          },
+        ],
+      });
+      expect(commandFn).to.not.have.been.called;
+      expect(logEventsFn).to.not.have.been.called;
+    });
+
+    it("should take the account's password for a challenge answered with one, and write no password", async () => {
+      const compare = fake.resolves(true);
+      replace(deps, "compare", compare);
+      const logEventsFn = fake.resolves();
+      const aggregateFn = fake((asked, { domain } = {}) =>
+        domain == "account"
+          ? { state: { password: "some-password-hash" } }
+          : live({ code: undefined, method: "password", upgrade: { account } })
+      );
+
+      const result = await main({
+        payload: { password: "some-password" },
+        context,
+        aggregateFn,
+        logEventsFn,
+      });
+
+      expect(result.statusCode).to.equal(202);
+      expect(aggregateFn).to.have.been.calledWith(account.root, {
+        domain: "account",
+      });
+      expect(compare).to.have.been.calledOnceWith(
+        "some-password",
+        "some-password-hash"
+      );
+      expect(logEventsFn.firstCall.args[0][0].action).to.equal("answer");
+      expect(JSON.stringify(logEventsFn.args)).to.not.include("some-password");
+    });
+
+    it("should count a wrong password, a password over 72 bytes and a code sent in a password's place as wrong answers", async () => {
+      for (const [sent, matches] of [
+        [{ password: "some-wrong-password" }, false],
+        // bcrypt would find it right: it reads the first 72 bytes only.
+        [{ password: "a".repeat(73) }, true],
+        [{ code }, true],
+        [{}, true],
+      ]) {
+        replace(deps, "compare", fake.resolves(matches));
+        const logEventsFn = fake.resolves();
+
+        const error = await thrownBy({
+          payload: sent,
+          aggregateFn: fake((asked, { domain } = {}) =>
+            domain == "account"
+              ? { state: { password: "some-password-hash" } }
+              : live({ code: undefined, method: "password", upgrade: { account } })
+          ),
+          logEventsFn,
+          generateRootFn: fake.returns("some-attempt-id"),
+        });
+
+        expect(error.statusCode).to.equal(409);
+        expect(error.message).to.equal("This password is wrong.");
+        expect(error.toJSON().info).to.deep.equal({ reason: "wrong" });
+        expect(logEventsFn.firstCall.args[0][0].action).to.equal("fail");
+        restore();
+      }
+    });
+
+    it("should count a password sent for a challenge answered with a code as a wrong code, with nothing compared", async () => {
+      const compare = fake.resolves(true);
+      replace(deps, "compare", compare);
+      const logEventsFn = fake.resolves();
+
+      const error = await thrownBy({
+        payload: { password: "some-password" },
+        aggregateFn: fake.returns(live()),
+        logEventsFn,
+        generateRootFn: fake.returns("some-attempt-id"),
+      });
+
+      expect(error.message).to.equal("This code is wrong.");
+      expect(compare).to.not.have.been.called;
+      expect(logEventsFn.firstCall.args[0][0].action).to.equal("fail");
+    });
   });
 });

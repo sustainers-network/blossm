@@ -15,7 +15,7 @@ import deps from "../../deps.js";
 const merge = (state, payload) => ({ ...state, ...payload });
 const handlers = {
   // eslint-disable-next-line no-unused-vars
-  authenticate: ({ source, outcome, session, principal, account, events, ...state }, payload) => ({
+  authenticate: ({ source, outcome, session, principal, account, events, required, ...state }, payload) => ({
     ...state,
     ...payload,
   }),
@@ -46,6 +46,8 @@ const account = { root: accountRoot, service: "core", network };
 const principal = { root: "account-principal", service: "core", network };
 const claims = { iss: "some-iss", aud: "some-aud", exp: "2027-01-01T00:00:00.000Z" };
 const steps = ["session-upgrade", "complete"];
+// The challenge `challenge.issue-factor` answers with.
+const factorChallenge = { root: "factor-challenge-root", service: "core", network };
 
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -65,14 +67,15 @@ const thrownBy = async (fn) => {
 // commands and `account.register` as seams, and the order things happen in.
 // The command runtime and the event runner are real. `fail` names what fails
 // while it is set. The account is there, finished, unless `registered` says
-// otherwise.
-const fixture = ({ registered = "finished", push } = {}) => {
+// otherwise, and asks for a second proof when `factor` says so.
+const fixture = ({ registered = "finished", push, factor } = {}) => {
   const stores = new Map();
   const kept = new Map();
   const upgrades = new Map();
   const order = [];
   const signed = [];
   const finished = [];
+  const factors = [];
   const fail = {};
   let pushed;
   let ids = 0;
@@ -118,6 +121,15 @@ const fixture = ({ registered = "finished", push } = {}) => {
       },
     ]);
   if (registered == "finished") finish();
+  if (factor)
+    write("core.account", [
+      {
+        event: {
+          headers: { root: accountRoot, action: "enable-two-factor" },
+          payload: { twoFactor: { method: "email", enabled: true } },
+        },
+      },
+    ]);
 
   const none = () => () => undefined;
   const options = {
@@ -158,10 +170,23 @@ const fixture = ({ registered = "finished", push } = {}) => {
     readFactFn: none,
     streamFactFn: none,
     countFn: none,
-    // The two session commands and `account.register`. The upgrade's store
-    // drops a second send with the same idempotency value, which a step
-    // always sends.
+    // The two session commands, `account.register` and
+    // `challenge.issue-factor`. The upgrade's store drops a second send with
+    // the same idempotency value, which a step always sends.
     commandFn: (set) => async (command) => {
+      if (command.name == "issue-factor") {
+        assert.equal(command.domain, "challenge");
+        if (fail.step == "issue-factor") throw fail.error;
+        factors.push(command.options);
+        order.push("issue-factor");
+        return {
+          body: {
+            receipt: { challenge: factorChallenge },
+            required: { method: "email" },
+            _tokens: [{ type: "challenge", value: `factor-token-${factors.length}` }],
+          },
+        };
+      }
       if (command.name == "register") {
         assert.equal(command.domain, "account");
         if (fail.step == "finish") throw fail.error;
@@ -267,6 +292,7 @@ const fixture = ({ registered = "finished", push } = {}) => {
     order,
     signed,
     finished,
+    factors,
     fail,
     events,
     kept,
@@ -1019,6 +1045,182 @@ describe("Password sign-in through the command runtime", () => {
 
       assert.deepEqual(error.toJSON().info, { reason: "session-has-account" });
       assert.deepEqual(f.order, ["authenticate", ...carried, "complete"]);
+    });
+  });
+
+  describe("an account that asks for a second proof", () => {
+    const spent = () =>
+      deps.invalidArgumentError.message("This sign-in ran out. Start it again.", {
+        info: { reason: "factor-spent" },
+      });
+    const merge = [
+      {
+        domain: "principal",
+        service: "core",
+        action: "add-roles",
+        root: principal.root,
+        payload: { roles: [{ id: "SceneAdmin" }] },
+      },
+    ];
+
+    it("writes the proof with what is still owed, gives the session nothing, and answers with the second challenge and no access token", async () => {
+      const f = fixture({ factor: true });
+
+      const reply = await f.request(payload, { events: merge });
+
+      assert.deepEqual(f.order, [
+        "authenticate",
+        "complete",
+        "issue-factor",
+        "answered",
+      ]);
+      assert.equal(reply.status, 202);
+      assert.deepEqual(reply.body, {
+        receipt: { challenge: factorChallenge },
+        required: { method: "email" },
+        _tokens: [{ type: "challenge", value: "factor-token-1" }],
+        _revoke: undefined,
+      });
+      const proof = f.proof();
+      assert.deepEqual(proof.payload.required, { method: "email" });
+      // What the sign-in is to write and give stays in the proof, for the
+      // second challenge to carry.
+      assert.deepEqual(proof.payload.events, merge);
+      assert.deepEqual(proof.payload.upgrade, { account, principal });
+      assert.equal(f.events("core.principal").length, 0);
+      assert.equal(f.upgrades.size, 0);
+      assert.deepEqual(f.signed, []);
+      const [complete] = f.kept.get(`${proof.hash} complete`);
+      assert.deepEqual(complete.payload, {
+        source: proof.hash,
+        outcome: "next-factor",
+      });
+      // The second challenge is asked for by the proof's root, and nothing else.
+      assert.deepEqual(f.factors, [{ proof: proof.headers.root }]);
+    });
+
+    it("gives a notice's run nothing to hand out: it ends the proof the same and asks for no challenge", async () => {
+      const f = fixture({ factor: true, push: true });
+
+      await f.request();
+      await f.pushed();
+
+      assert.equal(f.of("complete").length, 1);
+      assert.equal(f.factors.length, 1);
+    });
+
+    it("answers a caller whose answer was lost with the same challenge, asked for once, at the cost of a pickup", async () => {
+      const f = fixture({ factor: true });
+      await f.request();
+
+      const reply = await f.request();
+
+      assert.equal(reply.status, 202);
+      assert.deepEqual(reply.body.receipt, { challenge: factorChallenge });
+      assert.deepEqual(reply.body.required, { method: "email" });
+      assert.equal(f.of("authenticate").length, 1);
+      assert.equal(f.of("pickup").length, 1);
+      // Once by the first request, once by the second.
+      assert.equal(f.factors.length, 2);
+      assert.deepEqual(f.signed, []);
+    });
+
+    it("proves the password again when the second challenge ran out, and answers with a new one", async () => {
+      const f = fixture({ factor: true });
+      await f.request();
+      // The second challenge expired, or was answered wrong too many times.
+      f.fail.step = "issue-factor";
+      f.fail.error = spent();
+      const release = f.options.addFn;
+      // It is refused for the old proof only: the new one gets a challenge.
+      f.options.addFn = async (sent) => {
+        const result = await release(sent);
+        if (sent.eventData[0].event.headers.action == "authenticate")
+          f.fail.step = undefined;
+        return result;
+      };
+
+      const reply = await f.request(payload, { events: merge });
+
+      assert.equal(reply.status, 202);
+      assert.deepEqual(reply.body.required, { method: "email" });
+      const [, again] = f.of("authenticate");
+      assert.equal(again.payload.authenticationNumber, again.headers.number);
+      assert.deepEqual(again.payload.required, { method: "email" });
+      assert.deepEqual(again.payload.events, merge);
+      assert.equal(f.of("pickup").length, 1);
+      assert.equal(f.of("complete").length, 2);
+      assert.equal(f.upgrades.size, 0);
+      assert.deepEqual(f.signed, []);
+    });
+
+    it("proves the password again, and signs in, when the account stopped asking for a second proof after the first proof", async () => {
+      const f = fixture({ factor: true });
+      await f.request();
+      f.events("core.account").push({
+        headers: { root: accountRoot, action: "disable-two-factor", number: 3 },
+        payload: { twoFactor: { enabled: false } },
+      });
+
+      const reply = await f.request();
+
+      assert.equal(reply.status, 202);
+      assert.deepEqual(reply.body.receipt, { account });
+      const [, again] = f.of("authenticate");
+      assert.equal(again.payload.required, undefined);
+      // No challenge was asked for again.
+      assert.equal(f.factors.length, 1);
+      assert.equal(f.upgrades.size, 1);
+      assert.equal(f.signed.length, 1);
+    });
+
+    it("does not take any other refusal of the second challenge for one that ran out", async () => {
+      const f = fixture({ factor: true });
+      await f.request();
+      f.fail.step = "issue-factor";
+      f.fail.error = Object.assign(new Error("Unavailable."), { statusCode: 503 });
+
+      const error = await thrownBy(() => f.request());
+
+      assert.equal(error.statusCode, 503);
+      assert.equal(f.of("authenticate").length, 1);
+    });
+
+    it("refuses another account's right password to a session whose proof asks for a second, before any challenge is asked for", async () => {
+      const f = fixture({ factor: true });
+      await f.request();
+      // Another username has an account with the same password.
+      const original = f.options.aggregateFn;
+      f.options.aggregateFn = (set) => async (root, where = {}) =>
+        where.domain == "account" && root != accountRoot
+          ? {
+              lastEventNumber: 1,
+              state: {
+                password: "hashed-password",
+                outcome: "registered",
+                account: { ...account, root },
+                principal,
+              },
+            }
+          : original(set)(root, where);
+
+      const error = await thrownBy(() =>
+        f.request({ username: "another-name", password })
+      );
+
+      assert.deepEqual(error.toJSON().info, { reason: "credentials" });
+      // Only the first request asked for a challenge.
+      assert.equal(f.factors.length, 1);
+    });
+
+    it("signs in at once, as before, when the account asks for no second proof", async () => {
+      const f = fixture();
+
+      const reply = await f.request();
+
+      assert.deepEqual(reply.body.receipt, { account });
+      assert.equal(f.proof().payload.required, undefined);
+      assert.deepEqual(f.factors, []);
     });
   });
 

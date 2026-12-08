@@ -1,7 +1,8 @@
 // Someone who creates an account with only a username and a password, and
 // signs in to it again. A username is taken for good, so each run makes a new
 // one. They then add an email to it, sign in with that, and replace a
-// forgotten password through it. An address is an account's for good too, so
+// forgotten password through it, and last turn on a second proof, sign in
+// with both and turn it off. An address is an account's for good too, so
 // each run adds a new plus-address of the inbox given with --email. Those
 // steps come last: without an inbox, everything before them still runs.
 import { randomBytes } from "node:crypto";
@@ -268,6 +269,21 @@ export default async (world) => {
     check(info.reason == "password_length", `reason is ${info.reason}`);
   });
 
+  await step("is refused a second proof while the account has no email, and turning it off when it is off does nothing", async () => {
+    const { info } = expect(
+      await person.command("account.core", "enable-email-factor"),
+      409
+    );
+    check(info.reason == "no-email", `reason is ${info.reason}`);
+    // Whatever is sent as the password: it is not compared.
+    expect(
+      await person.command("account.core", "disable-two-factor", {
+        password: randomBytes(18).toString("base64url"),
+      }),
+      204
+    );
+  });
+
   // A new address each run: one that was added stays that account's.
   let email;
   await step("asks to add an email, and is mailed a code", async () => {
@@ -329,13 +345,12 @@ export default async (world) => {
     );
   });
 
+  // The session the recovery signs in, and the password it sets.
+  const forgot = actor("username-forgot");
+  const recovered = randomBytes(18).toString("base64url");
   await step("recovers the password with a code mailed to that address, answered as before the address was added, and is signed in", async () => {
-    const forgot = actor("username-forgot");
     await start(world, forgot);
-    const body = expect(
-      await recover(forgot, randomBytes(18).toString("base64url")),
-      202
-    );
+    const body = expect(await recover(forgot, recovered), 202);
     check(
       recovery(body) == withoutEmail,
       "an account with an email is answered differently from one without"
@@ -355,5 +370,108 @@ export default async (world) => {
       forgot.context().account?.root == first.receipt.account.root,
       "the access token does not name the account"
     );
+  });
+
+  await step("turns on a second proof with a code mailed to that address", async () => {
+    const { receipt } = expect(
+      await forgot.command("account.core", "enable-email-factor"),
+      202
+    );
+    check(receipt.challenge.root, "no challenge in the receipt");
+    const code = await world.ask(
+      "Code to turn on two-step sign-in, mailed to the username account's test address:"
+    );
+    expect(await forgot.command("challenge.core", "answer", { code }), 202);
+    const { info } = expect(
+      await forgot.command("account.core", "enable-email-factor"),
+      409
+    );
+    check(info.reason == "two-factor-enabled", `reason is ${info.reason}`);
+  });
+
+  await step("is not signed in by the password alone, and is by the code mailed after it", async () => {
+    const both = actor("username-both");
+    await start(world, both);
+    const first = expect(
+      await signIn(both, { username, password: recovered }),
+      202
+    );
+    check(first.required?.method == "email", "no mailed code was asked for");
+    check(!first.context && !first.receipt.account, "the password alone named the account");
+    check(!both.context().account, "the password alone signed the session in");
+    // Sent again, as after a lost answer: the same challenge, and no new code.
+    const again = expect(
+      await signIn(both, { username, password: recovered }),
+      202
+    );
+    check(
+      again.receipt.challenge.root == first.receipt.challenge.root,
+      "sending the password again made another challenge"
+    );
+    const code = await world.ask(
+      "Second-step sign-in code mailed to the username account's test address:"
+    );
+    const { context } = expect(
+      await both.command("challenge.core", "answer", { code }),
+      202
+    );
+    check(
+      context.account?.root == forgot.context().account.root &&
+        both.context().account?.root == context.account.root,
+      "the two proofs did not sign in to the account"
+    );
+  });
+
+  await step("is not signed in by a mailed code alone, and is by the password after it", async () => {
+    const both = actor("username-both-mailed");
+    await start(world, both);
+    expect(await signIn(both, { email }), 202);
+    const code = await world.ask(
+      "Sign-in code mailed to the username account's test address:"
+    );
+    const first = expect(
+      await both.command("challenge.core", "answer", { code }),
+      202
+    );
+    check(first.required?.method == "password", "no password was asked for");
+    check(!both.context().account, "the code alone signed the session in");
+    const { info } = expect(
+      await both.command("challenge.core", "answer", {
+        password: randomBytes(18).toString("base64url"),
+      }),
+      409
+    );
+    check(info.reason == "wrong", `reason is ${info.reason}`);
+    expect(
+      await both.command("challenge.core", "answer", { password: recovered }),
+      202
+    );
+    check(
+      both.context().account?.root == forgot.context().account.root,
+      "the two proofs did not sign in to the account"
+    );
+  });
+
+  await step("turns the second proof off with the password, and the password alone then signs in", async () => {
+    const { info } = expect(
+      await forgot.command("account.core", "disable-two-factor", {
+        password: randomBytes(18).toString("base64url"),
+      }),
+      400
+    );
+    check(info.reason == "password", `reason is ${info.reason}`);
+    expect(
+      await forgot.command("account.core", "disable-two-factor", {
+        password: recovered,
+      }),
+      202
+    );
+    const alone = actor("username-alone");
+    await start(world, alone);
+    const body = expect(
+      await signIn(alone, { username, password: recovered }),
+      202
+    );
+    check(!body.required && body.context.account, "a second proof was still asked for");
   });
 };

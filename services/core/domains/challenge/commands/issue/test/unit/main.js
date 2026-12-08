@@ -126,6 +126,7 @@ describe("Command handler unit tests", () => {
           correctNumber: 0,
           root,
           payload: {
+            method: "email",
             code: hashedCode,
             delivery,
             claims,
@@ -232,6 +233,7 @@ describe("Command handler unit tests", () => {
           correctNumber: 0,
           root,
           payload: {
+            method: "email",
             code: hashedCode,
             delivery,
             upgrade: {
@@ -347,6 +349,7 @@ describe("Command handler unit tests", () => {
           correctNumber: 0,
           root,
           payload: {
+            method: "email",
             code: hashedCode,
             delivery,
             upgrade,
@@ -451,6 +454,7 @@ describe("Command handler unit tests", () => {
           correctNumber: 0,
           root,
           payload: {
+            method: "email",
             code: hashedCode,
             delivery,
             upgrade,
@@ -595,6 +599,11 @@ describe("Command handler unit tests", () => {
       "Your code to add this email to an account on <network>",
       "123 is your code to make this email address the recovery and sign-in address of an account on <network>.",
     ],
+    [
+      "email-factor",
+      "Your code to turn on two-step sign-in for <network>",
+      "123 is your code to turn on two-step sign-in for your account on <network>: a password and a code sent to this email address.",
+    ],
   ])
     it(`mails what a code for ${purpose} does, for its own network and for another`, async () => {
       for (const [network, sent] of [
@@ -724,6 +733,90 @@ describe("Command handler unit tests", () => {
     // It is mailed all the same.
     expect(encryptFake).to.have.been.calledOnce;
     expect(result.events[0].payload.delivery).to.equal(delivery);
+  });
+  it("keeps the second proof its caller asks for, and says how the challenge itself is answered", async () => {
+    const required = { method: "password" };
+    const { result } = await issue({ context, claims, options: { required } });
+
+    const [{ payload: issued }] = result.events;
+    expect(issued.required).to.deep.equal(required);
+    expect(issued.method).to.equal("email");
+  });
+  it("makes a challenge answered with a password with no code, mail or count, and names the method in its token", async () => {
+    const logEventsFn = fake();
+    const upgrade = { account: { root: "some-account-root" } };
+    const { result, encryptFake } = await issue({
+      payload: {},
+      context,
+      claims,
+      options: { method: "password", upgrade },
+      logEventsFn,
+    });
+
+    expect(logEventsFn).to.not.have.been.called;
+    expect(deps.randomIntOfLength).to.not.have.been.called;
+    expect(deps.hash).to.not.have.been.called;
+    expect(deps.hmacCreate).to.not.have.been.called;
+    expect(encryptFake).to.not.have.been.called;
+    expect(result.events).to.deep.equal([
+      {
+        action: "issue",
+        correctNumber: 0,
+        root,
+        payload: {
+          method: "password",
+          upgrade,
+          claims,
+          issued: new Date().toISOString(),
+          expires: deps.moment().add(180, "s").toDate().toISOString(),
+        },
+      },
+    ]);
+    expect(
+      deps.createJwt.firstCall.args[0].payload.context.challenge
+    ).to.deep.equal({ method: "password", root, service, network });
+  });
+  it("makes a challenge on the root its caller worked out, numbered 0, and makes no root of its own", async () => {
+    const generateRootFn = fake.returns("some-request-id");
+    const { result } = await issue({
+      context,
+      claims,
+      options: { root: "some-worked-out-root" },
+      generateRootFn,
+    });
+
+    const [{ root: madeOn, correctNumber }] = result.events;
+    expect(madeOn).to.equal("some-worked-out-root");
+    expect(correctNumber).to.equal(0);
+    expect(result.response.receipt.challenge.root).to.equal(
+      "some-worked-out-root"
+    );
+  });
+  it("signs a token again for a challenge that is on its caller's root already, and counts, makes and mails nothing", async () => {
+    const logEventsFn = fake();
+    const aggregateFn = fake((asked) =>
+      asked == "some-worked-out-root" ? { state: { method: "email" } } : undefined
+    );
+    const { result, encryptFake } = await issue({
+      context,
+      claims,
+      options: { root: "some-worked-out-root" },
+      aggregateFn,
+      logEventsFn,
+    });
+
+    expect(result).to.deep.equal({
+      response: {
+        receipt: {
+          challenge: { root: "some-worked-out-root", service, network },
+        },
+      },
+      statusCode: 202,
+      tokens: [{ network, type: "challenge", value: token }],
+    });
+    expect(logEventsFn).to.not.have.been.called;
+    expect(deps.randomIntOfLength).to.not.have.been.called;
+    expect(encryptFake).to.not.have.been.called;
   });
   describe("request limit", () => {
     const upgrade = { some: "upgrade" };

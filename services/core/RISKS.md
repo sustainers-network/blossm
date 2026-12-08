@@ -246,14 +246,49 @@ it is closed.
   code, encrypted with the `email/address` key. Whoever can read the challenge
   store and decrypt with that key can read old codes and who they were sent
   to. `challenge.issue`, `session.save` and `account.add-email` can only
-  encrypt with the key. Two procedures are granted decryption: the email
-  command, and `account.recover-password`, which reads the one address its
-  account holds and stores nothing. The email command is granted
+  encrypt with the key. Four procedures are granted decryption: the email
+  command, and `account.recover-password`, `challenge.issue-factor` and
+  `account.enable-email-factor`, each of which reads the one address its
+  account holds, to have a code mailed to it, and stores nothing. The email
+  command is granted
   encryption too, which it does not use: its build encrypts a test delivery
   as the build identity, and a key's use cannot be declared for the build
   alone.
+- **A sign-in that began with a mailed code gets up to five guesses at
+  the password for each code.** The second challenge of such a sign-in is
+  answered with the account's password and stops after five wrong ones,
+  and those tries are not counted with `challenge.password`'s. A new code
+  for the address starts five more, and an address gets 20 codes in 15
+  minutes from everyone. Only someone who reads the account's mailbox gets
+  this far, and they can replace the password with it anyway, see Account.
+- **A password found right can have a code mailed again and again within
+  the address's limits.** A second challenge that ran out is replaced by a
+  new one when the same password is sent again, each mailing a code. The
+  limits are `challenge.issue`'s for the address, and the password
+  proof's five pickups for a session.
+- **Whether an email's account asks for a second proof is read when the
+  code is issued.** A code issued before `enable-two-factor` was written
+  signs in alone when it is answered within its three minutes.
 
 ## Account
+
+- **Reading the account's mailbox is enough to get in, second proof or
+  not.** `account.recover-password` replaces the password with a code
+  mailed to the address and signs that session in, without a second
+  proof: the address is the one the second proof's code would be mailed
+  to. So the email second proof protects against a password that leaked,
+  and not against a mailbox that was taken. A second proof that does not
+  go through the mailbox would change this.
+- **A stolen session can turn the second proof off.** It can replace the
+  password with `set-password`, which asks for no old one, and then give
+  the new one to `disable-two-factor`. Treat a stolen session as a stolen
+  account, as below.
+- **Someone who lost both the mailbox and every session cannot turn the
+  second proof off**, and nothing here does it for them.
+- **`twoFactor.enabled` is a Boolean in the account store's schema**,
+  the first there. That a store built from it keeps `false` is read from
+  the schema's handling and not run here; the generated steps of
+  `disable-two-factor` prove it at a build.
 
 - **Whoever holds a session on a username account can replace its
   password, without knowing the old one.** `set-password` acts on the

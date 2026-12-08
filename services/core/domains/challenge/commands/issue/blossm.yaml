@@ -186,10 +186,54 @@ testing:
       context: {}
       code: 202
 
+    # A challenge answered with a password, on a root its caller worked out,
+    # as `challenge.issue-factor` asks for the second proof of a sign-in that
+    # began with a code: 202, with that root and a token. No code is made,
+    # nothing is mailed and nothing is counted.
+    - options:
+        root: some-worked-out-root
+        method: password
+        upgrade:
+          account:
+            root: some-account-root
+            service: core
+            network: some.network
+      payload: {}
+      context: {}
+      response:
+        receipt:
+          challenge:
+            root: some-worked-out-root
+            service:
+            network:
+      tokens:
+        - network:
+          type: challenge
+          value:
+      code: 202
+    # The same root again: 202 with a token for the challenge that is there,
+    # and nothing written.
+    - options:
+        root: some-worked-out-root
+        method: password
+      payload: {}
+      context: {}
+      response:
+        receipt:
+          challenge:
+            root: some-worked-out-root
+            service:
+            network:
+      tokens:
+        - network:
+          type: challenge
+          value:
+      code: 202
+
     # A purpose this command has no mail for: 400, with nothing counted. What
     # a code is for is named by the command that calls this one, in
-    # `options.purpose`: a sign-in when none is named, `recover-password` or
-    # `add-email`.
+    # `options.purpose`: a sign-in when none is named, `recover-password`,
+    # `add-email` or `email-factor`.
     - options:
         purpose: some-purpose
       payload:

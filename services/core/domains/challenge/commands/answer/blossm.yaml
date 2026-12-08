@@ -18,9 +18,20 @@ events:
       - answer
 
 # The fields a payload may hold and the type of each. The command refuses a
-# payload that breaks this (409) before its handler runs.
+# payload that breaks this (409) before its handler runs. `optional` lets a
+# field be left out. Each is optional here because a challenge is answered
+# one of two ways, and the handler tells which from the challenge: an answer
+# of the other kind, or none, is a wrong one.
 payload:
-  code: string
+  # The code mailed for the challenge.
+  code:
+    type: string
+    optional: true
+  # The password of the account the challenge signs in to, for a challenge
+  # made as the second proof of a sign-in that began with a code.
+  password:
+    type: string
+    optional: true
 
 dependencies:
   "@blossm/errors": "*"
@@ -43,6 +54,8 @@ testing:
     ok:
       # A code that is a string of digits.
       - code: "123456"
+      # A password.
+      - password: some-password
     # Each of these is laid over the first good payload and must then fail
     # validation with 409. The first is also posted to the running command,
     # which must answer 409.
@@ -54,11 +67,16 @@ testing:
   # Each `payload`, with a made-up extra field added, goes through normalize.js
   # and must come out as `normalized`.
   normalize:
-    # A code is not changed.
+    # A code is not changed, and nothing is added that was not sent.
     - payload:
         code: "123456"
       normalized:
         code: "123456"
+    # Neither is a password.
+    - payload:
+        password: Some-Password
+      normalized:
+        password: Some-Password
 
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
@@ -84,7 +102,8 @@ testing:
     # each store. Signing in writes these for the account, its principal and
     # the principal's groups. The account store is also read, when its
     # numbered events are refused, to tell an email another account has from
-    # an account that changed.
+    # an account that changed, and for the hash of the password a challenge
+    # is answered with.
     - domain: account
       procedure: event-store
       service: core
@@ -96,6 +115,12 @@ testing:
     # list of admins to the account's principal.
     - domain: group
       procedure: event-store
+      service: core
+    # The real command that makes the challenge for a second proof, called
+    # once an answer whose account asks for one is stored as ended.
+    - domain: challenge
+      name: issue-factor
+      procedure: command
       service: core
 
   # Posts the build sends to the running command, in order and against the same
@@ -863,6 +888,228 @@ testing:
           network: some.network
         session:
           root: some-late-recovering-session-root
+          service: some-service
+          network: some.network
+      code: 204
+
+    # The right code for a challenge whose account asks for its password
+    # next: 202, with where the second challenge is, how it is answered and a
+    # token for answering it. No context and no access token: the session is
+    # given nothing yet, and the challenge cookie is not cleared but replaced.
+    - pre:
+        # A username account that asks for a second proof.
+        - domain: account
+          service: core
+          root: some-factor-account-root
+          action: register-username
+          payload:
+            username: some-factor-username
+            password: "#some-factor-password"
+            account:
+              root: some-factor-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-factor-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+        # Its setup, finished.
+        - domain: account
+          service: core
+          root: some-factor-account-root
+          action: complete
+          payload:
+            source: some-register-event-hash
+            outcome: registered
+        # Its second proof, turned on.
+        - domain: account
+          service: core
+          root: some-factor-account-root
+          action: enable-two-factor
+          payload:
+            twoFactor:
+              method: email
+              enabled: true
+        # A challenge with code 567890 for signing in to it, which asks for
+        # the password once the code is answered.
+        - domain: challenge
+          service: core
+          root: some-factor-root
+          action: issue
+          payload:
+            method: email
+            code: "#567890"
+            expires: 9999-12-31T00:00:00.000Z
+            required:
+              method: password
+            upgrade:
+              account:
+                root: some-factor-account-root
+                service: core
+                network: local.network
+              principal:
+                root: some-factor-principal-root
+                service: core
+                network: local.network
+            claims:
+              iss: some-iss
+              aud: some-aud
+              exp: 9999-12-31T00:00:00.000Z
+        # The session that answers.
+        - domain: session
+          service: core
+          root: some-factor-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      payload:
+        code: "567890"
+      context:
+        challenge:
+          root: some-factor-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-factor-session-root
+          service: some-service
+          network: some.network
+      response:
+        receipt:
+          challenge:
+            # Worked out from the session, the first challenge, its answer's
+            # number and the method.
+            root: 2bfa1edb-2653-4d03-8d94-e95e5c00861c
+            service:
+            network:
+        required:
+          method: password
+      tokens:
+        - network:
+          type: challenge
+          value:
+      code: 202
+    # A wrong password for that second challenge: 409, and one of its five
+    # wrong answers is used.
+    - payload:
+        password: some-wrong-password
+      context:
+        challenge:
+          root: 2bfa1edb-2653-4d03-8d94-e95e5c00861c
+          service: some-service
+          network: some.network
+        session:
+          root: some-factor-session-root
+          service: some-service
+          network: some.network
+      code: 409
+    # A code for it, which is answered with a password: 409, as a wrong
+    # answer.
+    - payload:
+        code: "567890"
+      context:
+        challenge:
+          root: 2bfa1edb-2653-4d03-8d94-e95e5c00861c
+          service: some-service
+          network: some.network
+        session:
+          root: some-factor-session-root
+          service: some-service
+          network: some.network
+      code: 409
+    # The account's password: 202, and now the body has a context and an
+    # access token, and the challenge cookie is cleared.
+    - payload:
+        password: some-factor-password
+      context:
+        challenge:
+          root: 2bfa1edb-2653-4d03-8d94-e95e5c00861c
+          service: some-service
+          network: some.network
+        session:
+          root: some-factor-session-root
+          service: some-service
+          network: some.network
+      response:
+        context:
+      tokens:
+        - network:
+          type: access
+          value:
+      revoke:
+        - type: challenge
+          network:
+      code: 202
+    # The first challenge's code again, as from a caller that never got its
+    # answer: 202 with the same second challenge, picked up, and a token for
+    # it.
+    - payload:
+        code: "567890"
+      context:
+        challenge:
+          root: some-factor-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-factor-session-root
+          service: some-service
+          network: some.network
+      response:
+        receipt:
+          challenge:
+            root: 2bfa1edb-2653-4d03-8d94-e95e5c00861c
+            service:
+            network:
+        required:
+          method: password
+      tokens:
+        - network:
+          type: challenge
+          value:
+      code: 202
+    # A saved `answer` whose challenge asks for a second proof: 204. Nothing
+    # it carried is written and the session is given nothing: the answer is
+    # stored as ended (`next-factor`), and a notice makes no challenge.
+    - event:
+        action: answer
+        domain: challenge
+        service: core
+      root: some-pushed-factor-root
+      payload:
+        answered: "2020-01-03T00:02:13.000Z"
+        answerNumber: 0
+        required:
+          method: password
+        events:
+          - domain: principal
+            service: core
+            action: add-roles
+            root: some-factor-principal-root
+            payload:
+              roles:
+                - id: some-role
+                  subject:
+                    root: some-factor-account-root
+                    domain: account
+                    service: core
+                    network: some.network
+        upgrade:
+          account:
+            root: some-factor-account-root
+            service: core
+            network: local.network
+          principal:
+            root: some-factor-principal-root
+            service: core
+            network: local.network
+      context:
+        challenge:
+          root: some-pushed-factor-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-factor-session-root
           service: some-service
           network: some.network
       code: 204
