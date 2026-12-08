@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import * as chai from "chai";
 import chaiDateTime from "chai-datetime";
 import sinonChai from "sinon-chai";
@@ -1006,7 +1007,8 @@ describe("Command handler unit tests", () => {
 
       const result = await main({
         payload: { username, password: "some-password" },
-        context,
+        // A session with no principal of its own: nothing is read.
+        context: {},
         commandFn,
         queryAggregatesFn,
       });
@@ -1025,13 +1027,113 @@ describe("Command handler unit tests", () => {
       expect(queryAggregatesFn).to.not.have.been.called;
     });
 
+    describe("from a session with a principal of its own", () => {
+      // The root `account.register` gives the account of `some-username`.
+      const usernameRoot = "898cb85a-2ec5-4b46-9ed2-969b1d4a58c1";
+      const registered = {
+        ...account,
+        root: usernameRoot,
+        state: { ...account.state, outcome: "registered" },
+      };
+      const answer = { body: { _tokens, receipt: {}, context: {} }, statusCode: 202 };
+      // What the password command is sent when the stores hold these.
+      const sent = async (stores = {}) => {
+        const { found, own } = {
+          found: registered,
+          own: sessionPrincipalAggregate,
+          ...stores,
+        };
+        const aggregateFn = fake(async (root, { domain }) =>
+          domain == "account"
+            ? found
+            : root == contextPrincipalRoot
+            ? own
+            : principalAggregate
+        );
+        const commandFn = fake.resolves(answer);
+        await main({
+          payload: { username, password: "some-password" },
+          context,
+          commandFn,
+          aggregateFn,
+        });
+        return { command: commandFn.firstCall.args[0], aggregateFn };
+      };
+
+      it("passes on the merge an email sign-in to the same account would carry", async () => {
+        const { command, aggregateFn } = await sent();
+
+        // The email form, with the same account and principals.
+        replace(deps, "secret", fake.returns(hmacSecret));
+        replace(deps, "hmacCreate", fake.returns(hmacEmail));
+        const byEmail = fake.returns({
+          body: { _tokens, receipt: { challenge } },
+          statusCode,
+        });
+        await main({
+          payload,
+          context,
+          commandFn: byEmail,
+          aggregateFn: stub()
+            .onFirstCall()
+            .returns(sessionPrincipalAggregate)
+            .onSecondCall()
+            .returns(principalAggregate),
+          queryAggregatesFn: fake.returns([registered]),
+        });
+        const { events } = byEmail.firstCall.args[0].options;
+
+        assert.equal(events.length, 2);
+        assert.deepEqual(command, {
+          name: "password",
+          domain: "challenge",
+          payload: { username, password: "some-password" },
+          options: { events },
+        });
+        // The account is read on the root worked out from the username.
+        assert.deepEqual(aggregateFn.firstCall.args, [
+          usernameRoot,
+          { domain: "account", notFoundThrows: false },
+        ]);
+      });
+
+      for (const [name, stores] of Object.entries({
+        "a username nobody has": { found: undefined },
+        "an account whose setup has not finished": {
+          found: { ...registered, state: account.state },
+        },
+        "the account whose principal the session already has": {
+          found: {
+            ...registered,
+            state: { ...registered.state, principal: context.principal },
+          },
+        },
+        "a session whose principal is already some account's": {
+          own: {
+            ...sessionPrincipalAggregate,
+            state: { ...sessionPrincipalAggregate.state, subject: {} },
+          },
+        },
+        "a session whose principal is not found": { own: undefined },
+      }))
+        it(`passes on no events for ${name}, and refuses nothing itself`, async () => {
+          const { command } = await sent(stores);
+
+          assert.deepEqual(command, {
+            name: "password",
+            domain: "challenge",
+            payload: { username, password: "some-password" },
+          });
+        });
+    });
+
     it("passes the password command's refusal on as it is", async () => {
       const wrong = new Error("This username or password is wrong.");
       let error;
       try {
         await main({
           payload: { username, password: "some-wrong-password" },
-          context,
+          context: {},
           commandFn: fake.rejects(wrong),
         });
       } catch (e) {

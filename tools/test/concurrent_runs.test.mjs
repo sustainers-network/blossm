@@ -35,6 +35,7 @@ const start = async () => {
     commands: [
       `${core}/session/commands/upgrade`,
       `${core}/session/commands/access`,
+      `${core}/session/commands/save`,
       `${core}/scene/commands/register`,
       `${core}/scene/commands/delete`,
       `${core}/challenge/commands/answer`,
@@ -1208,4 +1209,114 @@ test("a session that ended before its code was answered: the answer ends, is ref
     "pickup",
   ]);
   assert.deepEqual(actions(r, "core.session"), ["start", "terminate"]);
+});
+
+// A visitor who registered a scene, and so holds roles on a principal of
+// their own, then signs in with a username and password through
+// `session.save`, which works out the merge.
+const visitorWithScene = async (r) => {
+  await registered(r);
+  // A registered account's principal has its first role.
+  await r.store("core.principal").seed([
+    {
+      root: principal.root,
+      action: "add-roles",
+      payload: { roles: [{ id: "AccountAdmin", subject: usernameAccount }] },
+    },
+  ]);
+  const {
+    body: { context: visitor },
+  } = await registerScene(r);
+  await r.settled();
+  return visitor;
+};
+const saveWithPassword = (r, from) =>
+  r.request("save.session.core", {
+    payload: { username: "some-username", password: "some-password" },
+    context: from,
+    claims,
+  });
+const rolesOf = async (r, root) =>
+  ((await r.store("core.principal").aggregate(root)).state.roles || []).map(
+    ({ id }) => id
+  );
+
+test("session.save with a password, from a session that registered a scene: the request and the notice hand its roles to the account's principal once, then give the session the account", async () => {
+  const r = await start();
+  const visitor = await visitorWithScene(r);
+  const held = await rolesOf(r, visitor.principal.root);
+  assert(held.length);
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const reply = await saveWithPassword(r, visitor);
+  const notices = await r.settled();
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, signedIn);
+  // Nothing is left for a notice to try again.
+  assert.deepEqual(
+    statuses(notices),
+    notices.map(() => 204)
+  );
+  assert.deepEqual(await rolesOf(r, visitor.principal.root), []);
+  assert.deepEqual(await rolesOf(r, principal.root), ["AccountAdmin", ...held]);
+  // The scene's group lists the account's principal where the visitor's was.
+  assert.deepEqual(actions(r, "core.group").slice(-1), ["replace-admins"]);
+  assert.deepEqual(proofActions(r), ["authenticate", "complete"]);
+  assert.deepEqual(
+    actions(r, "core.principal").slice(-2),
+    ["add-roles", "remove-roles"]
+  );
+  assert.deepEqual(actions(r, "core.session"), [
+    "start",
+    "start",
+    "upgrade",
+    "upgrade",
+  ]);
+});
+
+test("session.save with a password, when the session's principal changes after the merge was worked out: nothing is handed over or given, and the same password then signs in with the merge worked out anew", async () => {
+  const r = await start();
+  const visitor = await visitorWithScene(r);
+  const principals = r.store("core.principal");
+  // Another role lands on the visitor's principal before the merge is written.
+  principals.before.transaction = async () => {
+    delete principals.before.transaction;
+    await principals.seed([
+      {
+        root: visitor.principal.root,
+        action: "add-roles",
+        payload: { roles: [{ id: "SomeLaterRole", subject: usernameAccount }] },
+      },
+    ]);
+  };
+
+  const stale = await saveWithPassword(r, visitor);
+  const notices = await r.settled();
+
+  assert.equal(stale.statusCode, 409);
+  assert.deepEqual(stale.error.toJSON().info, { reason: "stale-merge" });
+  // Nothing is left for a notice to try again.
+  assert.deepEqual(
+    statuses(notices),
+    notices.map(() => 204)
+  );
+  assert.deepEqual(await rolesOf(r, principal.root), ["AccountAdmin"]);
+  assert.equal((await rolesOf(r, visitor.principal.root)).includes("SomeLaterRole"), true);
+  assert.deepEqual(actions(r, "core.session"), ["start", "start", "upgrade"]);
+
+  const reply = await saveWithPassword(r, visitor);
+  await r.settled();
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, signedIn);
+  assert.deepEqual(await rolesOf(r, visitor.principal.root), []);
+  assert.equal((await rolesOf(r, principal.root)).includes("SomeLaterRole"), true);
+  assert.deepEqual(proofActions(r), [
+    "authenticate",
+    "complete",
+    "pickup",
+    "authenticate",
+    "complete",
+  ]);
 });

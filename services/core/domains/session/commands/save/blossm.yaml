@@ -89,7 +89,7 @@ testing:
       procedure: event-store
       service: core
     # The account store, searched for an account with the email and written to
-    # for a new one.
+    # for a new one, and read for the account a username has.
     - domain: account
       procedure: event-store
       service: core
@@ -428,6 +428,78 @@ testing:
             service: core
             network: local.network
         context:
+      tokens:
+        - network:
+          type: access
+          value:
+      code: 202
+
+    # The same username and password from a session that holds a role on a
+    # principal of its own: 202. The role is handed to the account's
+    # principal, by events worked out here and written by the password
+    # command once the password is found right, and the session goes on as
+    # the account's principal.
+    - pre:
+        # The session that signs in.
+        - domain: session
+          service: core
+          root: some-visiting-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+        # Its own principal, with a role.
+        - domain: principal
+          service: core
+          root: some-visiting-principal-root
+          action: add-roles
+          payload:
+            roles:
+              - id: some-visiting-role
+                subject:
+                  root: some-visited-root
+                  domain: some-domain
+                  service: some-service
+                  network: some.network
+        # The account's principal, with the role its registration gave it.
+        - domain: principal
+          service: core
+          root: some-username-principal-root
+          action: add-roles
+          payload:
+            roles:
+              - id: AccountAdmin
+                subject:
+                  root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+                  domain: account
+                  service: core
+                  network: local.network
+      payload:
+        username: some-username
+        password: some-password
+      context:
+        network: some.network
+        session:
+          root: some-visiting-session-root
+          service: some-session-service
+          network: some.session-network
+        principal:
+          root: some-visiting-principal-root
+          service: core
+          network: local.network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      response:
+        receipt:
+          account:
+            root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+            service: core
+            network: local.network
+        context:
+          principal:
+            root: some-username-principal-root
       tokens:
         - network:
           type: access

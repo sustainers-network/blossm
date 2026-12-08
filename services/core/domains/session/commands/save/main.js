@@ -81,6 +81,65 @@ const getEventsForPermissionsMerge = async ({
   };
 };
 
+// The root a username's account has, as `account.register` works it out: a
+// copy, since a command's build holds only its own files. Shaped as a version
+// 4 UUID, which is what a root is checked to be.
+const usernameAccountRoot = (username) => {
+  const hash = deps
+    .createHash("sha256")
+    .update(JSON.stringify(["account.identity", "username", username]))
+    .digest();
+  hash[6] = (hash[6] & 0x0f) | 0x40;
+  hash[8] = (hash[8] & 0x3f) | 0x80;
+  const hex = hash.subarray(0, 16).toString("hex");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
+};
+
+// The events that hand the roles of the session's own principal to the
+// principal of a username's account, the same merge an email sign-in
+// carries, or none. Worked out before the password is compared, by reading
+// only, and nothing here refuses: whatever is wrong with the username or
+// the password is for `challenge.password` to say, in its one way.
+const getEventsForUsernameMerge = async ({ username, context, aggregateFn }) => {
+  // A session with no principal has nothing to hand over.
+  if (!context.principal) return;
+
+  const account = await aggregateFn(usernameAccountRoot(username), {
+    domain: "account",
+    notFoundThrows: false,
+  });
+  // Nor has it anyone to hand it to: no account, or one whose setup has not
+  // given its principal a first role yet.
+  if (account?.state.outcome != "registered") return;
+  // The session's principal is the account's already.
+  if (account.state.principal.root == context.principal.root) return;
+
+  const sessionPrincipalAggregate = await aggregateFn(context.principal.root, {
+    domain: "principal",
+    service: context.principal.service,
+    network: context.principal.network,
+    notFoundThrows: false,
+  });
+  // A principal that is some account's keeps its roles: they are that
+  // account's, not the session's own.
+  if (!sessionPrincipalAggregate || sessionPrincipalAggregate.state.subject)
+    return;
+
+  const { events } = await getEventsForPermissionsMerge({
+    principal: account.state.principal,
+    accountRoot: account.root,
+    sessionPrincipalAggregate,
+    aggregateFn,
+  });
+  return events;
+};
+
 const getEventsForAccountRegistering = async ({
   context,
   payload,
@@ -187,8 +246,15 @@ export default async ({
     );
 
   // The command that owns passwords does all of a password sign-in, and what
-  // it answers is passed on as it is. The caller's address goes with the call.
+  // it answers is passed on as it is. The caller's address goes with the call,
+  // and so do the events of a merge, which it writes once the password is
+  // found right and before the session is given the account.
   if (sent(username)) {
+    const events = await getEventsForUsernameMerge({
+      username,
+      context,
+      aggregateFn,
+    });
     const {
       body: { _tokens, receipt, context: signedIn },
       statusCode,
@@ -196,6 +262,7 @@ export default async ({
       name: "password",
       domain: "challenge",
       payload: { username, password },
+      ...(events?.length && { options: { events } }),
     });
     return {
       response: { receipt, context: signedIn },
