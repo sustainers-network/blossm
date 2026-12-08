@@ -18,6 +18,15 @@ const MAX_REQUESTS = 5;
 const MAX_EMAIL_REQUESTS = 20;
 const REQUEST_WINDOW = 15 * SECONDS_IN_MINUTE * 1000;
 
+// What is mailed with a code: the subject, and the line that says what the
+// code is for.
+const mails = {
+  "sign-in": ({ code, network }) => ({
+    subject: `Your sign-in code for ${network}`,
+    line: `${code} is your code to sign in to ${network}.`,
+  }),
+};
+
 // The part of an address that says who is calling. A host on IPv6 is usually
 // handed a whole /64, so it has no end of addresses: its first four groups are
 // what stay the same.
@@ -180,6 +189,7 @@ export default async ({
 
   // Create a challenge code.
   const code = deps.randomIntOfLength(CODE_LENGTH);
+  const { subject, line } = mails["sign-in"]({ code, network });
 
   // The mail is not sent here. What to send is saved in the challenge, readable
   // only with the `email/address` key, and the email command sends it because
@@ -195,9 +205,9 @@ export default async ({
       message: JSON.stringify({
         from: "authenticator",
         to: payload.email,
-        subject: `Your sign-in code for ${network}`,
+        subject,
         message: [
-          `${code} is your code to sign in to ${network}.`,
+          line,
           // Why mail from Blossm is about a network that isn't Blossm's own.
           ...(network != process.env.NETWORK
             ? [`${network} uses Blossm for sign-in.`]
