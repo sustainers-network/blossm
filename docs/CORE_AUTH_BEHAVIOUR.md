@@ -800,6 +800,63 @@ the caller sees for such an error is unknown.
   deployment since this changed.
 - Risks: `services/core/RISKS.md` (Account)
 
+### C.core.account.add-email
+
+- Procedure: `services/core/domains/account/commands/add-email`
+- Route: `services/core/domains/account/command_gateway#add-email`
+- Caller: a session signed in to an account. `strict`, `privileges: none`,
+  needs `account` in the token. The account is the token's.
+- Input: `email` (an email, lowercased).
+- Preconditions: in this order. The account has a username, or 400 with
+  `reason: no-username`: an account registered with an email is that
+  email's already. Its setup has finished, or 409 with
+  `reason: registering`. It has no other email, or 409 with
+  `reason: account-has-email`: an account keeps the address it has, and one
+  that has an address is told nothing about another. No other account has
+  the address, by registration or by a claim, or 409 with
+  `reason: email-unavailable` and "This email isn't available.", never with
+  the address. Then those of `challenge.issue`.
+- Result: 204 with nothing mailed when the address is the account's
+  already. Otherwise the status of `challenge.issue`, 202. Body:
+  `receipt.challenge` and nothing else. Cookie `challenge`. Nothing about the
+  account or the address is written until the code is answered, and until
+  then the address is nobody's: asking again issues another challenge.
+  Answering the code is answered 202 by `challenge.answer`, with the
+  `challenge` cookie cleared and no token, since the session has the
+  account already.
+- Events: none of its own. It works out the two events the challenge
+  carries, for one step in core.account: `claim-email` on a root worked out
+  from the address's HMAC (SHA-256 of `account.identity`, `email` and the
+  HMAC, shaped as a uuid), numbered 0, with the HMAC and the account's
+  reference, and `set-email` on the account's root, numbered as its next
+  event from when it was read, with the address encrypted with the
+  `email/address` key and the claim's reference. The address is in neither
+  as it was sent.
+- Timing: calls `challenge.issue` and waits for it. See that row.
+- Idempotency: none before the code is answered: each call issues another
+  challenge and counts against the email's limits. After it, 204.
+- Concurrency: two accounts that are each mailed a code for one address
+  and answer both: the claim's number is taken once, the other answer's
+  step is refused whole, so neither of its events is written, and it ends
+  as `identity-taken`. Two addresses answered for one account: the
+  account's number is taken once, the other answer's step is refused
+  whole, its address stays free, and it ends as `stale-account`. So does an
+  answer that comes after the account's password was replaced. See
+  `challenge.answer`. Each is run at one moment in
+  `tools/test/concurrent_runs.test.mjs`.
+- Failure: a failure reading the secret, the account or KMS is thrown before
+  any challenge. Whatever `challenge.issue` refuses is passed on.
+- Tests: `services/core/domains/account/commands/add-email/test/unit/main.js`,
+  `services/core/domains/account/commands/add-email/blossm.yaml`,
+  `tools/e2e/scenarios/10_username.mjs`
+- Assumed: the generated steps against real stores and commands, which only
+  a build runs. An answered code is in `challenge.answer`'s generated steps
+  and the tools test, not in a generated step here: a step cannot know the
+  code. That an address with an account and one without take the same time
+  to refuse or accept. The e2e scenario has not been run against a
+  deployment.
+- Risks: `services/core/RISKS.md` (Account, Challenge)
+
 ### S.core.account
 
 - Procedure: `services/core/domains/account/event_store`
