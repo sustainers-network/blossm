@@ -163,6 +163,15 @@ describe("Command handler unit tests", () => {
       text: message,
     });
   });
+  it("sends under its own network's name for a challenge whose context has none", async () => {
+    const { sendMail } = stub();
+
+    await main({ operation, context: {} });
+
+    expect(sendMail.firstCall.args[0].from).to.equal(
+      `"some-network" <${from}@blossm.network>`
+    );
+  });
   it("sends nothing for a request, which names no saved issue event", async () => {
     const { decrypt, sendMail } = stub();
 

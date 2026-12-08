@@ -4,6 +4,7 @@ import {
 } from "@blossm/duration-consts";
 
 import { isIP, isIPv6 } from "node:net";
+import { domainToASCII } from "node:url";
 
 import deps from "./deps.js";
 
@@ -147,6 +148,16 @@ export default async ({
   queryAggregatesFn,
   generateRootFn,
 }) => {
+  // The network the person is signing in to: the signed context's, never the
+  // payload's. The mail names it and is sent under its name, so it has to be a
+  // domain as a browser would write it. Anything else, a quote say, could
+  // change who the mail says it is from.
+  const network = context.network || process.env.NETWORK;
+  if (deps.domain(network, { fn: (domain) => domainToASCII(domain) == domain }))
+    throw deps.badRequestError.message(
+      "The session's network has to be a domain."
+    );
+
   // Get the hmac encrypted email.
   const hmacEmail = await deps.hmacCreate({
     secret: await deps.secret("email-hmac-key"),
@@ -231,8 +242,15 @@ export default async ({
       message: JSON.stringify({
         from: "authenticator",
         to: payload.email,
-        subject: "Auth code",
-        message: `${code} is your verification code.`,
+        subject: `Your sign-in code for ${network}`,
+        message: [
+          `${code} is your code to sign in to ${network}.`,
+          // Why mail from Blossm is about a network that isn't Blossm's own.
+          ...(network != process.env.NETWORK
+            ? [`${network} uses Blossm for sign-in.`]
+            : []),
+          "If you didn't ask for this code, ignore this email and don't share the code.",
+        ].join("\n\n"),
       }),
       key: "address",
       ring: "email",
@@ -273,7 +291,7 @@ export default async ({
     // Send the token to the requester so they can access the answer command.
     tokens: [
       {
-        network: context.network || process.env.NETWORK,
+        network,
         type: "challenge",
         value: token,
       },

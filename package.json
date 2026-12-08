@@ -16,6 +16,7 @@
   "engines": {
     "node": ">=24.22.1"
   },
+  "packageManager": "yarn@1.22.22+sha1.ac34549e6aa8e7ead463a7407e1c7390f61a6610",
   "scripts": {
     "precommit": "lint-staged",
     "format": "eslint --fix .",
