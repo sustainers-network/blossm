@@ -64,12 +64,22 @@ const complete = async ({
 
   // Writes the session's new principal and account. It signs nothing.
   if (upgrade)
-    await commandFn({
-      domain: "session",
-      name: "upgrade",
-      payload: upgrade,
-      step: "session-upgrade",
-    });
+    try {
+      await commandFn({
+        domain: "session",
+        name: "upgrade",
+        payload: upgrade,
+        step: "session-upgrade",
+      });
+    } catch (error) {
+      // The session was given another account after the challenge was
+      // issued, and keeps it. That will not change, so it is recorded as how
+      // this answer ended and not tried forever. What the challenge carried
+      // is written by now: an account registered by it is whole, and is
+      // signed in to from another session.
+      if (error.publicInfo?.reason != "session-has-account") throw error;
+      return done("session-has-account");
+    }
 
   const { principal, account } = upgrade || {};
   return done("completed", {
@@ -121,6 +131,14 @@ export default async ({
             "This sign-in is out of date. Ask for a new code.",
             {
               info: { reason: "stale-merge" },
+            }
+          );
+
+        if (outcome == "session-has-account")
+          throw deps.conflictError.message(
+            "This session already has an account.",
+            {
+              info: { reason: "session-has-account" },
             }
           );
 

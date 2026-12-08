@@ -489,6 +489,51 @@ testing:
           service: some-session-service
           network: some.session-network
       code: 204
+    # The same for a session that was given another account since: 204 all
+    # the same, with the account finished and the session left as it is.
+    - pre:
+        # The session the account was registered from.
+        - domain: session
+          service: core
+          root: some-taken-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+        # It is given another account.
+        - domain: session
+          service: core
+          root: some-taken-session-root
+          action: upgrade
+          payload:
+            account:
+              root: some-other-account-root
+              service: core
+              network: some.network
+      event:
+        action: register-username
+        domain: account
+        service: core
+      root: some-taken-account-root
+      payload:
+        username: some-taken-username
+        password: some-password-hash
+        account:
+          root: some-taken-account-root
+          service: core
+          network: some.network
+        principal:
+          root: some-taken-principal-root
+          service: core
+          network: some.network
+        initiator: some-session-hash
+      context:
+        network: some.network
+        session:
+          root: some-taken-session-root
+          service: some-session-service
+          network: some.session-network
+      code: 204
 
 #don't change
 procedure: command

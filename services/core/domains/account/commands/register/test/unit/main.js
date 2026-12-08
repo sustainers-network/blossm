@@ -327,12 +327,14 @@ describe("Command handler unit tests", () => {
 
     // Stores that number each root's events and keep a step once, the session
     // commands as seams, and the order things happen in. `fail` names what
-    // fails while it is set, and `ended` holds the sessions that have ended.
+    // fails while it is set, `ended` holds the sessions that have ended, and
+    // `taken` those that were given another account.
     const runtime = ({ push } = {}) => {
       const stores = new Map();
       const kept = new Map();
       const upgrades = new Map();
       const ended = new Set();
+      const taken = new Set();
       const order = [];
       const signed = [];
       const fail = {};
@@ -423,6 +425,11 @@ describe("Command handler unit tests", () => {
           expect(command.domain).to.equal("session");
           if (command.name == "upgrade") {
             if (fail.step == "session-upgrade") throw fail.error;
+            if (taken.has(set.context.session.root))
+              throw Object.assign(
+                new Error("This session already has an account."),
+                { statusCode: 409, publicInfo: { reason: "session-has-account" } }
+              );
             if (ended.has(set.context.session.root)) throw terminated();
             if (!upgrades.has(set.idempotency)) {
               upgrades.set(set.idempotency, command.payload);
@@ -433,6 +440,10 @@ describe("Command handler unit tests", () => {
           expect(command.name).to.equal("access");
           if (fail.step == "access") throw fail.error;
           if (ended.has(command.context.session.root)) throw terminated();
+          if (taken.has(command.context.session.root))
+            throw Object.assign(new Error("This context isn't the session's."), {
+              statusCode: 403,
+            });
           order.push("access");
           signed.push({
             context: command.context,
@@ -511,6 +522,7 @@ describe("Command handler unit tests", () => {
         signed,
         fail,
         ended,
+        taken,
         events,
         kept,
         upgrades,
@@ -983,6 +995,29 @@ describe("Command handler unit tests", () => {
       expect((await thrownBy(() => r.request())).statusCode).to.equal(400);
       expect((await thrownBy(() => r.request(other))).statusCode).to.equal(409);
       expect(r.signed).to.deep.equal([]);
+    });
+    it("finishes the account of a session that was given another account before its upgrade, and signs it nothing", async () => {
+      const r = runtime();
+      r.taken.add(session.root);
+
+      // The session's own stored account is not this one, so `session.access`
+      // refuses it, the first time and when it asks again.
+      for (const _ of [1, 2])
+        expect((await thrownBy(() => r.request())).statusCode).to.equal(403);
+
+      expect(r.order).to.deep.equal([
+        "register-username",
+        "principal-setup",
+        "complete",
+      ]);
+      const [completion] = r.kept.get(`${r.register().hash} complete`);
+      expect(completion.payload.outcome).to.equal("registered");
+      expect(r.upgrades.size).to.equal(0);
+      expect(r.signed).to.deep.equal([]);
+      // The notice finds the work done.
+      expect(await r.runEvent({ rule, event: r.register() })).to.deep.equal(
+        completion
+      );
     });
     it("leaves an upgrade that fails for any other reason to be tried again, a 400 with no reason too", async () => {
       for (const statusCode of [500, 400]) {

@@ -1,5 +1,5 @@
 import { string as stringDate, moment } from "@blossm/datetime";
-import { invalidArgument } from "@blossm/errors";
+import { conflict, invalidArgument } from "@blossm/errors";
 import { hash, compare } from "@blossm/crypt";
 
 export default {
@@ -7,5 +7,6 @@ export default {
     moment,
     hash,
     compare,
+    conflictError: conflict,
     invalidArgumentError: invalidArgument
 }
