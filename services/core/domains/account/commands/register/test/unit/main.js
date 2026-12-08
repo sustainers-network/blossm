@@ -36,6 +36,9 @@ process.env.DOMAIN = "account";
 process.env.SERVICE = service;
 process.env.NETWORK = network;
 
+const uuid =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 const thrownBy = async (fn) => {
   try {
     await fn();
@@ -62,8 +65,9 @@ describe("Command handler unit tests", () => {
     });
 
     const [written] = logEventsFn.firstCall.args;
-    const [{ payload: { password: hash, initiator } }] = written;
+    const [{ payload: { password: hash, initiator } }, claim] = written;
     expect(thenFn).to.be.a("function");
+    // The account and the session's claim on it, in one write to one store.
     expect(logEventsFn).to.have.been.calledOnceWith([
       {
         action: "register-username",
@@ -77,7 +81,14 @@ describe("Command handler unit tests", () => {
         },
         correctNumber: 0,
       },
+      {
+        action: "claim-session",
+        root: claim.root,
+        payload: { account },
+        correctNumber: 0,
+      },
     ]);
+    expect(claim.root).to.match(uuid).and.to.not.equal(root);
     // The work for the stored event is run before the answer.
     expect(result).to.deep.equal({
       afterCommit: { rule, event: { root, number: 0 } },
@@ -103,9 +114,7 @@ describe("Command handler unit tests", () => {
       ).afterCommit.event.root;
 
     expect(await accountRoot(username)).to.equal(root);
-    expect(root).to.match(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-    );
+    expect(root).to.match(uuid);
     // Whoever asks, from whichever session.
     expect(
       await accountRoot(username, {
@@ -113,6 +122,28 @@ describe("Command handler unit tests", () => {
       })
     ).to.equal(root);
     expect(await accountRoot("some_user-2")).to.not.equal(root);
+  });
+  it("should give a session the same claim root for every username, and another session another", async () => {
+    replace(deps, "hash", fake.resolves("some-hash"));
+    const claimRoot = async (sent, sentContext = context) => {
+      const logEventsFn = fake.resolves();
+      await main({
+        payload: { username: sent, password },
+        context: sentContext,
+        aggregateFn: async () => undefined,
+        logEventsFn,
+      });
+      return logEventsFn.firstCall.args[0][1].root;
+    };
+
+    const claim = await claimRoot(username);
+    expect(await claimRoot("some_user-2")).to.equal(claim);
+    for (const field of ["root", "service", "network"])
+      expect(
+        await claimRoot(username, {
+          session: { ...session, [field]: "some-other" },
+        })
+      ).to.not.equal(claim);
   });
   it("should lowercase the username and leave the password as it is", () => {
     expect(
@@ -544,8 +575,52 @@ describe("Command handler unit tests", () => {
 
       const error = await thrownBy(() => r.request({ ...context, principal }));
 
-      expect(error.statusCode).to.equal(400);
+      expect(error.statusCode).to.equal(409);
+      expect(error.toJSON().info.reason).to.equal("session-has-account");
       expect(r.events("core.account")).to.deep.equal([]);
+    });
+    it("refuses a second username to a session that made an account, whatever its token says, and keeps nothing of it", async () => {
+      const r = runtime();
+      await r.request();
+      const before = await r.counts();
+      const hashFake = fake.resolves("some-hash");
+      replace(deps, "hash", hashFake);
+
+      // The token it had before, which names no account and no principal.
+      const error = await thrownBy(() =>
+        r.request(context, { username: "some_user-2", password })
+      );
+
+      expect(error.statusCode).to.equal(409);
+      expect(error.toJSON().info.reason).to.equal("session-has-account");
+      expect(error.message).to.not.include("some_user-2");
+      expect(hashFake).to.not.have.been.called;
+      expect(await r.counts()).to.deep.equal(before);
+      // The username it asked for is still free.
+      expect((await r.request(other, { username: "some_user-2", password })).status)
+        .to.equal(202);
+    });
+    it("gives one account to a session that asks for two usernames at the same moment, and keeps nothing of the other", async () => {
+      const r = runtime();
+
+      const results = await Promise.allSettled([
+        r.request(),
+        r.request(context, { username: "some_user-2", password }),
+      ]);
+
+      expect(results.map((result) => result.status).sort()).to.deep.equal([
+        "fulfilled",
+        "rejected",
+      ]);
+      const { reason } = results.find((result) => result.status == "rejected");
+      expect(reason.statusCode).to.equal(409);
+      expect(reason.toJSON().info.reason).to.equal("session-has-account");
+      // One account and one claim: both events of the loser were refused
+      // together.
+      expect(
+        r.events("core.account").map((e) => e.headers.action)
+      ).to.deep.equal(["register-username", "claim-session", "complete"]);
+      expect(r.upgrades.size).to.equal(1);
     });
     for (const step of [...steps, "access"]) {
       it(`answers nothing when ${step} fails, and the session that registered then gets the account and its token`, async () => {

@@ -177,6 +177,22 @@ testing:
           type: access
           value:
       code: 202
+    # The same session asks for another username with the token it had before:
+    # 409. A session makes one account.
+    - payload:
+        username: yet-another-username
+        password: some-password
+      context:
+        network: some.network
+        session:
+          root: some-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      code: 409
     # Another session asks for the same username, written in capitals: 409.
     - pre:
         # The other session.
@@ -246,7 +262,7 @@ testing:
         aud: some-aud
         exp: 9999-12-31T00:00:00.000Z
       code: 400
-    # A session whose principal is already an account's: 400.
+    # A session whose principal is already an account's: 409.
     - pre:
         # A principal with a subject.
         - domain: principal
@@ -277,7 +293,7 @@ testing:
         iss: some-iss
         aud: some-aud
         exp: 9999-12-31T00:00:00.000Z
-      code: 400
+      code: 409
     # A session that has a principal with no subject registers a username: 202,
     # and the account's principal is the session's.
     - pre:

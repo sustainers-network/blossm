@@ -20,12 +20,11 @@ const reserved = [
 const digest = (parts) =>
   deps.createHash("sha256").update(JSON.stringify(parts)).digest();
 
-// A username has one account. The account's root is worked out from the
-// username, so a second registration lands on the same root, where the store
-// refuses it. Shaped as a version 4 UUID, which is what a root is checked to
-// be.
-const rootFor = (username) => {
-  const hash = digest(["account.identity", "username", username]);
+// A root worked out from what it is the root of, so a second write of the
+// same thing lands on the same root, where the store refuses it. Shaped as a
+// version 4 UUID, which is what a root is checked to be.
+const rootFor = (parts) => {
+  const hash = digest(parts);
   hash[6] = (hash[6] & 0x0f) | 0x40;
   hash[8] = (hash[8] & 0x3f) | 0x80;
   const hex = hash.subarray(0, 16).toString("hex");
@@ -46,6 +45,11 @@ const hashOf = ({ root, service, network }) =>
 const unavailable = () =>
   deps.conflictError.message("This username isn't available.", {
     info: { reason: "username-unavailable" },
+  });
+
+const hasAccount = () =>
+  deps.conflictError.message("This session already has an account.", {
+    info: { reason: "session-has-account" },
   });
 
 // Run because an account's `register-username` event was saved: by the request
@@ -140,8 +144,11 @@ export default async ({
 
   if (reserved.includes(username)) throw unavailable();
 
-  const accountRoot = rootFor(username);
+  // A username has one account, and a session makes one account. Each is a
+  // root of its own, worked out from the username and from the session.
   const initiator = hashOf(context.session);
+  const accountRoot = rootFor(["account.identity", "username", username]);
+  const claimRoot = rootFor(["account.identity", "session", initiator]);
 
   // What a registered account is answered with, the first time and every time
   // it is asked for again. It runs once the work above is stored as done,
@@ -174,30 +181,39 @@ export default async ({
     thenFn,
   };
 
-  // Registering again is answered with the account that is there, to the
-  // session it was registered from, which may never have got the token that
-  // names it. The password is not asked about: the session is the proof.
-  // Anyone else is told the username is taken.
-  const pickUp = ({ state }) => {
-    if (state.initiator != initiator) throw unavailable();
-    return registered;
+  // What is there already for this username and this session. Registering
+  // again is answered with the account that is there, to the session it was
+  // registered from, which may never have got the token that names it. The
+  // password is not asked about: the session is the proof. Anyone else is
+  // told the username is taken. A session that made an account under another
+  // username is refused, whatever its token says of it. Answers nothing when
+  // both are free.
+  const standing = async () => {
+    const [account, claim] = await Promise.all(
+      [accountRoot, claimRoot].map((root) =>
+        aggregateFn(root, { notFoundThrows: false })
+      )
+    );
+    if (account) {
+      if (account.state.initiator != initiator) throw unavailable();
+      return registered;
+    }
+    if (claim) throw hasAccount();
   };
 
-  const existing = await aggregateFn(accountRoot, { notFoundThrows: false });
-  if (existing) return pickUp(existing);
+  const found = await standing();
+  if (found) return found;
 
   // A session that has a principal keeps it, as when it is saved to an email.
-  // One that is already an account's can't become another's.
+  // One whose principal is already an account's, by a sign-in with an email
+  // say, can't become another's.
   if (context.principal) {
     const { state } = await aggregateFn(context.principal.root, {
       domain: "principal",
       service: context.principal.service,
       network: context.principal.network,
     });
-    if (state.subject)
-      throw deps.badRequestError.message(
-        "The session already belongs to a different subject."
-      );
+    if (state.subject) throw hasAccount();
   }
 
   const reference = (root) => ({
@@ -211,8 +227,10 @@ export default async ({
   try {
     // The account, written before anything else. It is the claim on the
     // username and names everything the work above needs. The password is
-    // kept only as its hash. Written here and not handed back to be written,
-    // so that a refused number can be answered below.
+    // kept only as its hash. The session's claim is written with it, to the
+    // same store in one transaction: when either number is taken, neither
+    // event is stored. Written here and not handed back to be written, so
+    // that a refused number can be answered below.
     await logEventsFn([
       {
         action: "register-username",
@@ -226,17 +244,23 @@ export default async ({
         },
         correctNumber: 0,
       },
+      {
+        action: "claim-session",
+        root: claimRoot,
+        payload: { account: reference(accountRoot) },
+        correctNumber: 0,
+      },
     ]);
   } catch (error) {
     if (error.statusCode != 412) throw error;
-    // Another registration of this username wrote the account between the
-    // read above and this write: the same session asking twice at one
-    // moment, or another. It made its own hash and principal, and those are
-    // the account's. This caller is answered as it would be had it asked a
-    // moment later.
-    const winner = await aggregateFn(accountRoot, { notFoundThrows: false });
+    // Another registration wrote this username's account, or this session's
+    // claim, between the read above and this write: the same session asking
+    // twice at one moment, or another. It made its own hash and principal,
+    // and those are the account's. This caller is answered as it would be
+    // had it asked a moment later.
+    const winner = await standing();
     if (!winner) throw error;
-    return pickUp(winner);
+    return winner;
   }
 
   return registered;
