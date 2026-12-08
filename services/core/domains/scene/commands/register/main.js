@@ -223,24 +223,37 @@ export default async ({
     network: process.env.NETWORK,
   };
 
-  // The scene, written before anything else. It names everything the work
-  // above needs: who founds it, its group, and the network the group lets
-  // in.
-  await logEventsFn([
-    {
-      action: "register",
-      root: sceneRoot,
-      payload: {
-        subject: payload.subject,
-        group,
-        principal,
-        foundingNetwork: context.network || process.env.NETWORK,
-        ...(initiator && { initiator }),
+  try {
+    // The scene, written before anything else. It names everything the work
+    // above needs: who founds it, its group, and the network the group lets
+    // in. Written here and not handed back to be written, so that a refused
+    // number can be answered below.
+    await logEventsFn([
+      {
+        action: "register",
+        root: sceneRoot,
+        payload: {
+          subject: payload.subject,
+          group,
+          principal,
+          foundingNetwork: context.network || process.env.NETWORK,
+          ...(initiator && { initiator }),
+        },
+        groupsAdded: [group],
+        correctNumber: 0,
       },
-      groupsAdded: [group],
-      correctNumber: 0,
-    },
-  ]);
+    ]);
+  } catch (error) {
+    if (error.statusCode != 412) throw error;
+    // Another registration of this subject wrote the scene between the read
+    // above and this write: the same work run for a request and for its
+    // notice at one moment, or another caller. It made its own group and
+    // principal, and those are the scene's. This caller is answered as it
+    // would be had it asked a moment later.
+    const winner = await aggregateFn(sceneRoot, { notFoundThrows: false });
+    if (!winner) throw error;
+    return pickUp(winner);
+  }
 
   return registered;
 };

@@ -144,6 +144,22 @@ describe("Command handler unit tests", () => {
     expect(error.statusCode).to.equal(403);
     expect(aggregateFake).to.not.have.been.called;
   });
+  it("should pass on a refused number when no scene is there, and any other failure", async () => {
+    replace(deps, "uuid", fake.returns(groupRoot));
+    for (const statusCode of [412, 500]) {
+      const failure = Object.assign(new Error("some-error"), { statusCode });
+      expect(
+        await thrownBy(() =>
+          main({
+            payload,
+            context,
+            aggregateFn,
+            logEventsFn: fake.rejects(failure),
+          })
+        )
+      ).to.equal(failure);
+    }
+  });
   it("should throw correctly", async () => {
     const errorMessage = "some-error";
     const uuidFake = fake.throws(errorMessage);
@@ -505,25 +521,36 @@ describe("Command handler unit tests", () => {
       // Only the request signed.
       expect(r.signed).to.have.lengthOf(1);
     });
-    it("registers one of two at the same moment, and the other is refused on the number", async () => {
+    it("registers one of two from one session at the same moment, and answers both with it", async () => {
+      const r = runtime();
+
+      const replies = await Promise.all([r.request(context), r.request(context)]);
+
+      expect(replies.map((reply) => reply.status)).to.deep.equal([202, 202]);
+      expect(replies[1].body.receipt).to.deep.equal(replies[0].body.receipt);
+      expect(
+        r.events("core.scene").filter((e) => e.headers.action == "register")
+      ).to.have.lengthOf(1);
+      expect(r.order.filter((entry) => steps.includes(entry))).to.deep.equal(steps);
+    });
+    it("registers one of two from different sessions at the same moment, and refuses the other as it would later", async () => {
       const r = runtime();
 
       const results = await Promise.allSettled([
         r.request(context),
-        r.request(context),
+        r.request({ session: { ...session, root: "some-other-session-root" } }),
       ]);
 
       expect(results.map((result) => result.status).sort()).to.deep.equal([
         "fulfilled",
         "rejected",
       ]);
-      expect(
-        results.find((result) => result.status == "rejected").reason.statusCode
-      ).to.equal(412);
+      const { reason } = results.find((result) => result.status == "rejected");
+      expect(reason.statusCode).to.equal(409);
+      expect(reason.message).to.equal("This subject already has a scene.");
       expect(
         r.events("core.scene").filter((e) => e.headers.action == "register")
       ).to.have.lengthOf(1);
-      expect(r.order.filter((entry) => steps.includes(entry))).to.deep.equal(steps);
     });
     it("signs nothing when asked only to complete, the first time and again", async () => {
       const r = runtime();

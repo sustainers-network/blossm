@@ -164,15 +164,13 @@ test("session.upgrade: another event takes its number, and it writes at the next
 test("session.upgrade: an upgrade written before the session was terminated is answered, and nothing more is written", async () => {
   const r = await start();
   await upgrade(r);
-  await r
-    .store("core.session")
-    .seed([
-      {
-        root: session.root,
-        action: "terminate",
-        payload: { terminated: "some-date" },
-      },
-    ]);
+  await r.store("core.session").seed([
+    {
+      root: session.root,
+      action: "terminate",
+      payload: { terminated: "some-date" },
+    },
+  ]);
 
   const reply = await upgrade(r, "another-step");
 
@@ -232,3 +230,181 @@ test("a step that already wrote something else is still refused", async () => {
   await assert.rejects(step("some-other-root"), { statusCode: 409 });
   assert.equal((await step("some-root")).body.outcome, "duplicate");
 });
+
+const subject = {
+  root: "some-subject-root",
+  domain: "some-domain",
+  service: "some-service",
+  network,
+};
+const registerScene = (r, from = context) =>
+  r.request("register.scene.core", {
+    payload: { subject },
+    context: from,
+    claims,
+  });
+// One scene, founded once, for a session that had no principal.
+const oneScene = (r) => {
+  assert.deepEqual(actions(r, "core.scene"), ["register", "complete"]);
+  assert.deepEqual(actions(r, "core.principal"), ["add-roles"]);
+  assert.deepEqual(actions(r, "core.group"), ["add-admins", "add-networks"]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "upgrade"]);
+  return r.store("core.scene").events()[1].payload;
+};
+
+test("scene.register: the request and the notice both upgrade the session", async () => {
+  const r = await start();
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const reply = await registerScene(r);
+  const notices = await r.settled();
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(statuses(notices), [204]);
+  const { scene, group, principal } = oneScene(r);
+  assert.deepEqual(reply.body.receipt, { scene, group, principal });
+  assert.deepEqual(reply.body.context, { ...context, principal });
+});
+
+test("scene.register: two notices of one scene both run its work for the first time", async () => {
+  const r = await start({ publishing: false });
+  const [register] = await r.store("core.scene").seed([
+    {
+      root: "some-scene-root",
+      action: "register",
+      payload: {
+        subject,
+        group: { root: "some-group-root", service: "core", network },
+        principal,
+        foundingNetwork: network,
+      },
+      context,
+    },
+  ]);
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const notices = await Promise.all([
+    ...r.notify(register),
+    ...r.notify(register),
+  ]);
+
+  assert.deepEqual(statuses(notices), [204, 204]);
+  oneScene(r);
+});
+
+test("scene.register: two requests from one session both find no scene, and both are answered with the one that is written", async () => {
+  const r = await start();
+  r.store("core.scene").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([registerScene(r), registerScene(r)]);
+  const notices = await r.settled();
+
+  assert.deepEqual(statuses(replies), [202, 202]);
+  assert.deepEqual(statuses(notices), [204]);
+  const { scene, group, principal } = oneScene(r);
+  for (const reply of replies)
+    assert.deepEqual(reply.body.receipt, { scene, group, principal });
+});
+
+test("scene.register: two sessions both find no scene, and the one that loses is refused as it would be later", async () => {
+  const r = await start();
+  const other = { ...session, root: "some-other-session-root" };
+  await r.store("core.session").seed([{ root: other.root, action: "start" }]);
+  r.store("core.scene").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([
+    registerScene(r),
+    registerScene(r, { ...context, session: other }),
+  ]);
+  await r.settled();
+
+  assert.deepEqual(statuses(replies).sort(), [202, 409]);
+  assert.equal(
+    replies.find(({ error }) => error).error.message,
+    "This subject already has a scene."
+  );
+  assert.deepEqual(actions(r, "core.scene"), ["register", "complete"]);
+});
+
+test("node.register: the request and the notice both ask for the scene before either has written it", async () => {
+  const r = await start();
+  r.store("core.scene").before.transaction = rendezvous(2);
+
+  const reply = await r.request("register.node.system", {
+    payload: { network: "some.node-network" },
+    context,
+    claims,
+    idempotency: "some-idempotency",
+  });
+  const notices = await r.settled();
+
+  assert.equal(reply.error, undefined);
+  assert.equal(reply.statusCode, 202);
+  assert.ok(notices.length >= 2);
+  assert.deepEqual(
+    statuses(notices),
+    notices.map(() => 204)
+  );
+  assert.deepEqual(actions(r, "system.node"), ["register", "complete"]);
+  assert.deepEqual(actions(r, "core.scene"), ["register", "complete"]);
+  assert.deepEqual(actions(r, "core.principal"), ["add-roles"]);
+  assert.deepEqual(actions(r, "core.group"), ["add-admins", "add-networks"]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "upgrade"]);
+  const [, complete] = r.store("core.scene").events();
+  const { scene, group, principal } = complete.payload;
+  assert.deepEqual(reply.body.receipt.scene, scene);
+  assert.deepEqual(reply.body.receipt.group, group);
+  assert.deepEqual(reply.body.receipt.principal, principal);
+  assert.deepEqual(reply.body.context, { ...context, principal });
+});
+
+// The released store reads a step by looking for each of its events on its
+// own. A run that looks while another run commits the step can find one
+// event and not the other, and is then refused with 409 as if the step had
+// written something else. This is what a healthy `node.register` was once
+// answered. It is the store's to mend, in `@blossm/event-store-commit-step`:
+// a step is committed whole, so a second look after a partial one sees all
+// of it. Until then this test fails, and is counted as to do.
+test(
+  "scene.register: a run reads the group's step while the other run is committing it",
+  {
+    todo: "@blossm/event-store-commit-step reads a step again before refusing it",
+  },
+  async () => {
+    const r = await start({ publishing: false });
+    const [register] = await r.store("core.scene").seed([
+      {
+        root: "some-scene-root",
+        action: "register",
+        payload: {
+          subject,
+          group: { root: "some-group-root", service: "core", network },
+          principal,
+          foundingNetwork: network,
+        },
+        context: { ...context, principal },
+      },
+    ]);
+    const groups = r.store("core.group");
+    const until = async (met) => {
+      while (!met()) await new Promise(setImmediate);
+    };
+    // Each run looks three times: for the step's two events and for a third
+    // that would make it another step. The first run's looks find nothing.
+    // The second run's first look comes before the first run's commit, and
+    // its other two after.
+    let looks = 0;
+    groups.before.find = async () => {
+      if (++looks > 4) await until(() => groups.events().length);
+    };
+    groups.before.transaction = () => until(() => looks >= 4);
+
+    const notices = await Promise.all([
+      ...r.notify(register),
+      ...r.notify(register),
+    ]);
+
+    assert.deepEqual(statuses(notices), [204, 204]);
+    assert.deepEqual(actions(r, "core.group"), ["add-admins", "add-networks"]);
+  }
+);

@@ -828,8 +828,13 @@ the caller sees for such an error is unknown.
   registration lands on the same root. Asking again writes no second scene:
   it finishes whatever work is left for the stored `register` event and
   answers as the first time. Each step is kept once by its store.
-- Concurrency: of two registrations of one subject at once, one is answered
-  412. The request and the notice of one scene write the same steps.
+- Concurrency: of two registrations of one subject at once, one writes the
+  scene. The other reads the scene again and is answered as it would be had
+  it asked later: with that scene when it has the same founder or comes from
+  the same session, which is what the request and the notice of one
+  `node.register` are, and 409 otherwise. The request and the notice of one
+  scene write the same steps. Run both ways at one moment in
+  `tools/test/concurrent_runs.test.mjs`.
 - Failure: if `register` is not written, nothing is. If anything after it
   fails, the request fails with nothing answered; the notice is sent again
   until `complete` is stored, or until about 20 failed tries move it to the
