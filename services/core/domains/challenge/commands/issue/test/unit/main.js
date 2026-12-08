@@ -604,6 +604,57 @@ describe("Command handler unit tests", () => {
       restore();
     }
   });
+  // A challenge counted against an identity its caller names.
+  const identity = "some-identity";
+  const identityRoot = `identity-${Buffer.from(identity).toString("hex")}`;
+  const counted = (logEventsFn) =>
+    logEventsFn.firstCall.args[0].map(({ root, action }) => ({ root, action }));
+  it("issues a challenge with no email as any other, counted against the identity its caller names, and has nothing to mail", async () => {
+    const logEventsFn = fake();
+    const { result: withEmail } = await issue({ context, claims });
+    restore();
+    const { result, encryptFake } = await issue({
+      payload: {},
+      context,
+      claims,
+      options: { identity },
+      logEventsFn,
+    });
+
+    expect(counted(logEventsFn)).to.deep.equal([
+      { root: identityRoot, action: "request" },
+    ]);
+    // No address is read, so no HMAC is made and nothing is encrypted.
+    expect(deps.hmacCreate).to.not.have.been.called;
+    expect(encryptFake).to.not.have.been.called;
+    const [{ payload: issued }] = result.events;
+    expect(issued).to.not.have.property("delivery");
+    expect(issued.code).to.equal(hashedCode);
+    // What is answered is what an email is answered.
+    expect(result.response).to.deep.equal(withEmail.response);
+    expect(result.tokens).to.deep.equal(withEmail.tokens);
+  });
+  it("counts an email's challenge against the identity its caller names, and not against the email", async () => {
+    const logEventsFn = fake();
+    const { result, encryptFake } = await issue({
+      context,
+      ip: "203.0.113.7",
+      options: { identity },
+      logEventsFn,
+    });
+
+    expect(counted(logEventsFn)).to.deep.equal([
+      {
+        root: `${identityRoot}-from-${Buffer.from("203.0.113.7").toString("hex")}`,
+        action: "request",
+      },
+      { root: identityRoot, action: "request" },
+    ]);
+    expect(deps.hmacCreate).to.not.have.been.called;
+    // It is mailed all the same.
+    expect(encryptFake).to.have.been.calledOnce;
+    expect(result.events[0].payload.delivery).to.equal(delivery);
+  });
   describe("request limit", () => {
     const upgrade = { some: "upgrade" };
     const run = async ({

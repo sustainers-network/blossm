@@ -5,7 +5,9 @@ This command sends emails using nodemailer with Mailgun for reliable transaction
 It takes no request. It runs because the challenge store saved an `issue` event:
 `challenge.issue` encrypts what to mail into that event with the `email/address`
 key, and this command decrypts it, sends it, and records one `complete` event
-in the email store. A notice delivered again after that sends nothing. A run
+in the email store. A challenge issued with no delivery is mailed to nobody:
+the command records `complete` with `outcome: no-delivery` and sends nothing.
+A notice delivered again after that sends nothing. A run
 that stops after the mail server took the mail and before `complete` is stored
 sends the same code again; see `services/core/RISKS.md` (Challenge).
 

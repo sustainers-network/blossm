@@ -53,15 +53,17 @@ const caller = (ip) => {
 // together, numbered, before anything else happens. So a refused request
 // counts nowhere, and requests sent at once compete for one slot: the rest
 // fail without a code being sent.
+//
+// `email` names what is counted: an email, by its HMAC, or the identity the
+// caller of this command asked to be counted in its place.
+const hex = (value) => Buffer.from(String(value)).toString("hex");
 const countRequest = async ({
-  hmacEmail,
+  email,
   ip,
   aggregateFn,
   logEventsFn,
   generateRootFn,
 }) => {
-  const hex = (value) => Buffer.from(String(value)).toString("hex");
-  const email = `email-${hex(hmacEmail)}`;
   const from = caller(ip);
   const counts = [
     ...(from ? [{ root: `${email}-from-${hex(from)}`, max: MAX_REQUESTS }] : []),
@@ -110,8 +112,11 @@ export default async ({
   // `events` are any events to submit once the challenge is answered.
   // `upgrade` is an object of properties to add to the context of the
   // access token returned by answering this issued challenge. The caller
-  // works both out: this command reads no account.
-  options: { events, upgrade } = {},
+  // works both out: this command reads no account. `identity` is what to
+  // count the request against in place of the email: a caller that must
+  // answer alike whether or not there is an address to mail names one that
+  // is there either way.
+  options: { events, upgrade, identity } = {},
   aggregateFn,
   logEventsFn,
   generateRootFn,
@@ -126,14 +131,16 @@ export default async ({
       "The session's network has to be a domain."
     );
 
-  // Get the hmac encrypted email.
-  const hmacEmail = await deps.hmacCreate({
-    secret: await deps.secret("email-hmac-key"),
-    message: payload.email,
-  });
-
   await countRequest({
-    hmacEmail,
+    email: identity
+      ? `identity-${hex(identity)}`
+      : `email-${hex(
+          // The HMAC of the email.
+          await deps.hmacCreate({
+            secret: await deps.secret("email-hmac-key"),
+            message: payload.email,
+          })
+        )}`,
     ip,
     aggregateFn,
     logEventsFn,
@@ -178,9 +185,13 @@ export default async ({
   // only with the `email/address` key, and the email command sends it because
   // the challenge was saved. So no code is mailed for a challenge that isn't
   // stored.
+  //
+  // A challenge with no email is mailed to nobody, and so nobody is sent its
+  // code: it is counted, made, stored and answered as any other.
   const [hashedCode, delivery] = await Promise.all([
     deps.hash(code.toString()),
-    deps.encrypt({
+    payload.email &&
+      deps.encrypt({
       message: JSON.stringify({
         from: "authenticator",
         to: payload.email,
@@ -209,7 +220,7 @@ export default async ({
         action: "issue",
         payload: {
           code: hashedCode,
-          delivery,
+          ...(delivery && { delivery }),
           ...(upgrade && { upgrade }),
           ...(claims && { claims }),
           issued: deps.stringDate(),
