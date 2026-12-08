@@ -16,6 +16,7 @@
   "engines": {
     "node": ">=24.22.1"
   },
+  "packageManager": "yarn@1.22.22+sha1.ac34549e6aa8e7ead463a7407e1c7390f61a6610",
   "scripts": {
     "precommit": "lint-staged",
     "format": "eslint --fix .",
@@ -35,6 +36,10 @@
     "@blossm/command-post": ">=0.0.316",
     "@blossm/crypt": "^0.0.10",
     "@blossm/duration-consts": "^0.0.7",
+    "@blossm/event-store-aggregate": "0.0.19",
+    "@blossm/event-store-commit-step": "0.0.2",
+    "@blossm/event-store-get-event": "0.0.2",
+    "@blossm/event-store-post": "0.0.160",
     "@blossm/gcp-token": "^0.0.89",
     "@blossm/phone-number": "^0.0.10",
     "@blossm/random-int-of-length": "^0.0.12",

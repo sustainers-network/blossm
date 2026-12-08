@@ -6,6 +6,10 @@ const maxFailedAttempts = 5;
 
 const rule = "answer.challenge.core";
 
+// How many times a right answer is written when the challenge's number keeps
+// being taken. After that the refusal is the caller's to see.
+const tries = 3;
+
 // A step with a numbered event is refused whole when that number is taken.
 const numbered = (events) =>
   events.some((event) => event.correctNumber != undefined);
@@ -89,157 +93,189 @@ export default async ({
   // Get the root from the challenge context.
   const root = context.challenge.root;
 
-  // Look for the challenge being answered.
-  const challengeAggregate = await aggregateFn(root);
-  const { state } = challengeAggregate;
+  // Whether this request's code has been compared and found right.
+  let right = false;
 
-  // What an accepted answer is answered with, the first time and every time
-  // it is asked again. `thenFn` runs once the work above is stored as done,
-  // whoever did it, and `completion` is that stored `complete` event.
-  const accepted = {
-    statusCode: 202,
-    // Revoke the challenge token. Sent only with the answer, so a request
-    // that fails below keeps its cookie and can ask again.
-    revoke: [
-      { type: "challenge", network: context.network || process.env.NETWORK },
-    ],
-    thenFn: async ({ completion }) => {
-      const { outcome, principal, account } = completion.payload;
+  // The challenge is read again when the answer's number was taken, and
+  // everything below is decided again from what it holds then.
+  for (let attempt = 1; ; attempt++) {
+    // Look for the challenge being answered.
+    const challengeAggregate = await aggregateFn(root);
+    const { state } = challengeAggregate;
 
-      if (outcome == "stale-merge")
+    // What an accepted answer is answered with, the first time and every time
+    // it is asked again. `thenFn` runs once the work above is stored as done,
+    // whoever did it, and `completion` is that stored `complete` event.
+    const accepted = {
+      statusCode: 202,
+      // Revoke the challenge token. Sent only with the answer, so a request
+      // that fails below keeps its cookie and can ask again.
+      revoke: [
+        { type: "challenge", network: context.network || process.env.NETWORK },
+      ],
+      thenFn: async ({ completion }) => {
+        const { outcome, principal, account } = completion.payload;
+
+        if (outcome == "stale-merge")
+          throw deps.invalidArgumentError.message(
+            "This sign-in is out of date. Ask for a new code.",
+            {
+              info: { reason: "stale-merge" },
+            }
+          );
+
+        // If the context wasn't upgraded, no need to return a token.
+        if (!principal && !account) return;
+
+        // Sign a token for the session as it is now stored. Nothing is written,
+        // so asking again signs another for the same session and expiry.
+        const {
+          body: { _tokens, context: newContext },
+        } = await commandFn({
+          domain: "session",
+          name: "access",
+          context: {
+            ...context,
+            ...(principal && { principal }),
+            ...(account && { account }),
+          },
+          claims: state.claims,
+        });
+
+        return {
+          response: { context: newContext },
+          tokens: _tokens,
+        };
+      },
+    };
+
+    // An answer that was already accepted is picked up where it is: by a caller
+    // that never got its answer, or whose request failed partway. The code is
+    // compared again, and its expiry and the count of wrong codes before the
+    // answer no longer matter.
+    if (state.answered) {
+      // This request's code was compared and found right, and another
+      // request with the right code took the answer's number. The stored
+      // answer is of the same challenge and sets off the same work, so this
+      // one carries on from it, and uses none of the pickups.
+      if (right)
+        return {
+          afterCommit: { rule, event: { root, number: state.answerNumber } },
+          ...accepted,
+        };
+
+      // An accepted answer is asked for again a few times at most, right code
+      // or wrong, so its code can't be found by trying them all.
+      if ((state.pickupAttempts || 0) >= maxFailedAttempts)
         throw deps.invalidArgumentError.message(
-          "This sign-in is out of date. Ask for a new code.",
+          "This sign-in could not be recovered. Ask for a new code.",
           {
-            info: { reason: "stale-merge" },
+            info: { reason: "pickup-attempts" },
           }
         );
 
-      // If the context wasn't upgraded, no need to return a token.
-      if (!principal && !account) return;
-
-      // Sign a token for the session as it is now stored. Nothing is written,
-      // so asking again signs another for the same session and expiry.
-      const {
-        body: { _tokens, context: newContext },
-      } = await commandFn({
-        domain: "session",
-        name: "access",
-        context: {
-          ...context,
-          ...(principal && { principal }),
-          ...(account && { account }),
+      // Count this try before the code is compared. The event is numbered, so
+      // tries at the same moment compete for one slot, and one that doesn't get
+      // it fails on the event number without a comparison.
+      await logEventsFn([
+        {
+          root,
+          action: "pickup",
+          correctNumber: challengeAggregate.lastEventNumber + 1,
+          payload: {
+            // Distinct tries must reach the event-number check even when the
+            // caller reuses an idempotency key.
+            attemptId: generateRootFn(),
+          },
         },
-        claims: state.claims,
+      ]);
+
+      if (!(await deps.compare(payload.code, state.code)))
+        throw deps.invalidArgumentError.message("This code is wrong.", {
+          info: { reason: "wrong" },
+        });
+      return {
+        afterCommit: { rule, event: { root, number: state.answerNumber } },
+        ...accepted,
+      };
+    }
+
+    // Make sure the challenge isn't expired. This comes before the code is
+    // compared so an expired challenge says nothing about the code.
+    const expiresAt = Date.parse(state.expires);
+    if (Number.isNaN(expiresAt) || expiresAt <= Date.now())
+      throw deps.invalidArgumentError.message("This code expired.", {
+        info: { reason: "expired" },
       });
 
-      return {
-        response: { context: newContext },
-        tokens: _tokens,
-      };
-    },
-  };
-
-  // An answer that was already accepted is picked up where it is: by a caller
-  // that never got its answer, or whose request failed partway. The code is
-  // compared again, and its expiry and the count of wrong codes before the
-  // answer no longer matter.
-  if (state.answered) {
-    // An accepted answer is asked for again a few times at most, right code
-    // or wrong, so its code can't be found by trying them all.
-    if ((state.pickupAttempts || 0) >= maxFailedAttempts)
+    // Make sure the code hasn't been guessed wrong too many times.
+    if ((state.attempts || 0) >= maxFailedAttempts)
       throw deps.invalidArgumentError.message(
-        "This sign-in could not be recovered. Ask for a new code.",
+        "This code has been tried too many times.",
         {
-          info: { reason: "pickup-attempts" },
+          info: { reason: "attempts" },
         }
       );
 
-    // Count this try before the code is compared. The event is numbered, so
-    // tries at the same moment compete for one slot, and one that doesn't get
-    // it fails on the event number without a comparison.
-    await logEventsFn([
-      {
-        root,
-        action: "pickup",
-        correctNumber: challengeAggregate.lastEventNumber + 1,
-        payload: {
-          // Distinct tries must reach the event-number check even when the
-          // caller reuses an idempotency key.
-          attemptId: generateRootFn(),
+    // Make sure the code is correct. A code found right is not compared
+    // again when the answer's number was taken: the challenge's code does
+    // not change.
+    if (!right && !(await deps.compare(payload.code, state.code))) {
+      // Record the failed attempt before saying the code is wrong. The event is
+      // numbered, so concurrent guesses compete for one slot and a guess that
+      // isn't recorded fails on the event number without learning anything.
+      await logEventsFn([
+        {
+          root,
+          action: "fail",
+          correctNumber: challengeAggregate.lastEventNumber + 1,
+          payload: {
+            // Distinct attempts must reach the event-number check even when the
+            // caller reuses an idempotency key.
+            attemptId: generateRootFn(),
+          },
         },
-      },
-    ]);
-
-    if (!(await deps.compare(payload.code, state.code)))
+      ]);
       throw deps.invalidArgumentError.message("This code is wrong.", {
         info: { reason: "wrong" },
       });
-    return {
-      afterCommit: { rule, event: { root, number: state.answerNumber } },
-      ...accepted,
-    };
-  }
+    }
 
-  // Make sure the challenge isn't expired. This comes before the code is
-  // compared so an expired challenge says nothing about the code.
-  const expiresAt = Date.parse(state.expires);
-  if (Number.isNaN(expiresAt) || expiresAt <= Date.now())
-    throw deps.invalidArgumentError.message("This code expired.", {
-      info: { reason: "expired" },
-    });
+    right = true;
 
-  // Make sure the code hasn't been guessed wrong too many times.
-  if ((state.attempts || 0) >= maxFailedAttempts)
-    throw deps.invalidArgumentError.message(
-      "This code has been tried too many times.",
-      {
-        info: { reason: "attempts" },
-      }
-    );
+    const answerNumber = challengeAggregate.lastEventNumber + 1;
 
-  // Make sure the code is correct.
-  if (!(await deps.compare(payload.code, state.code))) {
-    // Record the failed attempt before saying the code is wrong. The event is
-    // numbered, so concurrent guesses compete for one slot and a guess that
-    // isn't recorded fails on the event number without learning anything.
-    await logEventsFn([
-      {
-        root,
-        action: "fail",
-        correctNumber: challengeAggregate.lastEventNumber + 1,
-        payload: {
-          // Distinct attempts must reach the event-number check even when the
-          // caller reuses an idempotency key.
-          attemptId: generateRootFn(),
-        },
-      },
-    ]);
-    throw deps.invalidArgumentError.message("This code is wrong.", {
-      info: { reason: "wrong" },
-    });
-  }
-
-  const answerNumber = challengeAggregate.lastEventNumber + 1;
-
-  return {
-    events: [
+    try {
       // The answer, written before anything else. It holds everything the
-      // work above needs, and never the code.
-      {
-        root,
-        action: "answer",
-        correctNumber: answerNumber,
-        payload: {
-          answered: deps.stringDate(),
-          answerNumber,
-          ...(state.events && { events: state.events }),
-          ...(state.upgrade && { upgrade: state.upgrade }),
-          ...(state.claims && { claims: state.claims }),
+      // work above needs, and never the code. Written here and not handed
+      // back to be written, so that a refused number can be answered below.
+      await logEventsFn([
+        {
+          root,
+          action: "answer",
+          correctNumber: answerNumber,
+          payload: {
+            answered: deps.stringDate(),
+            answerNumber,
+            ...(state.events && { events: state.events }),
+            ...(state.upgrade && { upgrade: state.upgrade }),
+            ...(state.claims && { claims: state.claims }),
+          },
         },
-      },
-    ],
-    // The work above runs for the stored answer before the request answers.
-    afterCommit: { rule, event: 0 },
-    ...accepted,
-  };
+      ]);
+
+      return {
+        // The work above runs for the stored answer before the request answers.
+        afterCommit: { rule, event: { root, number: answerNumber } },
+        ...accepted,
+      };
+    } catch (error) {
+      // The number was taken by another request for this challenge at the
+      // same moment: a right answer, which the next reading shows as
+      // answered, or a wrong guess, after which the expiry and the count of
+      // wrong codes are checked again before the answer is written at the
+      // next number.
+      if (error.statusCode != 412 || attempt == tries) throw error;
+    }
+  }
 };

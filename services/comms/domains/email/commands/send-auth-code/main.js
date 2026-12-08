@@ -29,9 +29,11 @@ export default async ({ operation, context }) => {
     const { from, to, subject, message } = JSON.parse(envelope);
 
     let options;
+    // The network the mail names, as `challenge.issue` chose and checked it.
+    const network = context.network || process.env.NETWORK;
     // Mail is sent from the domain verified with Mailgun, whatever the caller's
     // network: mail from any other domain fails the receiver's sender checks.
-    let domain = context.network;
+    let domain = network;
 
     if (process.env.NODE_ENV != "local") {
       domain = "blossm.network";
@@ -68,7 +70,7 @@ export default async ({ operation, context }) => {
     await transporter.verify();
 
     await transporter.sendMail({
-      from: `"${context.network}" <${from}@${domain}>`,
+      from: `"${network}" <${from}@${domain}>`,
       to,
       subject,
       text: message,

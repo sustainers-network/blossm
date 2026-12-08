@@ -62,14 +62,21 @@ with no context.
   network reach a procedure. The rest are dropped by the gateway.
 
 **What a command answers.** 202 when it submitted events, with `_id` and `_tx`
-in the body. 200 when it has a response and no events. 204 with neither. Tokens
+in the body. 200 when it has a response and no events. 204 with neither. A
+command that writes its own events before it answers, so that it can answer
+for a number another writer took, sets its own status and its body has no
+`_id` or `_tx`: `session.upgrade`, `scene.register`, `scene.delete`,
+`node.register`, `node.verify` and `challenge.answer`. Tokens
 are set as cookies named after their type (`access`, `challenge`), `HttpOnly`,
 `Secure`, `SameSite=Lax`, on the token's network, expiring when the token
 does. A revoke clears the cookie.
 
 **How events are written.** An event with a number (`correctNumber`) is written
 before the command answers, and its store refuses a number already taken with
-a 412. A store that gets only unnumbered events from a command is queued: the
+a 412. The commands named above do not pass that 412 on when the writer that
+took the number was doing the same work: each reads again, answers from what
+is there if that is what it was asked for, and otherwise checks everything
+again before it writes at the next number, three times at most. A store that gets only unnumbered events from a command is queued: the
 command answers once the queue has accepted them, not once they are written.
 Numbered stores are written first, and the queued ones only after those
 succeed. Nothing undoes one store's write when another fails. What a command
@@ -235,26 +242,31 @@ the caller sees for such an error is unknown.
   work it does for its own stored event. Needs `session` in the context.
 - Input: an object of references to add to the session (`principal`,
   `account`), each with `root`, `service` and `network`.
-- Preconditions: the session is not terminated, or 400. An empty payload does
-  nothing and answers 204.
+- Preconditions: an empty payload does nothing and answers 204. A session
+  that already holds every reference asked for is answered 202 and nothing
+  is written, also once it is terminated. Otherwise the session is not
+  terminated, or 400.
 - Result: 202. Body: the new `context`, which is the context sent with the
   references laid over it. No token: it signs nothing and holds no key. Its
   callers ask `session.access` for the token afterwards.
-- Events: `upgrade` on the session root, numbered, in core.session.
+- Events: `upgrade` on the session root, numbered, in core.session. None
+  when the session already holds the references.
 - Timing: written before the answer.
-- Idempotency: a repeat with the same `headers.idempotency` and payload is
-  dropped by the store and answered the same. Its callers send it as a step,
-  which carries the same value every time.
+- Idempotency: a repeat with the same references writes nothing more and is
+  answered the same, whatever `headers.idempotency` it carries.
 - Concurrency: when another writer takes the session's number between its
-  read and its write, it reads the session again once and writes at the next
-  number. When the other writer was the same step, sent by a request and by
-  its event's notice at one moment, the store finds the first's event by the
-  idempotency value and adds nothing. A second refusal is answered 412.
+  read and its write, it reads the session again and decides again: the
+  references are there now (the other writer was the same step, sent by a
+  request and by its event's notice at one moment) and it answers 202 with
+  no write; or the session is terminated and it answers 400; or it writes
+  at the next number. A third refusal is answered 412. Run both ways at one
+  moment in `tools/test/concurrent_runs.test.mjs`.
 - Failure: a store failure is thrown, and the caller's step is tried again.
 - Tests: `services/core/domains/session/commands/upgrade/test/unit/main.js`
 - Assumed: the generated suite against a real store, which only a build
   runs. The same step sent twice at one moment against a real store (the
-  unit test runs it over a model of the store's idempotency and numbering).
+  tools test runs it over the released store handlers and a model of the
+  database).
 - Risks: `services/core/RISKS.md` (Session)
 
 ### C.core.session.access
@@ -330,8 +342,10 @@ the caller sees for such an error is unknown.
   a node's connection, reaches it too. Internally `session.save`, which also
   passes the events and upgrade the challenge is to carry.
 - Input: `email` (an email, lowercased), `password` (string, optional).
-- Preconditions: in this order. Fewer than 5 requests for this email from this
-  caller's address in 15 minutes, and fewer than 20 for the email from anyone,
+- Preconditions: in this order. The network of the caller's signed context,
+  or this service's own when the context has none, is a domain in its
+  standard written form, or 400 with nothing counted or mailed. Fewer than 5
+  requests for this email from this caller's address in 15 minutes, and fewer than 20 for the email from anyone,
   or 409 with `reason: requests`. With no usable address the email alone is
   held to 5. Through the route the email must have an account, or 409
   "This email isn't recognized." If the account has a password it must match,
@@ -345,8 +359,13 @@ the caller sees for such an error is unknown.
   and address, numbered, written first. `issue` on a new challenge root,
   numbered 0, with the hashed code, the upgrade, the caller's claims, the
   carried events, and `delivery`: the sender, recipient, subject and message
-  with the code, as one text encrypted with the `email/address` key. All in
-  core.challenge.
+  with the code, as one text encrypted with the `email/address` key. The
+  subject is "Your sign-in code for <network>". The message is plain text:
+  "<code> is your code to sign in to <network>.", then, only when the network
+  is not this service's own, "<network> uses Blossm for sign-in.", then "If
+  you didn't ask for this code, ignore this email and don't share the code.",
+  with an empty line between them. The network is the one checked above,
+  never a payload field. All in core.challenge.
 - Timing: the counts are written before anything else. The `issue` event is
   written before the answer. This command mails nothing and calls no other
   command: `comms.email.send-auth-code` sends the mail because the event was
@@ -414,13 +433,17 @@ the caller sees for such an error is unknown.
   is left, and is answered with a newly signed token for the same session
   and expiry. Each step is kept once by its store. After five pickups, right
   or wrong, the sign-in cannot be picked up and a new code is needed.
-- Concurrency: of several first answers at once, right or wrong, one is
-  written and the rest are answered 412; a right one that lost can be sent
-  again. Wrong guesses at once use one attempt between them and only one is
-  told it was wrong. Of several requests at once for an answered challenge,
-  one gets the next pickup number and has its code compared; the rest are
-  answered 412 with nothing compared. The request and the notice of one
-  answer write the same steps.
+- Concurrency: a right answer whose number is taken reads the challenge
+  again. When another right answer took it, this one carries on from the
+  stored answer and is answered the same, using no pickup. When a wrong
+  guess took it, the expiry and the count of wrong codes are checked again
+  and the answer is written at the next number; a third refusal is answered
+  412. Wrong guesses at once use one attempt between them: only one is told
+  it was wrong and the rest are answered 412. Of several requests at once
+  for an answered challenge, one gets the next pickup number and has its
+  code compared; the rest are answered 412 with nothing compared. The
+  request and the notice of one answer write the same steps. Run both ways
+  at one moment in `tools/test/concurrent_runs.test.mjs`.
 - Failure: if the answer or the failed attempt cannot be written, nothing else
   happens and the caller is not told whether the code was right. If anything
   after the answer fails, the request fails with nothing answered and the
@@ -895,8 +918,13 @@ the caller sees for such an error is unknown.
   registration lands on the same root. Asking again writes no second scene:
   it finishes whatever work is left for the stored `register` event and
   answers as the first time. Each step is kept once by its store.
-- Concurrency: of two registrations of one subject at once, one is answered
-  412. The request and the notice of one scene write the same steps.
+- Concurrency: of two registrations of one subject at once, one writes the
+  scene. The other reads the scene again and is answered as it would be had
+  it asked later: with that scene when it has the same founder or comes from
+  the same session, which is what the request and the notice of one
+  `node.register` are, and 409 otherwise. The request and the notice of one
+  scene write the same steps. Run both ways at one moment in
+  `tools/test/concurrent_runs.test.mjs`.
 - Failure: if `register` is not written, nothing is. If anything after it
   fails, the request fails with nothing answered; the notice is sent again
   until `complete` is stored, or until about 20 failed tries move it to the
@@ -933,7 +961,11 @@ the caller sees for such an error is unknown.
 - Timing: the delete is written before the answer. Nothing is queued.
 - Idempotency: a repeat reads the scene as deleted, writes nothing and
   answers 204, whatever idempotency value is sent.
-- Concurrency: of two at once, one is answered 412.
+- Concurrency: of two at once, one writes the delete and is answered 202.
+  The other reads the scene again, finds it deleted and is answered 204. A
+  delete whose number was taken by anything else checks everything again
+  before it writes at the next number; a third refusal is answered 412. Run
+  at one moment in `tools/test/concurrent_runs.test.mjs`.
 - Failure: a delete the store refuses or does not take is thrown, and the
   scene stays. No 202 is given for a delete that is not written.
 - Tests: `services/core/domains/scene/commands/delete/test/unit/main.js`,
@@ -1024,11 +1056,13 @@ the caller sees for such an error is unknown.
   another session with the same value, registers another node. The command
   writes the value nowhere. The runtime keeps it in the idempotency key of
   the `register` event, see "Idempotency" above.
-- Concurrency: of two requests with the same value and network, one writes
-  `register`. The other is dropped by the store as a repeat and finishes the
-  same work, or is refused when both write at the same instant, and asking
-  again answers the node. With different networks one is answered 412. The
-  request and the notice of one node write the same steps.
+- Concurrency: of two requests with the same value at once, one writes
+  `register`. The other reads the node again and is answered as it would be
+  had it asked later: with that node for the same network, and 409 for
+  another. The request and the notice of one node write the same steps, and
+  both ask `scene.register` for the node's scene, which answers both with
+  the one scene. Run both ways at one moment in
+  `tools/test/concurrent_runs.test.mjs`.
 - Failure: if `register` is not written, nothing is. If anything after it
   fails, the request fails with nothing answered; the notice is sent again
   until `complete` is stored, or until about 20 failed tries move it to the
@@ -1063,7 +1097,10 @@ the caller sees for such an error is unknown.
 - Events: `verify` on the node root, numbered, in system.node.
 - Timing: written before the answer.
 - Idempotency: a repeat finds the node verified and answers 204.
-- Concurrency: of two at once, one is answered 412.
+- Concurrency: of two at once, one writes `verify` and is answered 202. The
+  other reads the node again, finds it verified and is answered 204. A
+  third refusal of the number is answered 412. Run at one moment in
+  `tools/test/concurrent_runs.test.mjs`.
 - Failure: a DNS lookup that fails counts as no record, 400.
 - Tests: `services/system/domains/node/commands/verify/test/unit/main.js`,
   `tools/e2e/scenarios/5_node.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
@@ -1121,7 +1158,8 @@ the caller sees for such an error is unknown.
   secret, whatever idempotency value is sent. The work for one `create` event
   is done once: its two steps are each kept once by their store.
 - Concurrency: does not arise between requests, the roots are new. The
-  request and the notice of one key write the same steps.
+  request and the notice of one key write the same steps. Run at one moment
+  in `tools/test/concurrent_runs.test.mjs`.
 - Failure: if `create` is not written, nothing is and the request fails. If
   anything after it fails, the request fails without answering a secret, and
   the notice is sent again until the key has its roles and `complete`, or
@@ -1297,7 +1335,9 @@ the caller sees for such an error is unknown.
   anything is sent.
 - Result: 204 to Pub/Sub once the mail server took the mail and `complete` is
   stored. The mail is sent from `<from>@blossm.network` whatever the caller's
-  network. Nothing is answered to `challenge.issue` or to the person signing
+  network. The sender's name is the network of the `issue` event's context,
+  or this service's own when it has none: the network the subject and message
+  name. Nothing is answered to `challenge.issue` or to the person signing
   in.
 - Events: `complete` in comms.email, on a root that is the `issue` event's
   hash, numbered 0, with `source` (that hash) and `outcome: accepted`. No

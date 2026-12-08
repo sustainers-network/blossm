@@ -185,24 +185,30 @@ export default async ({
     };
   };
 
+  // What is answered once the scene's `register` is stored, whoever stored
+  // it: the work above is finished for that event if it was not, and
+  // `thenFn` answers from its completion.
+  const registered = {
+    afterCommit: { rule, event: { root: sceneRoot, number: 0 } },
+    statusCode: 202,
+    thenFn,
+  };
+
   // Registering again is answered with the scene that is there, to whoever
   // registered it: its founder, or the session it was registered from, which
   // may never have got the token that names the founder. Anyone else is
-  // refused. The work for the stored event is finished first if it was not.
-  const existing = await aggregateFn(sceneRoot, { notFoundThrows: false });
-  if (existing) {
-    const { principal, initiator: registeredBy } = existing.state;
+  // refused.
+  const pickUp = ({ state: { principal, initiator: registeredBy } }) => {
     if (
       !(context.principal && context.principal.root == principal?.root) &&
       !(initiator && initiator == registeredBy)
     )
       throw deps.conflictError.message("This subject already has a scene.");
-    return {
-      afterCommit: { rule, event: { root: sceneRoot, number: 0 } },
-      statusCode: 202,
-      thenFn,
-    };
-  }
+    return registered;
+  };
+
+  const existing = await aggregateFn(sceneRoot, { notFoundThrows: false });
+  if (existing) return pickUp(existing);
 
   const group = {
     root: deps.uuid(),
@@ -217,11 +223,12 @@ export default async ({
     network: process.env.NETWORK,
   };
 
-  return {
-    events: [
-      // The scene, written before anything else. It names everything the
-      // work above needs: who founds it, its group, and the network the
-      // group lets in.
+  try {
+    // The scene, written before anything else. It names everything the work
+    // above needs: who founds it, its group, and the network the group lets
+    // in. Written here and not handed back to be written, so that a refused
+    // number can be answered below.
+    await logEventsFn([
       {
         action: "register",
         root: sceneRoot,
@@ -235,9 +242,18 @@ export default async ({
         groupsAdded: [group],
         correctNumber: 0,
       },
-    ],
-    // The work above runs for the stored event before the request answers.
-    afterCommit: { rule, event: 0 },
-    thenFn,
-  };
+    ]);
+  } catch (error) {
+    if (error.statusCode != 412) throw error;
+    // Another registration of this subject wrote the scene between the read
+    // above and this write: the same work run for a request and for its
+    // notice at one moment, or another caller. It made its own group and
+    // principal, and those are the scene's. This caller is answered as it
+    // would be had it asked a moment later.
+    const winner = await aggregateFn(sceneRoot, { notFoundThrows: false });
+    if (!winner) throw error;
+    return pickUp(winner);
+  }
+
+  return registered;
 };

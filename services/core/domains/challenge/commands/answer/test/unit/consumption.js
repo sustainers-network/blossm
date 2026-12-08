@@ -558,27 +558,18 @@ describe("Challenge consumption through the command runtime", () => {
     assert.equal(f.signed.length, 1);
   });
 
-  it("accepts one of two right answers at the same moment, and the other picks it up", async () => {
+  it("accepts one of two right answers at the same moment, and answers the other from it without a pickup", async () => {
     const f = fixture();
 
-    const results = await Promise.allSettled([f.request(), f.request()]);
+    const replies = await Promise.all([f.request(), f.request()]);
 
     assert.deepEqual(
-      results.map((r) => r.status).sort(),
-      ["fulfilled", "rejected"]
+      replies.map((reply) => reply.status),
+      [202, 202]
     );
-    assert.equal(
-      results.find((r) => r.status == "rejected").reason.statusCode,
-      412
-    );
-    assert.equal(
-      f.events("core.challenge").filter((e) => e.headers.action == "answer").length,
-      1
-    );
-
-    const reply = await f.request();
-
-    assert.equal(reply.status, 202);
+    const written = f.events("core.challenge").map((e) => e.headers.action);
+    assert.equal(written.filter((action) => action == "answer").length, 1);
+    assert.equal(written.includes("pickup"), false);
     assert.equal(f.upgrades.size, 1);
     assert.deepEqual(f.order.filter((entry) => steps.includes(entry)), steps);
   });

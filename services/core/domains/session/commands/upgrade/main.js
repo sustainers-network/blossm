@@ -1,40 +1,55 @@
 import deps from "./deps.js";
 
+// How many times the write is tried when the session's number keeps being
+// taken. After that the refusal is the caller's to see.
+const tries = 3;
+
 // Writes references into the session and signs nothing. A caller that needs
 // the token for the new context asks `session.access` once this is written.
 export default async ({ payload, context, aggregateFn, logEventsFn }) => {
   // If there's nothing to upgrade to, dont save events.
   if (!Object.keys(payload).length) return;
 
-  const upgrade = async () => {
+  // Another writer can take the session's next number between the read and
+  // the write: the same step of the same work, sent by a request and by its
+  // event's notice at one moment, or another command on the session. So the
+  // session is read again after a refused number, and everything below is
+  // decided again from what it holds then.
+  for (let attempt = 1; ; attempt++) {
     // Get the aggregate for this session.
-    const sessionAggregate = await aggregateFn(context.session.root);
+    const { state, lastEventNumber } = await aggregateFn(context.session.root);
+
+    // The session already holds every reference asked for, so there is
+    // nothing to write. This comes before the check below: it answers for an
+    // upgrade that was written while the session was open, and writes
+    // nothing to one that has been terminated since.
+    if (
+      Object.keys(payload).every((key) =>
+        deps.isDeepStrictEqual(payload[key], state[key])
+      )
+    )
+      break;
 
     // Make sure the session isn't terminated.
-    if (sessionAggregate.state.terminated)
+    if (state.terminated)
       throw deps.badRequestError.message("This session is terminated.");
 
-    await logEventsFn([
-      {
-        root: context.session.root,
-        action: "upgrade",
-        // Numbered, like every session event, so the session's count is
-        // never behind when the next command numbers its own.
-        correctNumber: sessionAggregate.lastEventNumber + 1,
-        payload,
-      },
-    ]);
-  };
-
-  // Another writer can take the session's next number between the read and
-  // the write. When that was the same step of the same work, sent by a
-  // request and by its event's notice at one moment, the second try finds the
-  // first's event by the idempotency value both sent and the store adds
-  // nothing. Read again once; a second refusal is the caller's to see.
-  await upgrade().catch((error) => {
-    if (error.statusCode != 412) throw error;
-    return upgrade();
-  });
+    try {
+      await logEventsFn([
+        {
+          root: context.session.root,
+          action: "upgrade",
+          // Numbered, like every session event, so the session's count is
+          // never behind when the next command numbers its own.
+          correctNumber: lastEventNumber + 1,
+          payload,
+        },
+      ]);
+      break;
+    } catch (error) {
+      if (error.statusCode != 412 || attempt == tries) throw error;
+    }
+  }
 
   return {
     // The new context of the session is appended to the current context.

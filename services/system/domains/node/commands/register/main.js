@@ -80,6 +80,7 @@ export default async ({
   context,
   commandFn,
   aggregateFn,
+  logEventsFn,
 }) => {
   if (operation) return finish({ operation, commandFn });
 
@@ -119,33 +120,48 @@ export default async ({
     };
   };
 
+  // What is answered once the node's `register` is stored, whoever stored it:
+  // the work above is finished for that event if it was not, and `thenFn`
+  // answers from its completion.
+  const registered = {
+    afterCommit: { rule, event: { root: nodeRoot, number: 0 } },
+    statusCode: 202,
+    thenFn,
+  };
+
   // Registering again with the same value is answered with the node that is
-  // there. The work for the stored event is finished first if it was not.
-  const existing = await aggregateFn(nodeRoot, { notFoundThrows: false });
-  if (existing) {
-    if (existing.state.network != payload.network)
+  // there, unless it asks for another network.
+  const pickUp = ({ state }) => {
+    if (state.network != payload.network)
       throw deps.conflictError.message(
         "This idempotency value registered another network."
       );
-    return {
-      afterCommit: { rule, event: { root: nodeRoot, number: 0 } },
-      statusCode: 202,
-      thenFn,
-    };
-  }
+    return registered;
+  };
 
-  return {
-    events: [
-      // The node, written before anything else.
+  const existing = await aggregateFn(nodeRoot, { notFoundThrows: false });
+  if (existing) return pickUp(existing);
+
+  try {
+    // The node, written before anything else. Written here and not handed
+    // back to be written, so that a refused number can be answered below.
+    await logEventsFn([
       {
         action: "register",
         root: nodeRoot,
         payload: { network: payload.network },
         correctNumber: 0,
       },
-    ],
-    // The work above runs for the stored event before the request answers.
-    afterCommit: { rule, event: 0 },
-    thenFn,
-  };
+    ]);
+  } catch (error) {
+    if (error.statusCode != 412) throw error;
+    // The same session sent the same value twice at one moment, and the
+    // other request wrote the node between the read above and this write.
+    // This one is answered as it would be had it asked a moment later.
+    const winner = await aggregateFn(nodeRoot, { notFoundThrows: false });
+    if (!winner) throw error;
+    return pickUp(winner);
+  }
+
+  return registered;
 };
