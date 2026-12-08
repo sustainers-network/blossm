@@ -303,8 +303,8 @@ export default async ({
   const hash = await deps.hash(password);
 
   try {
-    // The account, written before anything else. It is the claim on the
-    // username and names everything the work above needs. The password is
+    // The account, written before any of the work above. It is the claim on
+    // the username and names everything that work needs. The password is
     // kept only as its hash. The session's claim is written with it, to the
     // same store in one transaction: when either number is taken, neither
     // event is stored. Written here and not handed back to be written, so
