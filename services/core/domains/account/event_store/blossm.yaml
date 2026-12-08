@@ -13,6 +13,12 @@ actions:
   # A username account's first event, and the record that its setup finished.
   - register-username
   - complete
+  # The one username account a session may make, kept on a root worked out
+  # from the session's hash and written together with `register-username`.
+  - claim-session
+  # A count of registrations asked for from one address, on a root worked out
+  # from the address.
+  - request
 
 # The fields a state can hold and the type of each. The store refuses an event
 # whose payload gives one of them a value of the wrong type.
@@ -27,7 +33,8 @@ schema:
   # A username account's name, lowercase and readable. It has no email fields
   # until an email is added.
   username: String
-  # The account's own reference, as `register-username` and `complete` name it.
+  # The account's own reference, as `register-username` and `complete` name it,
+  # and on a session's claim the account the session made.
   account:
     root: String
     service: String
@@ -38,6 +45,11 @@ schema:
   # setup ended.
   source: String
   outcome: String
+  # Only on a count of registrations, see handlers.js.
+  requested: Date
+  requestId: String
+  requests:
+    - Date
 
 # Fields the store can find a root by, besides the root itself.
 indexes:
@@ -121,6 +133,23 @@ testing:
           root: some-username-principal
           service: some-username-principal-service
           network: some.username-principal-network
+    # A session's claim on the account it made, sixth in order: the state must
+    # hold the account.
+    - action: claim-session
+      payload:
+        account:
+          root: some-claimed-account
+          service: some-account-service
+          network: some.account-network
+    # A registration counted, seventh in order. The handler keeps the time in a
+    # list, so `result` gives the state to expect.
+    - action: request
+      payload:
+        requested: "2020-01-03T00:02:12.000Z"
+        requestId: some-request-id
+      result:
+        requests:
+          - "2020-01-03T00:02:12.000Z"
 
   # Unit cases for handlers.js. Each example calls the handler of its `action`
   # with `state` (empty when left out) and `payload`. The answer must equal
@@ -257,6 +286,42 @@ testing:
             initiator: some-session-hash
             source: some-event-hash
             outcome: completed
+    - action: claim-session
+      examples:
+        # A session's claim on an empty state: the state is the account it
+        # names.
+        - payload:
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
+    - action: request
+      examples:
+        # A first registration: its time starts the list.
+        - payload:
+            requested: "2020-01-03T00:02:12.000Z"
+            requestId: some-request-id
+          result:
+            requests:
+              - "2020-01-03T00:02:12.000Z"
+        # A sixth: its time is added and the oldest is dropped.
+        - state:
+            requests:
+              - "2020-01-03T00:01:12.000Z"
+              - "2020-01-03T00:02:12.000Z"
+              - "2020-01-03T00:03:12.000Z"
+              - "2020-01-03T00:04:12.000Z"
+              - "2020-01-03T00:05:12.000Z"
+          payload:
+            requested: "2020-01-03T00:06:12.000Z"
+            requestId: some-other-request-id
+          result:
+            requests:
+              - "2020-01-03T00:02:12.000Z"
+              - "2020-01-03T00:03:12.000Z"
+              - "2020-01-03T00:04:12.000Z"
+              - "2020-01-03T00:05:12.000Z"
+              - "2020-01-03T00:06:12.000Z"
 
 #don't change
 procedure: event-store
