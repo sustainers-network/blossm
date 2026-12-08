@@ -359,7 +359,11 @@ export default async ({
 
     // A proof whose merge went stale is ended, and the session is as it was.
     // The password is right again, so it is proved again, with the merge as
-    // `session.save` has just worked it out. Numbered, after the pickup.
+    // `session.save` has just worked it out. Numbered, after the pickup, so
+    // it is written only if nothing else was since the proof was read. The
+    // store drops how the old proof ended when it saves the new one, so a
+    // request that reads the new proof before it is finished carries on
+    // from it and proves nothing a third time.
     if (proof.state.outcome == "stale-merge") {
       // The same check `accepted` makes, before anything is written.
       if (proof.state.upgrade.account.root != accountRoot) throw credentials();

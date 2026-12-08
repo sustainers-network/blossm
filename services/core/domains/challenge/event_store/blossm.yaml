@@ -213,6 +213,27 @@ testing:
             authenticated: "2020-01-03T00:02:13.000Z"
             authenticationNumber: 0
             method: password
+        # A password found right again after a proof whose merge went stale:
+        # how that proof ended and what it carried are dropped, and the count
+        # of pickups is kept.
+        - state:
+            authenticated: "2020-01-03T00:02:13.000Z"
+            authenticationNumber: 0
+            method: password
+            events:
+              - any: thing
+            source: some-authenticate-event-hash
+            outcome: stale-merge
+            pickupAttempts: 1
+          payload:
+            authenticated: "2020-01-03T00:02:14.000Z"
+            authenticationNumber: 3
+            method: password
+          result:
+            authenticated: "2020-01-03T00:02:14.000Z"
+            authenticationNumber: 3
+            method: password
+            pickupAttempts: 1
     - action: complete
       examples:
         # A completion with no state before it: the state is the payload.

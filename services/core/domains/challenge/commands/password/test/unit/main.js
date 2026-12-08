@@ -14,7 +14,11 @@ import deps from "../../deps.js";
 // handlers can't be imported here.
 const merge = (state, payload) => ({ ...state, ...payload });
 const handlers = {
-  authenticate: merge,
+  // eslint-disable-next-line no-unused-vars
+  authenticate: ({ source, outcome, session, principal, account, events, ...state }, payload) => ({
+    ...state,
+    ...payload,
+  }),
   complete: merge,
   pickup: (state) => ({
     ...state,

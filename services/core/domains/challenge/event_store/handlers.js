@@ -27,8 +27,16 @@ export default {
       ...payload,
     };
   },
-  // A password found right, for one session.
-  authenticate: (state, payload) => {
+  // A password found right, for one session. It can be found right again
+  // after a proof whose merge went stale, and the new proof is then the
+  // current one: how the one before ended, and what it carried, are dropped,
+  // so that the state never says a proof ended that has not. Everything else
+  // is kept, the count of pickups among it.
+  authenticate: (
+    // eslint-disable-next-line no-unused-vars
+    { source, outcome, session, principal, account, events, ...state },
+    payload
+  ) => {
     return {
       ...state,
       ...payload,

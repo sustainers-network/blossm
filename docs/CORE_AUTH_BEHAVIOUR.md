@@ -591,7 +591,11 @@ the caller sees for such an error is unknown.
   reached. The request and the notice of one proof write the same steps.
   A merge whose numbered event is refused, because the session's principal
   changed after `session.save` worked it out, writes nothing but `complete`
-  with `outcome: stale-merge`, and the session is left as it was.
+  with `outcome: stale-merge`, and the session is left as it was. The proof
+  written after it is numbered straight after its own pickup, so it is
+  written only if nothing else was since the stale one was read, and a
+  request that reads the new proof before it is finished carries on from
+  it: one new proof, whoever asks at that moment.
   A sign-in and another assignment of an account to the same session at
   once (an email's code answered, a registration): `session.upgrade` gives
   the session one account, and the other ends as `session-has-account`. Run
@@ -636,8 +640,11 @@ the caller sees for such an error is unknown.
 - Result: `issue`, `answer`, `authenticate` and `complete` merge their payload, so a
   challenge's state keeps the encrypted `delivery`, and after `answer` its
   `answered` time and `answerNumber`, and after `complete` its `source` (the
-  hash of the `answer` event), `outcome`, `session`, `principal` and
-  `account`. `fail` adds one to `attempts`, and `pickup` one to
+  hash of the `answer` or `authenticate` event), `outcome`, `session`,
+  `principal` and `account`. An `authenticate` saved over an earlier proof
+  drops that proof's `source`, `outcome`, `session`, `principal`, `account`
+  and `events` first, so the state holds how the current proof ended or
+  nothing. `fail` adds one to `attempts`, and `pickup` one to
   `pickupAttempts`. `request` keeps the last 20
   request times. Each saved `issue` is published to the topic
   `issue.challenge.core`, which `comms.email.send-auth-code` is subscribed

@@ -1320,3 +1320,49 @@ test("session.save with a password, when the session's principal changes after t
     "complete",
   ]);
 });
+
+test("session.save with a password after a stale merge, sent twice so that the second reads the new proof before it is finished: one new proof, both answered the same, and it is picked up afterwards", async () => {
+  const r = await start();
+  const visitor = await visitorWithScene(r);
+  const principals = r.store("core.principal");
+  principals.before.transaction = async () => {
+    delete principals.before.transaction;
+    await principals.seed([
+      {
+        root: visitor.principal.root,
+        action: "add-roles",
+        payload: { roles: [{ id: "SomeLaterRole", subject: usernameAccount }] },
+      },
+    ]);
+  };
+  const stale = await saveWithPassword(r, visitor);
+  await r.settled();
+  assert.deepEqual(stale.error.toJSON().info, { reason: "stale-merge" });
+
+  // The first writes its new proof, and before it writes that proof's merge
+  // the second is sent and answered.
+  let second;
+  principals.before.transaction = async () => {
+    delete principals.before.transaction;
+    second = await saveWithPassword(r, visitor);
+  };
+  const first = await saveWithPassword(r, visitor);
+  await r.settled();
+
+  assert.deepEqual(statuses([first, second]), [202, 202]);
+  assert.deepEqual(second.body.context, first.body.context);
+  assert.deepEqual(
+    proofActions(r).filter((action) => action == "authenticate").length,
+    2
+  );
+  assert.deepEqual(await rolesOf(r, visitor.principal.root), []);
+
+  const later = await saveWithPassword(r, visitor);
+
+  assert.equal(later.statusCode, 202);
+  assert.deepEqual(later.body.context, signedIn);
+  assert.deepEqual(
+    proofActions(r).filter((action) => action == "authenticate").length,
+    2
+  );
+});
