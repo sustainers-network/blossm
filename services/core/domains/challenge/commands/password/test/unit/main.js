@@ -408,6 +408,37 @@ describe("Password sign-in through the command runtime", () => {
       assert.equal(await compare("", dummy), false);
     });
 
+    it("refuses a password over 72 bytes that bcrypt would take for the right one, as any wrong password, after comparing it", async () => {
+      // bcrypt reads the first 72 bytes only.
+      const cut = (text) => Buffer.from(text).subarray(0, 72).toString();
+      const long = "a".repeat(72);
+      deps.compare = fake(
+        async (sent, stored) => cut(sent) == long && stored == "hashed-password"
+      );
+      const f = fixture();
+      const wrong = await thrownBy(() =>
+        f.request({ username, password: "some-wrong-password" })
+      );
+
+      for (const suffix of ["b", "é"]) {
+        deps.compare.resetHistory();
+        const error = await thrownBy(() =>
+          f.request({ username, password: long + suffix })
+        );
+        assert.deepEqual(error.toJSON(), wrong.toJSON());
+        assert.equal(deps.compare.callCount, 1);
+      }
+      assert.deepEqual(f.order, []);
+
+      // The password itself signs in, and a longer one does not pick that up.
+      assert.equal((await f.request({ username, password: long })).status, 202);
+      const error = await thrownBy(() =>
+        f.request({ username, password: long + "b" })
+      );
+      assert.deepEqual(error.toJSON(), wrong.toJSON());
+      assert.equal(f.signed.length, 1);
+    });
+
     it("lets one address try five passwords for a username in 15 minutes, and compares nothing for the sixth", async () => {
       const f = fixture();
       const wrong = { username, password: "some-wrong-password" };

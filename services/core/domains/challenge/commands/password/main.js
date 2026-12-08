@@ -223,8 +223,12 @@ export default async ({
   ]);
 
   // One comparison for every request that gets this far, whether or not the
-  // username has an account.
-  const right = () => deps.compare(password, account?.state.password || dummy);
+  // username has an account. bcrypt reads only the first 72 bytes, so a
+  // longer password that starts with the right one would compare as right:
+  // it is compared all the same, for the time that takes, and is wrong.
+  const right = async () =>
+    (await deps.compare(password, account?.state.password || dummy)) &&
+    Buffer.byteLength(password) <= 72;
 
   // What a password found right is answered with, the first time and every
   // time it is asked again. `thenFn` runs once the work above is stored as
