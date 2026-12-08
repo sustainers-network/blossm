@@ -32,6 +32,7 @@ yarn e2e --email you@example.com --node-network example.com
 | `7_scenes` | One person with two scenes | Registering a node again with the same idempotency value and getting the same node, entering one scene then the other, the token following, and a node with an unproven network being refused a key and told the DNS record it needs. Needs no email. |
 | `8_networks` | A keeper, a helper and an outsider | Which networks a group lets in: an admin adds and removes them, a member and a stranger cannot, and the network an admin acts through stays. With one network deployed it shows who may change the list, not what a listed network can then do. Needs no email. |
 | `9_views` | Two people with no account; an owner, a guest and an outsider | The view of one's own session: it appears soon after the session starts, each person sees only their own, and a request with no token is refused. The scenes view, shown by group: the owner sees their scene, the guest sees it only while they are in its group, the outsider never does, and no token is refused. Needs no email. |
+| `10_username` | Someone with a username and a password, and someone else | Creating an account with only a username and a password and being signed in by it, getting the same account by asking again after a lost answer, the admin role over it, and being refused a second account from the same session, a taken username, one with an `@`, and a short password. An address can register five accounts in 15 minutes, so a sixth run in that time waits. Signing in again with the password is not shown: no command does that yet. Runs first, since names sort as text. Needs no email. |
 
 ## What a run prints
 
@@ -63,6 +64,8 @@ line.
 
 The accounts, sessions, nodes and keys a run makes stay in the network. Each
 run adds one session per actor that starts one, and one key that it revokes.
+`10_username` also adds one account under a new random username each run: a
+username can never be used again or freed.
 
 ## Adding a scenario
 

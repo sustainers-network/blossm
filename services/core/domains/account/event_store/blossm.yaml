@@ -10,6 +10,16 @@ isPublic: false
 actions:
   - register
   - set-password
+  # A username account's first event, and the record that its setup finished.
+  - register-username
+  - complete
+  # The one username a session registered, kept on a root worked out from the
+  # session's hash and written together with `register-username`.
+  - claim-session
+  # A count of registrations asked for from one address, on a root worked out
+  # from the address. Counts are never removed: every counted request stays
+  # as an event.
+  - request
 
 # The fields a state can hold and the type of each. The store refuses an event
 # whose payload gives one of them a value of the wrong type.
@@ -21,6 +31,26 @@ schema:
     root: String
     service: String
     network: String
+  # A username account's name, lowercase and readable. It has no email fields
+  # until an email is added.
+  username: String
+  # The account's own reference, as `register-username` and `complete` name it,
+  # and on a session's claim the account the session made.
+  account:
+    root: String
+    service: String
+    network: String
+  # A hash of the session a username account was registered from.
+  initiator: String
+  # From `complete`: the hash of the `register-username` event, and how the
+  # setup ended.
+  source: String
+  outcome: String
+  # Only on a count of registrations, see handlers.js.
+  requested: Date
+  requestId: String
+  requests:
+    - Date
 
 # Fields the store can find a root by, besides the root itself.
 indexes:
@@ -75,6 +105,52 @@ testing:
           root: yet-other-principal
           service: yet-other-principal-service
           network: yet.other-principal-network
+    # A username account's first event, fourth in order: the state must hold
+    # its name, password hash, both references and the session's hash.
+    - action: register-username
+      payload:
+        username: some-username
+        password: some-username-password
+        account:
+          root: some-account
+          service: some-account-service
+          network: some.account-network
+        principal:
+          root: some-username-principal
+          service: some-username-principal-service
+          network: some.username-principal-network
+        initiator: some-session-hash
+    # The record that its setup finished: the state must hold the source and
+    # the outcome too.
+    - action: complete
+      payload:
+        source: some-event-hash
+        outcome: registered
+        account:
+          root: some-account
+          service: some-account-service
+          network: some.account-network
+        principal:
+          root: some-username-principal
+          service: some-username-principal-service
+          network: some.username-principal-network
+    # A session's claim on the account it made, sixth in order: the state must
+    # hold the account.
+    - action: claim-session
+      payload:
+        account:
+          root: some-claimed-account
+          service: some-account-service
+          network: some.account-network
+    # A registration counted, seventh in order. The handler keeps the time in a
+    # list, so `result` gives the state to expect.
+    - action: request
+      payload:
+        requested: "2020-01-03T00:02:12.000Z"
+        requestId: some-request-id
+      result:
+        requests:
+          - "2020-01-03T00:02:12.000Z"
 
   # Unit cases for handlers.js. Each example calls the handler of its `action`
   # with `state` (empty when left out) and `payload`. The answer must equal
@@ -154,6 +230,99 @@ testing:
               root: some-principal-root
               service: some-principal-service
               network: some.principal-network
+    - action: register-username
+      examples:
+        # A username account's first event on an empty state: the state is the
+        # payload.
+        - payload:
+            username: some-username
+            password: some-password-hash
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
+            principal:
+              root: some-principal-root
+              service: some-principal-service
+              network: some.principal-network
+            initiator: some-session-hash
+    - action: complete
+      examples:
+        # The setup finishing: the source and outcome are added and the rest is
+        # kept.
+        - state:
+            username: some-username
+            password: some-password-hash
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
+            principal:
+              root: some-principal-root
+              service: some-principal-service
+              network: some.principal-network
+            initiator: some-session-hash
+          payload:
+            source: some-event-hash
+            outcome: registered
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
+            principal:
+              root: some-principal-root
+              service: some-principal-service
+              network: some.principal-network
+          result:
+            username: some-username
+            password: some-password-hash
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
+            principal:
+              root: some-principal-root
+              service: some-principal-service
+              network: some.principal-network
+            initiator: some-session-hash
+            source: some-event-hash
+            outcome: registered
+    - action: claim-session
+      examples:
+        # A session's claim on an empty state: the state is the account it
+        # names.
+        - payload:
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
+    - action: request
+      examples:
+        # A first registration: its time starts the list.
+        - payload:
+            requested: "2020-01-03T00:02:12.000Z"
+            requestId: some-request-id
+          result:
+            requests:
+              - "2020-01-03T00:02:12.000Z"
+        # A sixth: its time is added and the oldest is dropped.
+        - state:
+            requests:
+              - "2020-01-03T00:01:12.000Z"
+              - "2020-01-03T00:02:12.000Z"
+              - "2020-01-03T00:03:12.000Z"
+              - "2020-01-03T00:04:12.000Z"
+              - "2020-01-03T00:05:12.000Z"
+          payload:
+            requested: "2020-01-03T00:06:12.000Z"
+            requestId: some-other-request-id
+          result:
+            requests:
+              - "2020-01-03T00:02:12.000Z"
+              - "2020-01-03T00:03:12.000Z"
+              - "2020-01-03T00:04:12.000Z"
+              - "2020-01-03T00:05:12.000Z"
+              - "2020-01-03T00:06:12.000Z"
 
 #don't change
 procedure: event-store

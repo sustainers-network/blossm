@@ -161,6 +161,93 @@ it is closed.
   good.** `set-password` acts on the account in the caller's token and needs
   nothing else. Treat a stolen session on such an account as a stolen account.
 - **A password can't be changed or reset.** No command does either.
+- **An account made with a username is lost with its password.** It has no
+  email, and none can be added yet, so nothing can prove who owns it once the
+  password is forgotten and its sessions have ended. There is no support
+  override.
+- **For now, an account made with a username can't be signed in to again.**
+  `account.register` signs in the session that made it, and no command yet
+  takes a username and password to sign in. Once that session ends the
+  account is out of reach until that command exists. This is the state
+  between two changes, not the design.
+- **Anyone can learn whether a username is taken**, by trying to register
+  it: the answer has to say, and asking about a taken name is not counted. A
+  username is public and can't be changed, so it can be used to tell that
+  two things were done by one person.
+- **Taking usernames ahead of others is limited per caller, and still
+  possible across callers.** An address gets five registrations in 15
+  minutes, an IPv6 /64 counting as one address, and a session registers one
+  username. Someone with many addresses is held back by neither. People
+  behind one shared address share its five. Requests that reach the command
+  with no usable address all share one count; the gateway always passes an
+  address, so today there are none.
+- **A username whose account setup cannot be finished stays taken.** The
+  account's first event is the claim on the name. Its principal's role and
+  the session's upgrade follow as steps, tried again by the request, by the
+  same session asking again, and by the event's notice about 20 times before
+  it is set aside in the project's dead letters, where nothing alerts anyone
+  yet. Until an operator sends the notice again the name belongs to an
+  account nobody can use. It must never be deleted and given to someone
+  else.
+- **Whoever holds the token of the session an account was registered from
+  can be signed a token naming the account**, by registering the same
+  username again. That is the session the account was given to, known by a
+  hash kept in the account.
+- **A session registers one username, and never another.** That much is
+  kept whole: its claim is written in one transaction with the account, on a
+  root worked out from the session's hash, and stays for good. Someone who
+  wants a second username starts a new session.
+- **Open: a session can still be pointed at a second account by mixing a
+  token from before a sign-in with an email sign-in.** The claim above
+  knows only of username registrations, and `session.save` does not read
+  it. Three ways, each needing the session's own tokens:
+  a session signed in with an email, then `account.register` sent with the
+  token it had before, which names no principal: a username account is made
+  and the session is given it. A session that registered a username, then
+  `session.save` and the code's answer sent with the token from before: the
+  session is given the email account. And the two at one moment: the
+  username is claimed and its account finished, the email sign-in's upgrade
+  lands last, and the registration is answered 403 by `session.access`,
+  again each time it asks. In all three both accounts are whole and nobody
+  else's account or session is touched. The email account is reached by
+  signing in with the email from a new session. The username account is
+  reached with its password once a command signs in with one, and until
+  then is out of reach like any username account whose session ended. A
+  token the session already holds for the older account keeps working until
+  it expires. `session.access` refuses it a new one; `session.change-scene`
+  does not compare the token to the stored session and can sign it again,
+  with the expiry it already had. To close: one guard on every assignment
+  of an account to a session (username registration, the code's answer,
+  password sign-in), written with the assignment and read again after a
+  lost number: the same account is accepted again, another is refused. It
+  belongs with the change to `session.save` that brings password sign-in
+  and email claims.
+- **Registration counts are never removed.** There is one small aggregate
+  per address, and one claim per session that registered. Every counted
+  request stays as an event: an address that registers without pause adds
+  about 175,000 a year.
+- **The hash of the session keeps its reference out of the account's state,
+  its completion and its notices, and not out of the event.** Every event
+  carries the context of the request that wrote it, and `register-username`
+  and `claim-session` carry the session's reference there. The store is
+  private, and a reference is not a token.
+- **An ended session is known by the status of `session.upgrade`'s
+  refusal.** Registration finishes the account without its session on any
+  400 from that command, which today has one cause. A second cause added
+  there would be taken for an ended session and not tried again. The
+  upgrade should name its reason and registration match it.
+- **Two helpers are copied between commands**, since a command's build holds
+  only its own files: the shaping of a hash into a uuid root, in
+  `scene.register`, `node.register` and `account.register`, and the part of
+  an address that names a caller, in `challenge.issue` and
+  `account.register`. A change to one copy has to be made in the others.
+  Sharing them means a Toolbox package, which should come before the next
+  root worked out from an identity.
+- **No password is checked against known breaches**, and nothing but its
+  length is asked of it, by decision.
+- **An account's root is the first 128 bits of a hash of its username.** Two
+  usernames with the same root would be taken for one. The chance is
+  negligible and not zero.
 
 - **Nothing keeps an email to one account.** An account is registered when a
   sign-up's code is answered, on a root of its own and without a number. Two

@@ -19,7 +19,7 @@ const start = async () => {
   const r = await runtime({
     network,
     stores: [
-      ...["session", "scene", "principal", "group", "challenge"].map(
+      ...["session", "scene", "principal", "group", "challenge", "account"].map(
         (domain) => `${core}/${domain}/event_store`
       ),
       ...["node", "key"].map((domain) => `${system}/${domain}/event_store`),
@@ -29,6 +29,7 @@ const start = async () => {
       `${core}/scene/commands/register`,
       `${core}/scene/commands/delete`,
       `${core}/challenge/commands/answer`,
+      `${core}/account/commands/register`,
       `${system}/node/commands/register`,
       `${system}/node/commands/verify`,
       `${system}/key/commands/create`,
@@ -658,4 +659,129 @@ test("node.verify: two verifies at one moment write one, and the other is answer
     "complete",
     "verify",
   ]);
+});
+
+const registerAccount = (r, { username = "some-username", from = context } = {}) =>
+  r.request("register.account.core", {
+    payload: { username, password: "some-password" },
+    context: from,
+    claims,
+  });
+// What the account store holds besides the counts of who asked.
+const accountActions = (r) =>
+  actions(r, "core.account").filter((action) => action != "request");
+// One account, set up once, for a session that had no principal.
+const oneAccount = (r) => {
+  assert.deepEqual(accountActions(r), [
+    "register-username",
+    "claim-session",
+    "complete",
+  ]);
+  assert.deepEqual(actions(r, "core.principal"), ["add-roles", "set-subject"]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "upgrade"]);
+  const { account, principal } = r
+    .store("core.account")
+    .events()
+    .find(({ headers }) => headers.action == "complete").payload;
+  return { account, principal };
+};
+
+test("account.register: the request and the notice both upgrade the session", async () => {
+  const r = await start();
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const reply = await registerAccount(r);
+  const notices = await r.settled();
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(statuses(notices), [204]);
+  const { account, principal } = oneAccount(r);
+  assert.deepEqual(reply.body.receipt, { account, principal });
+  assert.deepEqual(reply.body.context, { ...context, account, principal });
+});
+
+test("account.register: two notices of one account both run its work for the first time", async () => {
+  const r = await start();
+  const account = { root: "some-account-root", service: "core", network };
+  const [register] = await r.store("core.account").seed([
+    {
+      root: account.root,
+      action: "register-username",
+      payload: {
+        username: "some-username",
+        password: "some-password-hash",
+        account,
+        principal,
+        initiator: "some-session-hash",
+      },
+      context,
+    },
+  ]);
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const notices = await Promise.all([
+    ...r.notify(register),
+    ...r.notify(register),
+  ]);
+
+  assert.deepEqual(statuses(notices), [204, 204]);
+  assert.deepEqual(actions(r, "core.account"), ["register-username", "complete"]);
+  assert.deepEqual(actions(r, "core.principal"), ["add-roles", "set-subject"]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "upgrade"]);
+});
+
+test("account.register: two requests from one session for one username both find no account, and both are answered with the one that is written", async () => {
+  const r = await start();
+  r.store("core.account").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([registerAccount(r), registerAccount(r)]);
+  const notices = await r.settled();
+
+  assert.deepEqual(statuses(replies), [202, 202]);
+  assert.deepEqual(statuses(notices), [204]);
+  const { account, principal } = oneAccount(r);
+  for (const reply of replies)
+    assert.deepEqual(reply.body.receipt, { account, principal });
+});
+
+test("account.register: two sessions both find a username free, and the one that loses is told it is taken", async () => {
+  const r = await start();
+  const other = { ...session, root: "some-other-session-root" };
+  await r.store("core.session").seed([{ root: other.root, action: "start" }]);
+  r.store("core.account").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([
+    registerAccount(r),
+    registerAccount(r, { from: { ...context, session: other } }),
+  ]);
+  await r.settled();
+
+  assert.deepEqual(statuses(replies).sort(), [202, 409]);
+  assert.deepEqual(replies.find(({ error }) => error).error.toJSON().info, {
+    reason: "username-unavailable",
+  });
+  assert.deepEqual(accountActions(r), [
+    "register-username",
+    "claim-session",
+    "complete",
+  ]);
+});
+
+test("account.register: one session asks for two usernames at one moment, and gets one account", async () => {
+  const r = await start();
+  r.store("core.account").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([
+    registerAccount(r),
+    registerAccount(r, { username: "some-other-username" }),
+  ]);
+  await r.settled();
+
+  assert.deepEqual(statuses(replies).sort(), [202, 409]);
+  assert.deepEqual(replies.find(({ error }) => error).error.toJSON().info, {
+    reason: "session-has-account",
+  });
+  // Nothing is kept of the username that lost: it is still free.
+  oneAccount(r);
+  assert.deepEqual(statuses(await r.settled()), [204]);
 });
