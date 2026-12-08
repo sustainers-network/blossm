@@ -94,12 +94,13 @@ it is closed.
   from a new session, registers another node, scene and group. Nothing
   lists a session's nodes or removes one. A node nobody verifies makes no
   keys.
-- **The idempotency value of a registration is kept by the runtime.** The
-  command writes it nowhere and no one can read it from the node's root. The
-  runtime puts every request's value, as sent, into the idempotency key of
-  the events that request writes, here the node's `register`, which is how
-  the store drops a repeat. A client should send a random value that says
-  nothing, such as a uuid. Hashing it there is a change to the Toolbox.
+- **The idempotency value of a registration is kept only as a hash.** The
+  command writes it nowhere. The runtime (`@blossm/create-event` 0.0.58 and
+  later) makes each event's idempotency key a SHA-256 of the value with the
+  event's root, action and payload, so the value can't be read back from the
+  node's `register`. A short or guessable value can still be found by trying
+  values, so a client should send a random one, such as a uuid. A procedure
+  holds the hash once it is next deployed.
 - **A node's registration that keeps failing ends in the dead letters.**
   After about 20 failed notices the `register` event's notice is moved to
   `event-dead-letters`, where nothing alerts anyone. That node has no scene

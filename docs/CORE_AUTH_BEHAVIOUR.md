@@ -75,7 +75,7 @@ Numbered stores are written first, and the queued ones only after those
 succeed. Nothing undoes one store's write when another fails. What a command
 does after its events (`thenFn`) is not retried if the service stops.
 
-**Idempotency.** An event's key is made from the caller's
+**Idempotency.** An event's key is a hash made from the caller's
 `headers.idempotency`, the event's root when the command gives one, its action,
 domain and service, the procedures on its path and its payload. A store drops
 an event whose key it already holds. With no `headers.idempotency` a random
