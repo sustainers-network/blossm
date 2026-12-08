@@ -47,14 +47,19 @@ export const signIn = async (world, person) => {
 
 // Registering a node gives a session with no account a principal, a scene,
 // that scene's group and the node, so scenarios about sharing need no email.
-// Returns the receipt naming each. `again` registers another node within the
-// session the person already has.
+// Returns the receipt naming each. `again` registers within the session the
+// person already has: another node under another `as`, or the same node once
+// more under the same one. A node is known by its session and the idempotency
+// value sent, so a new session with the same value still makes a new node.
 export const registerNode = async (world, person, { as = person.name, again } = {}) => {
   if (!again) await start(world, person);
   const { receipt } = world.expect(
-    await person.command("node.system", "register", {
-      network: `${as}.e2e.example.com`,
-    }),
+    await person.command(
+      "node.system",
+      "register",
+      { network: `${as}.e2e.example.com` },
+      { idempotency: `e2e-${as}` }
+    ),
     202
   );
   // A session that already has a principal keeps it, and is told of none.

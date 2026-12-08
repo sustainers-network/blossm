@@ -67,7 +67,7 @@ since is `@blossm/cli` `0.0.1990`, published from Toolbox source
 `package.json` pins `@blossm/cli` to an exact version: `0.0.1990` on
 2026-12-07. Do not deploy with an earlier CLI than `0.0.1990`: commands that
 run on events and finish a request's work before answering
-(`challenge.answer`, `scene.register`) need it. Versions before `0.0.1959`
+(`challenge.answer`, `scene.register`, `node.register`) need it. Versions before `0.0.1959`
 generate MongoDB event stores only and ignore the fields this profile depends
 on: `defaults.eventStore: postgres`,
 `vendors.eventStore.postgres`, `environmentPrefixes`, `registries`,
@@ -630,8 +630,9 @@ A command that runs on events is pushed its notices as the same identity,
 from `@blossm/cli` `0.0.1989`. `comms.email.send-auth-code` is the first: it
 runs on each `issue` event of the challenge store. `system.key.create` is
 another, on each `create` event of the key store, and so are
-`core.challenge.answer` on each `answer` event of the challenge store and
-`core.scene.register` on each `register` event of the scene store. Such a
+`core.challenge.answer` on each `answer` event of the challenge store,
+`core.scene.register` on each `register` event of the scene store and
+`system.node.register` on each `register` event of the node store. Such a
 command's deployment lets the identity call it, makes its subscription, and makes the project's one
 `event-dead-letters` topic and pull subscription if they are not there, with
 the grants Pub/Sub's own account needs to move a notice to them. How to look

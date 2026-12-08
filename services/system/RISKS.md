@@ -88,11 +88,31 @@ it is closed.
   `example.com` and `example.com.` can each be registered, and each verifies
   against the same domain's DNS. Only that domain's owner can publish the
   proof for either, so this gives nobody another's network.
-- **A node is written after its scene, through a queue.** `node.register`
-  has `scene.register` write the scene and its group first. If the node's own
-  event were then lost after its retries, a scene and a group would exist for
-  a node that does not. Sending `node.register` again makes another node,
-  scene and group, whatever idempotency value is sent.
+- **A node is the caller's to find again.** `node.register` works a node's
+  root out from the session and the idempotency value the caller sends. A
+  caller that never got its answer and asks again with another value, or
+  from a new session, registers another node, scene and group. Nothing
+  lists a session's nodes or removes one. A node nobody verifies makes no
+  keys.
+- **The idempotency value of a registration is kept only as a hash.** The
+  command writes it nowhere. The runtime (`@blossm/create-event` 0.0.58 and
+  later) makes each event's idempotency key a SHA-256 of the value with the
+  event's root, action and payload, so the value can't be read back from the
+  node's `register`. A short or guessable value can still be found by trying
+  values, so a client should send a random one, such as a uuid. A procedure
+  holds the hash once it is next deployed.
+- **A node's registration that keeps failing ends in the dead letters.**
+  After about 20 failed notices the `register` event's notice is moved to
+  `event-dead-letters`, where nothing alerts anyone. That node has no scene
+  and no `complete`, nothing was answered for it, and `node.verify` refuses
+  it. Asking again with the same value tries the work again.
+- **A session's old token can register a node as someone new.** A session
+  that was given a principal by one registration, and then registers with
+  another value using the token from before, which names no principal, is
+  given a second principal by `scene.register`, which the session then
+  holds in place of the first. This was so before registration took a
+  value. A browser replaces the cookie, so it takes a client that kept the
+  old one.
 - **On a local network no DNS is asked.** With `NODE_ENV` set to `local`,
   `node.verify` verifies any node that calls it.
 - **A node registered before verification existed** must verify before it

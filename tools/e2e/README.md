@@ -29,7 +29,7 @@ yarn e2e --email you@example.com --node-network example.com
 | `4_team` | An owner and a guest, neither with an account | Sharing a scene across the session, principal, group, scene and node domains: the owner lets the guest in, makes them an admin and a member again, puts them out and deletes the scene, and at each point the other is refused what is not theirs. Needs no email. |
 | `5_node` | Alice, then her node's key | A node is registered and proven through DNS, its key opens a connection, the connection publishes an update, and a revoked key stops working. This is how another network joins this one. |
 | `6_admins` | A founder, a deputy and a newcomer | Who may change a group: a member cannot, an admin can, a member may leave, an admin's role counts in the group's scene, and an admin leaves or steps down only when another admin says so. Needs no email. |
-| `7_scenes` | One person with two scenes | Entering one scene then the other, the token following, and a node with an unproven network being refused a key and told the DNS record it needs. Needs no email. |
+| `7_scenes` | One person with two scenes | Registering a node again with the same idempotency value and getting the same node, entering one scene then the other, the token following, and a node with an unproven network being refused a key and told the DNS record it needs. Needs no email. |
 | `8_networks` | A keeper, a helper and an outsider | Which networks a group lets in: an admin adds and removes them, a member and a stranger cannot, and the network an admin acts through stays. With one network deployed it shows who may change the list, not what a listed network can then do. Needs no email. |
 | `9_views` | Two people with no account; an owner, a guest and an outsider | The view of one's own session: it appears soon after the session starts, each person sees only their own, and a request with no token is refused. The scenes view, shown by group: the owner sees their scene, the guest sees it only while they are in its group, the outsider never does, and no token is refused. Needs no email. |
 
@@ -44,10 +44,22 @@ Run it with `node tools/e2e/run.mjs` to leave out yarn's own lines.
 
 ## What is kept between runs
 
-Each actor's cookies and notes are kept in `~/.blossm-e2e/<network>/`, readable
-only by you, so a signed-in actor needs no new code on the next run. They are
-session tokens for test accounts on that network: treat them as such. A key's
-secret is never kept.
+Each actor's cookies and notes are kept under `~/.blossm-e2e/<network>/`,
+readable only by you, so a signed-in actor needs no new code on the next run.
+They are session tokens for test accounts on that network: treat them as such.
+A key's secret is never kept.
+
+An account belongs to the inbox it was made with, and keeps its password for
+good. So the actors of each `--email` are kept apart, in a directory named by
+a hash of the address, never the address: going to another inbox and back
+finds each account's password where it was left. A run with no `--email`
+keeps its actors in `~/.blossm-e2e/<network>/` itself, and `--fresh` forgets
+only the actors of the address it is run with.
+
+Actors saved before this are in `~/.blossm-e2e/<network>/` itself. A run with
+`--email` no longer reads them. To keep an account's password, move its file
+into the directory that a run with that account's address names in its first
+line.
 
 The accounts, sessions, nodes and keys a run makes stay in the network. Each
 run adds one session per actor that starts one, and one key that it revokes.

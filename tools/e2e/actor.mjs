@@ -1,6 +1,7 @@
 // One person or program using a deployed network through its gateways, with
 // the cookies a browser would hold. State is kept between runs so a signed-in
 // actor needs no new emailed code each time.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -97,10 +98,15 @@ export const actor = (name, { network, dir, fetchFn = fetch } = {}) => {
       return token ? tokenClaims(token).context : undefined;
     },
     // gateway is "<domain>.<service>", as in "session.core".
-    command: (gateway, command, payload = {}, { root, auth } = {}) =>
+    // `idempotency` is a value a second try repeats, for a command that asks
+    // for one.
+    command: (gateway, command, payload = {}, { root, auth, idempotency } = {}) =>
       call("POST", `c.${gateway}`, `/${command}`, {
         body: {
-          headers: { issued: new Date().toISOString() },
+          headers: {
+            issued: new Date().toISOString(),
+            ...(idempotency && { idempotency }),
+          },
           payload,
           ...(root && { root }),
         },
@@ -128,15 +134,28 @@ export const actor = (name, { network, dir, fetchFn = fetch } = {}) => {
   };
 };
 
-export const stateDir = (network) =>
-  path.join(os.homedir(), ".blossm-e2e", network);
+// Where a network's actors are kept. An account belongs to the inbox it was
+// made with, so the actors of each `--email` are kept apart, under a hash of
+// the address and never the address itself. With no address they are kept in
+// the network's own directory.
+export const stateDir = (network, email, home = os.homedir()) =>
+  path.join(
+    home,
+    ".blossm-e2e",
+    network,
+    ...(email
+      ? [createHash("sha256").update(email.toLowerCase()).digest("hex").slice(0, 16)]
+      : [])
+  );
 
 // A fresh start. An account keeps its password for good, so the actor keeps
 // it too: without it the account could never be signed in to again.
 export const forget = (dir) => {
   if (!fs.existsSync(dir)) return;
-  for (const name of fs.readdirSync(dir)) {
-    const file = path.join(dir, name);
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    // A directory holds the actors of an address, which are not this run's.
+    if (!entry.isFile()) continue;
+    const file = path.join(dir, entry.name);
     const { password } = JSON.parse(fs.readFileSync(file, "utf8")).notes || {};
     if (password)
       fs.writeFileSync(

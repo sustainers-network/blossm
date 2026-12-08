@@ -38,6 +38,16 @@ testing:
           action: register
           payload:
             network: some.node-network
+        # Its registration finished, which gives it its scene.
+        - domain: node
+          service: system
+          root: some-node-root
+          action: complete
+          payload:
+            scene:
+              root: some-scene-root
+              service: core
+              network: local.network
       context:
         node:
           root: some-node-root
@@ -51,6 +61,21 @@ testing:
           service: system
           network: local.network
       code: 204
+    # 2. A node whose registration isn't finished: 409.
+    - pre:
+        # A registered node with no `complete` yet.
+        - domain: node
+          service: system
+          root: some-unfinished-node-root
+          action: register
+          payload:
+            network: some.node-network
+      context:
+        node:
+          root: some-unfinished-node-root
+          service: system
+          network: local.network
+      code: 409
 
 #don't change
 procedure: command

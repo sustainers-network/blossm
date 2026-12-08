@@ -65,12 +65,12 @@
     inquirer "^14.3.0"
     yaml "^2.9.1"
 
-"@blossm/command-event@^0.0.2":
-  version "0.0.2"
-  resolved "https://registry.yarnpkg.com/@blossm/command-event/-/command-event-0.0.2.tgz#3921cfcc6b7ccc98916a09881f8d616be4a19552"
-  integrity sha512-/o0+uEUFefhxjw0TjLBjbFugsFWI2mi/Di+V7EooiMmHHmT9+RUrlmk4KyQAsHpPMidVVD8sBbYKj5mwpUDwpA==
+"@blossm/command-event@^0.0.3":
+  version "0.0.3"
+  resolved "https://registry.yarnpkg.com/@blossm/command-event/-/command-event-0.0.3.tgz#f1b9d0cff65fa5bb4c253ec0026697d3e5db7457"
+  integrity sha512-aTMSoOngOF7+OH3UZ0HfF1YutUyyJPWpwzUihTgdlcHoCdnmwIaPd85rbYXuQB+rGFWQt/0FoVtbt2+YRwjbSQ==
   dependencies:
-    "@blossm/create-event" "^0.0.57"
+    "@blossm/create-event" "^0.0.58"
     "@blossm/datetime" "^0.0.19"
     "@blossm/errors" "^0.0.41"
     "@blossm/event-outcome-consts" "^0.0.2"
@@ -78,12 +78,12 @@
     "@blossm/step-key" "^0.0.2"
     "@blossm/uuid" "^0.0.11"
 
-"@blossm/command-post@>=0.0.315":
-  version "0.0.315"
-  resolved "https://registry.yarnpkg.com/@blossm/command-post/-/command-post-0.0.315.tgz#d6edb8dc8a319620bb0ae0f8d0f4dfe5a9b1866f"
-  integrity sha512-gsv/hL68NEdqMjOV8tolqfD3zQI8X5EnXGjif2qK5Tzq+NQnpnXjvw5uQV0o39TZjrCjxP7ZbDmXcLvkf7EwHg==
+"@blossm/command-post@>=0.0.316":
+  version "0.0.316"
+  resolved "https://registry.yarnpkg.com/@blossm/command-post/-/command-post-0.0.316.tgz#78a08cce83da38f1045e5aea42bfe08b4d03ef7a"
+  integrity sha512-nlFwu/4ahPL1fXTeloVny0wwVmzdilJndfj919VWYxcTminXmVQzPZ/+hhlp47dNsvX+mxJ4f7s56uuDVnKh+w==
   dependencies:
-    "@blossm/create-event" "^0.0.57"
+    "@blossm/create-event" "^0.0.58"
     "@blossm/datetime" "^0.0.19"
     "@blossm/errors" "^0.0.41"
     "@blossm/event-outcome-consts" "^0.0.2"
@@ -116,10 +116,10 @@
   dependencies:
     fast-json-stable-stringify "2.1.0"
 
-"@blossm/create-event@^0.0.57":
-  version "0.0.57"
-  resolved "https://registry.yarnpkg.com/@blossm/create-event/-/create-event-0.0.57.tgz#d8189187b06584f4fa0936c44038ffe4b0c26e24"
-  integrity sha512-CjKVeJw6G6U1xZEuHQDYdEufl3zrHZEDXAP6nKNCtmSbQUGOmUmtlZODPs38ceoMikP8lVlkqv3eDIeCOhSvLw==
+"@blossm/create-event@^0.0.58":
+  version "0.0.58"
+  resolved "https://registry.yarnpkg.com/@blossm/create-event/-/create-event-0.0.58.tgz#0e4a3c1f8b98646f151d8821d26f64c1cde7ddb9"
+  integrity sha512-BZ8czlFv5S+dPAQ/UVPVKNR4wSaLhD1+gtHVZBSpJD1vBWr4igIwVmrK5QHhAShqgVgn8A06CNYDa5kNL0bacA==
   dependencies:
     "@blossm/cononical-string" "^0.0.10"
     "@blossm/datetime" "^0.0.19"
