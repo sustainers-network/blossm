@@ -145,8 +145,15 @@ export default async ({
   // `required` is the second proof to ask for once this challenge is
   // answered, when the account asks for one: the answer then gives the
   // session nothing. `method` is how this challenge is answered: `email`,
-  // with the code made and mailed here, or `password`, with the password of
-  // the account in `upgrade`, for which nothing is made, mailed or counted.
+  // with the code made and mailed here; `password`, with the password of
+  // the account in `upgrade`, for which nothing is made, mailed or counted;
+  // or `app`, with a code of the authenticator app of the account in
+  // `account`, or one of its recovery codes: nothing is made, mailed or
+  // counted for that either, and `challenge.answer` has the command that
+  // owns those codes check it. `account` is also named beside a `required`
+  // of that method, and is kept for the second challenge; and by a sign-in's
+  // mailed code, as the account whose second proof `challenge.answer` reads
+  // once the code is right.
   // `root` is the root to make it on, when the caller works one out: a
   // challenge already there is not made again, and only its token is signed.
   options: {
@@ -156,6 +163,7 @@ export default async ({
     purpose = "sign-in",
     required,
     method = "email",
+    account,
     root: given,
   } = {},
   aggregateFn,
@@ -296,6 +304,7 @@ export default async ({
           ...(hashedCode && { code: hashedCode }),
           ...(delivery && { delivery }),
           ...(required && { required }),
+          ...(account && { factorAccount: account }),
           ...(upgrade && { upgrade }),
           ...(claims && { claims }),
           issued: deps.stringDate(),

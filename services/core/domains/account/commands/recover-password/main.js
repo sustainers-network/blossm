@@ -79,6 +79,16 @@ export default async ({ payload, context, commandFn, aggregateFn }) => {
       // What the mail says the code is for, when there is a mail.
       purpose: "recover-password",
       ...(recoverable && {
+        // An account whose second proof is an authenticator app asks for
+        // it here too: the mailed code then replaces nothing, and a code
+        // from the app or a recovery code is asked for next. A second proof
+        // that is a mailed code is not asked for: the mailbox is the proof
+        // either way.
+        ...(account.state.twoFactor?.enabled &&
+          account.state.twoFactor.method == "app" && {
+            required: { method: "app" },
+            account: account.state.account,
+          }),
         events: [
           {
             domain: "account",

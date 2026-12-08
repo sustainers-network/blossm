@@ -197,4 +197,71 @@ describe("Command handler unit tests", () => {
     expect(await thrownBy({ logEventsFn: fake.rejects(down) })).to.equal(down);
     expect(compare).to.not.have.been.called;
   });
+
+  describe("for an authenticator app", () => {
+    const app = {
+      ...account,
+      state: { ...account.state, twoFactor: { method: "app", enabled: true } },
+    };
+
+    it("has the try counted and the code checked by the command that owns the codes, compares no password, and turns the second proof off on the account's next number", async () => {
+      const commandFn = fake.resolves({ body: { number: 5, proof: {} } });
+      const logEventsFn = fake();
+
+      const result = await main({
+        payload: { code: "123456", password: "some-password" },
+        context,
+        aggregateFn: stores({ held: app }),
+        commandFn,
+        logEventsFn,
+      });
+
+      expect(commandFn).to.have.been.calledOnceWith({
+        domain: "account",
+        name: "verify-authenticator",
+        payload: { code: "123456" },
+        options: { account: accountRoot, counted: true },
+      });
+      expect(compare).to.not.have.been.called;
+      expect(logEventsFn).to.not.have.been.called;
+      expect(result.events).to.deep.equal([
+        {
+          action: "disable-two-factor",
+          root: accountRoot,
+          correctNumber: 5,
+          payload: { twoFactor: { enabled: false } },
+        },
+      ]);
+    });
+
+    it("refuses the password alone as a wrong code, with nothing checked", async () => {
+      const commandFn = fake();
+
+      const error = await thrownBy({ aggregateFn: stores({ held: app }), commandFn });
+
+      expect(error.statusCode).to.equal(409);
+      expect(error.toJSON().info).to.deep.equal({ reason: "wrong" });
+      expect(commandFn).to.not.have.been.called;
+      expect(compare).to.not.have.been.called;
+    });
+
+    it("passes on what a wrong code is refused with, and writes nothing", async () => {
+      const refusal = Object.assign(new Error("This code is wrong."), { statusCode: 409 });
+
+      const error = await thrownBy({
+        payload: { code: "000000" },
+        aggregateFn: stores({ held: app }),
+        commandFn: fake.rejects(refusal),
+      });
+
+      expect(error).to.equal(refusal);
+    });
+  });
+
+  it("refuses no password as a wrong one for a second proof that is a mailed code", async () => {
+    const error = await thrownBy({ payload: { code: "123456" } });
+    expect(error.statusCode).to.equal(400);
+    expect(error.toJSON().info).to.deep.equal({ reason: "password" });
+    expect(compare).to.not.have.been.called;
+  });
 });

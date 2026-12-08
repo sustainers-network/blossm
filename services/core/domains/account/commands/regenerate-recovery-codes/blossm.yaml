@@ -1,0 +1,137 @@
+name: regenerate-recovery-codes
+domain: account
+service: core
+
+# This command must be issued from an account context. It needs no permission:
+# it only acts on the account in the caller's own token.
+contexts:
+  - account
+
+# The fields a payload may hold and the type of each. The command refuses a
+# payload that breaks this (409) before its handler runs.
+payload:
+  # A code from the authenticator app.
+  code: string
+
+dependencies:
+  "@blossm/errors": "*"
+
+devDependencies:
+  "mocha": "^11.6.0"
+  "chai": "^5.2.0"
+  "sinon": "^21.0.0"
+  "sinon-chai": "^4.0.0"
+
+# What the build runs against this command before deploying it.
+testing:
+  # Payloads for the validation made from `payload` above.
+  validate:
+    # Each of these must pass validation.
+    ok:
+      # A code that is a string of digits.
+      - code: "123456"
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409. The first is also posted to the running command,
+    # which must answer 409.
+    bad:
+      # A code that is not a string.
+      - code:
+          a: 1
+
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
+  dependencies:
+    # The account store, which the command reads and writes. It is the command's
+    # own, so it would be started unlisted too.
+    - domain: account
+      procedure: event-store
+      service: core
+    # The real command that owns an authenticator app's codes, called to say
+    # whether the code is right and what the account is then to keep.
+    - domain: account
+      name: verify-authenticator
+      procedure: command
+      service: core
+
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. A `pre` value
+  # that starts with `#` is stored as the hash of the rest. `code` is the
+  # status expected.
+  steps:
+    # An account with no authenticator app: 409.
+    - pre:
+        # A username account.
+        - domain: account
+          service: core
+          root: some-plain-account-root
+          action: register-username
+          payload:
+            username: some-plain-username
+            password: "#some-password"
+            account:
+              root: some-plain-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+      payload:
+        code: "123456"
+      context:
+        account:
+          root: some-plain-account-root
+          service: some-service
+          network: some.network
+      code: 409
+
+    # A recovery code, for an account whose second proof is an authenticator
+    # app: 409. Only a code from the app makes new ones.
+    - pre:
+        # A username account.
+        - domain: account
+          service: core
+          root: some-account-root
+          action: register-username
+          payload:
+            username: some-username
+            password: "#some-password"
+            account:
+              root: some-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+        # Its authenticator app, confirmed, with one recovery code.
+        - domain: account
+          service: core
+          root: some-account-root
+          action: enable-authenticator
+          payload:
+            twoFactor:
+              method: app
+              enabled: true
+            authenticatorId: some-authenticator-id
+            authenticatorSecret: some-encrypted-secret
+            totpStep: 58000000
+            recoveryCodes:
+              - some-salt:07ac9274387f1712b139e61767f1786285d8fb05249584f0e719fe5c7eafdb85
+      payload:
+        code: 00112233445566778899aabbccddeeff
+      context:
+        account:
+          root: some-account-root
+          service: some-service
+          network: some.network
+      code: 409
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-account-regen-codes@blossm-network-development.iam.gserviceaccount.com

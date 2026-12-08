@@ -42,7 +42,9 @@ schema:
   # From `authenticate`: when the password was found right, the number of that
   # event on its root, and how the session proved itself (`password`). On a
   # challenge, `method` is how it is answered: `email`, with the code mailed
-  # for it, or `password`, with the password of the account in its upgrade.
+  # for it, `password`, with the password of the account in its upgrade, or
+  # `app`, with a code of the authenticator app of the account in
+  # `factorAccount` or one of its recovery codes.
   authenticated: String
   authenticationNumber: Number
   method: String
@@ -52,13 +54,31 @@ schema:
   # which `challenge.issue-factor` makes on a root worked out from the proof.
   required:
     method: String
+  # On a sign-in's mailed code: the account it signs in to, whose second
+  # proof is read when the code is found right and then kept as `required`
+  # on the `answer`. On a proof that asks for a code of an authenticator app
+  # next, and on the
+  # challenge answered with that code: the account whose app it is, which
+  # the code is checked against whatever the sign-in gives the session. On
+  # that challenge's `answer`: `factor`, the event that records the
+  # code's use, which is written to that account before anything else, and
+  # `proof`, a slow hash of the code that answered, for a caller that sends
+  # it again. The code is never kept.
+  factorAccount:
+    root: String
+    service: String
+    network: String
+  factor: Object
+  proof: String
   # Set by `complete`: the hash of the `answer` or `authenticate` event it
   # finished, how it ended (`completed`, `next-factor` when a second proof
   # is asked for first, `stale-merge` when the merge the
   # challenge carried was out of date, `identity-taken` when the email it
   # carried an account or a claim for had been given one, `stale-account`
   # when the account it was to change had changed, `session-has-account` when the session
-  # had been given another account, or `session-terminated`), and the session
+  # had been given another account, `session-terminated`, or
+  # `factor-replayed` when the code's use could not be written to the
+  # account because that code was used elsewhere at the same moment), and the session
   # with the principal and account it was given.
   source: String
   outcome: String
@@ -117,6 +137,10 @@ testing:
         method: email
         required:
           method: password
+        factorAccount:
+          root: some-factor-account-root
+          service: some-account-service
+          network: some.account-network
         delivery: some-encrypted-delivery
         issued: 2020-01-03T00:02:12.000Z
         upgrade:
@@ -132,12 +156,16 @@ testing:
           aud: some-audience
           sub: some-subject
           iss: 2020-01-03T00:02:15.000Z
-    # The challenge answered, on the same root. The state must hold the time and
-    # the answer's number.
+    # The challenge answered, on the same root. The state must hold the time,
+    # the answer's number, the event recording an authenticator code's use
+    # and the hash of that code.
     - action: answer
       payload:
         answered: "2020-01-03T00:02:13.000Z"
         answerNumber: 1
+        factor:
+          any: thing
+        proof: some-hash-of-the-code
     # A failed attempt, third in order. The handler counts it and does not keep
     # its id, so `result` gives the state to expect: one attempt.
     - action: fail

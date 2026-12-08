@@ -27,6 +27,20 @@ actions:
   # second. Both numbered.
   - enable-two-factor
   - disable-two-factor
+  # An authenticator app as the second proof. `account.begin-authenticator`
+  # writes the first, with a new secret that nothing asks for yet, and
+  # `account.confirm-authenticator` the second, once a code made from that
+  # secret is sent: the secret is then the account's, with its recovery
+  # codes. `challenge.answer` writes one of the next two before it signs
+  # anyone in: the time step of the code it accepted, so that the code is
+  # accepted once, or the recovery code that was used, which the store
+  # takes off the account's list. Each names the challenge it answered.
+  # `account.regenerate-recovery-codes` writes the last. All numbered.
+  - begin-authenticator
+  - enable-authenticator
+  - record-totp-step
+  - use-recovery-code
+  - regenerate-recovery-codes
   # A count of registrations asked for from one address, on a root worked out
   # from the address. Counts are never removed: every counted request stays
   # as an event.
@@ -60,10 +74,33 @@ schema:
     network: String
   # Whether a sign-in to the account asks for a second proof, and which:
   # `email`, a code mailed to the account's address after its password, or
-  # its password after a code.
+  # its password after a code; or `app`, a code from an authenticator app
+  # or a recovery code after either.
   twoFactor:
     method: String
     enabled: Boolean
+  # An authenticator app's secret, encrypted with the `authenticator/secret`
+  # key: the one waiting for its first code, and the one the account asks
+  # codes of. A secret is never kept plain.
+  authenticatorPending: String
+  authenticatorSecret: String
+  # What one setting up of an app is known by: random, made with its secret
+  # and kept until the app is turned off. The use of a code names the one it
+  # was checked against.
+  authenticatorId: String
+  # The time step of the last code accepted, in 30 seconds since 1970. A
+  # code of that step or an earlier one is refused.
+  totpStep: Number
+  # The recovery codes not yet used, each as its salt and its salted SHA-256
+  # digest. A code is never kept.
+  recoveryCodes:
+    - String
+  # Only on `use-recovery-code`: what the account kept of the code that was
+  # used, which is then taken off the list above.
+  recoveryCode: String
+  # The root of the challenge whose answer last used a code of the app or a
+  # recovery code to sign in, written with that use.
+  factorChallenge: String
   # A hash of the session a username account was registered from.
   initiator: String
   # From `complete`: the hash of the `register-username` event, and how the
@@ -200,7 +237,47 @@ testing:
       payload:
         twoFactor:
           enabled: false
-    # A registration counted, eleventh in order. The handler keeps the time in
+    # An authenticator app's secret waiting for its first code, eleventh in
+    # order: the state must hold it.
+    - action: begin-authenticator
+      payload:
+        authenticatorId: some-authenticator-id
+        authenticatorPending: some-encrypted-pending-secret
+    # The app confirmed, twelfth in order: the state must hold the secret,
+    # the step of the code that confirmed it, the recovery codes and that
+    # the second proof is on.
+    - action: enable-authenticator
+      payload:
+        twoFactor:
+          method: app
+          enabled: true
+        authenticatorSecret: some-encrypted-secret
+        totpStep: 58000000
+        recoveryCodes:
+          - some-salt:some-digest
+          - some-other-salt:some-other-digest
+    # A code accepted, thirteenth in order: the state must hold its step.
+    - action: record-totp-step
+      payload:
+        totpStep: 58000001
+        authenticatorId: some-authenticator-id
+        factorChallenge: some-challenge-root
+    # A recovery code used, fourteenth in order. The handler takes it off
+    # the list, so `result` gives the state to expect.
+    - action: use-recovery-code
+      payload:
+        recoveryCode: some-salt:some-digest
+      result:
+        recoveryCodes:
+          - some-other-salt:some-other-digest
+    # New recovery codes, fifteenth in order: the state must hold them and
+    # the step of the code that asked for them.
+    - action: regenerate-recovery-codes
+      payload:
+        totpStep: 58000002
+        recoveryCodes:
+          - some-new-salt:some-new-digest
+    # A registration counted, sixteenth in order. The handler keeps the time in
     # a list, so `result` gives the state to expect.
     - action: request
       payload:
@@ -423,6 +500,119 @@ testing:
             password: some-password-hash
             twoFactor:
               enabled: false
+        # An authenticator app turned off: what it was known by, its secret,
+        # the step of its last code and its recovery codes go with it.
+        - state:
+            username: some-username
+            twoFactor:
+              method: app
+              enabled: true
+            authenticatorId: some-authenticator-id
+            authenticatorSecret: some-encrypted-secret
+            totpStep: 58000000
+            recoveryCodes:
+              - some-salt:some-digest
+          payload:
+            twoFactor:
+              enabled: false
+          result:
+            username: some-username
+            twoFactor:
+              enabled: false
+    - action: begin-authenticator
+      examples:
+        # A secret waiting for its first code: it is added and the rest is
+        # kept.
+        - state:
+            username: some-username
+            password: some-password-hash
+          payload:
+            authenticatorPending: some-encrypted-pending-secret
+          result:
+            username: some-username
+            password: some-password-hash
+            authenticatorPending: some-encrypted-pending-secret
+    - action: enable-authenticator
+      examples:
+        # The app confirmed: the secret, the step, the recovery codes and the
+        # second proof are added, the secret that was waiting is dropped and
+        # the rest is kept.
+        - state:
+            username: some-username
+            authenticatorPending: some-encrypted-secret
+          payload:
+            twoFactor:
+              method: app
+              enabled: true
+            authenticatorSecret: some-encrypted-secret
+            totpStep: 58000000
+            recoveryCodes:
+              - some-salt:some-digest
+          result:
+            username: some-username
+            twoFactor:
+              method: app
+              enabled: true
+            authenticatorSecret: some-encrypted-secret
+            totpStep: 58000000
+            recoveryCodes:
+              - some-salt:some-digest
+    - action: record-totp-step
+      examples:
+        # A code accepted: its step replaces the one before and the rest is
+        # kept.
+        - state:
+            authenticatorSecret: some-encrypted-secret
+            totpStep: 58000000
+          payload:
+            totpStep: 58000001
+          result:
+            authenticatorSecret: some-encrypted-secret
+            totpStep: 58000001
+    - action: use-recovery-code
+      examples:
+        # A recovery code used: it is taken off the list and the rest is
+        # kept.
+        - state:
+            totpStep: 58000000
+            recoveryCodes:
+              - some-salt:some-digest
+              - some-other-salt:some-other-digest
+          payload:
+            recoveryCode: some-salt:some-digest
+            factorChallenge: some-challenge-root
+          result:
+            totpStep: 58000000
+            factorChallenge: some-challenge-root
+            recoveryCodes:
+              - some-other-salt:some-other-digest
+        # One that is on the list no longer: nothing changes.
+        - state:
+            recoveryCodes:
+              - some-other-salt:some-other-digest
+          payload:
+            recoveryCode: some-salt:some-digest
+          result:
+            recoveryCodes:
+              - some-other-salt:some-other-digest
+    - action: regenerate-recovery-codes
+      examples:
+        # New recovery codes: the list and the step are replaced and the rest
+        # is kept.
+        - state:
+            authenticatorSecret: some-encrypted-secret
+            totpStep: 58000000
+            recoveryCodes:
+              - some-salt:some-digest
+          payload:
+            totpStep: 58000002
+            recoveryCodes:
+              - some-new-salt:some-new-digest
+          result:
+            authenticatorSecret: some-encrypted-secret
+            totpStep: 58000002
+            recoveryCodes:
+              - some-new-salt:some-new-digest
     - action: request
       examples:
         # A first registration: its time starts the list.

@@ -151,6 +151,33 @@ describe("Command handler unit tests", () => {
     assert(!options.includes(newPassword) && !options.includes(email));
   });
 
+  it("asks for a code of the account's authenticator app after the mailed code, and for nothing more when its second proof is a mailed code", async () => {
+    const withFactor = (twoFactor) => ({
+      ...withEmail,
+      state: { ...withEmail.state, twoFactor },
+    });
+
+    const app = await run({ account: withFactor({ method: "app", enabled: true }) });
+    const mailed = await run({ account: withFactor({ method: "email", enabled: true }) });
+    const off = await run({ account: withFactor({ enabled: false }) });
+
+    const { options } = app.commandFn.firstCall.args[0];
+    assert.deepEqual(options.required, { method: "app" });
+    assert.deepEqual(options.account, reference(accountRoot));
+    // What the code is to write is carried as before, for the second
+    // challenge.
+    assert.equal(options.events[0].action, "set-password");
+    for (const { commandFn } of [mailed, off]) {
+      assert.equal("required" in commandFn.firstCall.args[0].options, false);
+      assert.equal("account" in commandFn.firstCall.args[0].options, false);
+    }
+    // The answer is the same either way.
+    assert.deepEqual(
+      { ...app.result, response: { ...app.result.response, receipt: 0 } },
+      { ...off.result, response: { ...off.result.response, receipt: 0 } }
+    );
+  });
+
   it("carries no upgrade for a session that has a principal, which signs in with the new password", async () => {
     const { commandFn } = await run({
       account: withEmail,

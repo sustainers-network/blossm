@@ -1,0 +1,185 @@
+name: verify-authenticator
+domain: account
+service: core
+
+# The fields a payload may hold and the type of each. The command refuses a
+# payload that breaks this (409) before its handler runs. The account the
+# code is checked against and what the code is for are named in `options` by
+# the command that calls this one, and are never a caller's to choose: no
+# gateway has a route here.
+payload:
+  # A code from an authenticator app, or a recovery code.
+  code: string
+
+dependencies:
+  "@blossm/errors": "*"
+  "@blossm/gcp-kms": "*"
+
+devDependencies:
+  "mocha": "^11.6.0"
+  "chai": "^5.2.0"
+  "sinon": "^21.0.0"
+  "sinon-chai": "^4.0.0"
+
+# What the build runs against this command before deploying it.
+testing:
+  # Payloads for the validation made from `payload` above.
+  validate:
+    # Each of these must pass validation.
+    ok:
+      # A code that is a string of digits.
+      - code: "123456"
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409. The first is also posted to the running command,
+    # which must answer 409.
+    bad:
+      # A code that is not a string.
+      - code:
+          a: 1
+
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
+  dependencies:
+    # The account store, the command's own: the account is read from it, and
+    # a count of codes tried is written to it when one is asked for.
+    - domain: account
+      procedure: event-store
+      service: core
+
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. A `pre` value
+  # that starts with `#` is stored as the hash of the rest. `options` is passed
+  # to the command beside the payload. `code` is the status expected. A
+  # `response` must be held in the body; a key with no value only has to be
+  # there.
+  steps:
+    # No account named: 400.
+    - payload:
+        code: "123456"
+      code: 400
+
+    # An account with no authenticator app: 409, as for a wrong code.
+    - pre:
+        # A username account.
+        - domain: account
+          service: core
+          root: some-plain-account-root
+          action: register-username
+          payload:
+            username: some-plain-username
+            password: "#some-password"
+            account:
+              root: some-plain-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+      payload:
+        code: "123456"
+      options:
+        account: some-plain-account-root
+      code: 409
+
+    # A recovery code of an account whose second proof is an authenticator
+    # app: 200, with the event that leaves the account the one other code,
+    # and the number to write it at. Nothing is written here.
+    - pre:
+        # A username account.
+        - domain: account
+          service: core
+          root: some-account-root
+          action: register-username
+          payload:
+            username: some-username
+            password: "#some-password"
+            account:
+              root: some-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+        # Its authenticator app, confirmed, with two recovery codes: the one
+        # sent below and another.
+        - domain: account
+          service: core
+          root: some-account-root
+          action: enable-authenticator
+          payload:
+            twoFactor:
+              method: app
+              enabled: true
+            authenticatorId: some-authenticator-id
+            authenticatorSecret: some-encrypted-secret
+            totpStep: 58000000
+            recoveryCodes:
+              - some-salt:07ac9274387f1712b139e61767f1786285d8fb05249584f0e719fe5c7eafdb85
+              - some-other-salt:2801276d8eaf2535934f3184eeb999a9883a1f912786e0bd68783e7403f0b68d
+      payload:
+        code: 00112233445566778899aabbccddeeff
+      options:
+        account: some-account-root
+      response:
+        number: 2
+        proof:
+          action: use-recovery-code
+          payload:
+            recoveryCode: some-salt:07ac9274387f1712b139e61767f1786285d8fb05249584f0e719fe5c7eafdb85
+            authenticatorId: some-authenticator-id
+      code: 200
+
+    # The same code typed with dashes and capitals: 200 all the same.
+    - payload:
+        code: 0011-2233-4455-6677-8899-AABB-CCDD-EEFF
+      options:
+        account: some-account-root
+      response:
+        number: 2
+        proof:
+          action: use-recovery-code
+      code: 200
+
+    # A recovery code the account does not have: 409.
+    - payload:
+        code: ffffffffffffffffffffffffffffffff
+      options:
+        account: some-account-root
+      code: 409
+
+    # A recovery code does not make new recovery codes: 409, and the try is
+    # counted.
+    - payload:
+        code: 00112233445566778899aabbccddeeff
+      options:
+        account: some-account-root
+        purpose: regenerate
+        counted: true
+      code: 409
+
+    # Something that is neither kind of code: 409, before any secret is read.
+    - payload:
+        code: some-code
+      options:
+        account: some-account-root
+      code: 409
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-account-verify-auth@blossm-network-development.iam.gserviceaccount.com
+
+# Granted to the runtime identity by the deployment.
+keys:
+  # An authenticator app's secret is kept encrypted. It is read here, for the
+  # one use of making the codes a sent code is compared with, and by no other
+  # procedure.
+  - ring: authenticator
+    name: secret
+    use: decrypt
