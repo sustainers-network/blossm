@@ -396,6 +396,10 @@ the caller sees for such an error is unknown.
   when there is no address to mail. No password. `options.identity` names
   what the request is counted against in place of the email, for a caller
   that has to answer alike whether or not there is an address.
+  `options.purpose` names what the code is for, which the mail says:
+  `sign-in` when none is named, `recover-password` or `add-email`. Any
+  other is 400 before anything is counted. Options come only from the
+  command that calls this one, never from a payload.
 - Preconditions: in this order. The network of the caller's signed context,
   or this service's own when the context has none, is a domain in its
   standard written form, or 400 with nothing counted or mailed. Fewer than 5
@@ -416,8 +420,14 @@ the caller sees for such an error is unknown.
   "<code> is your code to sign in to <network>.", then, only when the network
   is not this service's own, "<network> uses Blossm for sign-in.", then "If
   you didn't ask for this code, ignore this email and don't share the code.",
-  with an empty line between them. The same words are mailed for an added
-  email and for a recovery. The network is the one checked above,
+  with an empty line between them. That is a sign-in's mail. For
+  `recover-password` the subject is "Your password reset code for
+  <network>" and the first line "<code> is your code to replace the
+  password of your account on <network>." For `add-email` the subject is
+  "Your code to add this email to an account on <network>" and the first
+  line "<code> is your code to make this email address the recovery and
+  sign-in address of an account on <network>." The other lines are the
+  same. No mail names a username, an account or an address. The network is the one checked above,
   never a payload field. All in core.challenge.
 - Timing: the counts are written before anything else. The `issue` event is
   written before the answer. This command mails nothing and calls no other
@@ -1751,7 +1761,9 @@ the caller sees for such an error is unknown.
   name. Nothing is answered to `challenge.issue` or to the person signing
   in.
 - Events: `complete` in comms.email, on a root that is the `issue` event's
-  hash, numbered 0, with `source` (that hash) and `outcome: accepted`. No
+  hash, numbered 0, with `source` (that hash) and `outcome`: `accepted`
+  once the mail server took the mail, or `no-delivery` for a challenge
+  that is mailed to nobody. No
   address, code, subject, message or answer of the mail server. Nothing is
   written before the mail is sent.
 - Timing: decrypt, check the mail server, send, then store `complete`. This
@@ -1781,7 +1793,7 @@ the caller sees for such an error is unknown.
 - Procedure: `services/comms/domains/email/event_store`
 - Caller: `send-auth-code`, inside the deployment. On no gateway.
 - Input: action `complete`. State is `source`, the hash of the `issue` event
-  the mail was for, and `outcome`. Action `send-auth-code` is still taken and
+  the mail was for, and `outcome`, `accepted` or `no-delivery`. Action `send-auth-code` is still taken and
   changes nothing: no command writes it, and it stays for older events.
 - Result: the payload is merged over the state. The store keeps one
   `complete` per source event for the command.
