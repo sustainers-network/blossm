@@ -659,6 +659,10 @@ signature: the `producer` key of each store, and `jwt/access`,
   away. `session.upgrade` no longer signs: after it is deployed, remove its
   runtime identity's `cloudkms.signer` and `cloudkms.viewer` on `jwt/access`
   by hand. Only `session.access` signs access tokens.
+- A deployment never takes an invoker or queue grant away either.
+  `challenge.issue` no longer reads the account store, and the challenge
+  gateway no longer routes to `challenge.issue`: once both are deployed,
+  remove those three grants by hand.
 
 ```bash
 # Take away the signing grant `session.upgrade` no longer uses.
@@ -667,6 +671,20 @@ for ROLE in roles/cloudkms.signer roles/cloudkms.viewer; do
     --member=serviceAccount:blossm-session-upgrade@blossm-network-development.iam.gserviceaccount.com \
     --role="$ROLE" --project=blossm-network-development --account="$OPERATOR"
 done
+
+# Take away what `challenge.issue` and the challenge gateway no longer use.
+gcloud run services remove-iam-policy-binding us-east1-event-store-core-account-1976011256 \
+  --region=us-east1 --project=blossm-network-development \
+  --member='serviceAccount:blossm-challenge-issue@blossm-network-development.iam.gserviceaccount.com' \
+  --role=roles/run.invoker --condition=None --account="$OPERATOR"
+gcloud tasks queues remove-iam-policy-binding event-store-core-account \
+  --location=us-east1 --project=blossm-network-development \
+  --member='serviceAccount:blossm-challenge-issue@blossm-network-development.iam.gserviceaccount.com' \
+  --role=roles/cloudtasks.enqueuer --condition=None --account="$OPERATOR"
+gcloud run services remove-iam-policy-binding us-east1-command-core-challenge-is-3479535689 \
+  --region=us-east1 --project=blossm-network-development \
+  --member='serviceAccount:blossm-challenge-gateway@blossm-network-development.iam.gserviceaccount.com' \
+  --role=roles/run.invoker --condition=None --account="$OPERATOR"
 
 # Rotate: add a version. It takes the key's default algorithm.
 gcloud kms keys versions create --key=access --keyring=jwt --location=global \

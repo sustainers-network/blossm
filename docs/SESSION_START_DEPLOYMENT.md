@@ -40,11 +40,20 @@ are not there:
 - For `save`, a strict route: the `session.terminated` fact, and the
   `scene.deleted` fact for a token that carries a scene, with invoker on each
   for the gateway. With `privileges: none` no role or permission is looked up.
-- What `save` calls: `challenge.issue`, `challenge.password`,
-  `challenge.answer` and its gateway, `session.upgrade`, `session.access`, the email command, and the account, principal, group and
-  challenge event stores. `save` and `challenge.issue` read the
-  `email-hmac-key` secret and use Cloud KMS for the email and for signing the
-  challenge.
+- What `save` calls itself: `challenge.issue` and `challenge.password`, and
+  the account and principal event stores, which it reads. Its build grants
+  it those.
+- What those call in turn, each granted by its own build, and each to be
+  deployed before `save` is: for `challenge.password`, `account.register`
+  first (it finishes an account whose setup stopped partway, and a sign-in
+  to one fails without it), then `session.upgrade`, `session.access`, and
+  the challenge, account, principal and group event stores. For
+  `challenge.issue`, the challenge event store. Answering an email's code
+  then goes through `challenge.answer` and its gateway, `session.upgrade`,
+  `session.access`, the email command, and the account, principal, group
+  and challenge event stores.
+- `save` and `challenge.issue` read the `email-hmac-key` secret and use
+  Cloud KMS for the email and for signing the challenge.
 - What `terminate` and `change-scene` use: the session event store. For
   `change-scene` also the scene and group event stores.
 

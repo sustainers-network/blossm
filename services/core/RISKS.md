@@ -49,18 +49,38 @@ it is closed.
   by `session.access`. Answering a new email code for the same account
   writes the account's principal back; a session signed in with a password
   has to be started anew. Nobody else's session or account is touched.
-- **A sign-in with a password carries nothing over from the session.** A
-  session that registered a scene before signing in holds roles on a
-  principal of its own. Signing in with an email hands those to the
-  account's principal; signing in with a username and password does not,
-  and the session's principal is replaced by the account's. The roles stay
-  on a principal no session holds.
+- **A password sign-in's merge is worked out before the password is
+  compared.** `session.save` reads the username's account and the two
+  principals to work out which roles the session's own principal hands
+  over, and passes the events on. It writes nothing and refuses nothing,
+  but for a session with a principal of its own a username that has an
+  account costs two reads more than one that has none. Whether a username
+  is taken is public anyway, see Account.
+- **Some password sign-ins hand nothing over.** An account whose setup has
+  not finished is signed in to with the session's own roles left where
+  they are, since its principal may not exist yet. The roles stay on a
+  principal no session holds.
+- **A merge that goes stale costs a password sign-in one of its five
+  pickups.** The session's principal changed between the merge being
+  worked out and written. The sign-in is answered 409 `stale-merge`, and
+  the same password sent again is proved again with a new merge. Five such
+  in a row, or with other repeats, and the session can no longer be signed
+  in with a password.
+- **A session signed in to an account can tell whether an email is that
+  account's own.** `session.save` answers its own account's email 202, as
+  it answers a session with no account, and any other address 400, "The
+  session already belongs to a different subject." Only the holder of that
+  session's token can ask. Answering every address 202 means issuing a
+  challenge whose upgrade `session.upgrade` then refuses, and deciding
+  what a new address sent by a signed-in session registers: that belongs
+  with the change that lets an account claim an email.
 - **A sign-in refused because the session has another account has already
-  written what its challenge carried.** An email's code answered on a
-  session that was given another account in the meantime ends as
-  `session-has-account`, after the carried events: a new email's account is
-  registered, or roles are handed to the account's principal. The account
-  is whole and is signed in to from a new session.
+  written what it carried.** An email's code answered, or a password found
+  right, on a session that was given another account in the meantime ends
+  as `session-has-account`, after the carried events: a new email's account
+  is registered, or roles are handed to the account's principal. The
+  account is whole and is signed in to from a new session. The same holds
+  for a session that ended in the meantime, see Challenge.
 - **`terminate` and `change-scene` skip the gateway's session checks.** They
   are routed with `protection: context` so that a session in a deleted scene
   can still leave it and log out. Each refuses a terminated session itself; a
@@ -255,14 +275,19 @@ it is closed.
   carries the context of the request that wrote it, and `register-username`
   and `claim-session` carry the session's reference there. The store is
   private, and a reference is not a token.
-- **Three rules are copied between commands**, since a command's build holds
+- **Four rules are copied between commands**, since a command's build holds
   only its own files: the shaping of a hash into a uuid root, in
-  `scene.register`, `node.register`, `account.register` and
-  `challenge.password`; the part of an address that names a caller, in
-  `challenge.issue`, `account.register` and `challenge.password`; and the
-  length a password must have, in `account.register` and
-  `account.set-password`. `challenge.password` also works out an account's
-  root from its username as `account.register` does, by the same words. A
+  `scene.register`, `node.register`, `account.register`,
+  `challenge.password` and `session.save`; the part of an address that
+  names a caller, in `challenge.issue`, `account.register` and
+  `challenge.password`; the length a password must have, in
+  `account.register` and `account.set-password`, with its 72 bytes also in
+  `challenge.password`; and the writing of carried events as steps, with
+  what makes a merge stale and how a refused session ends, in
+  `challenge.answer` and `challenge.password`. `challenge.password` and
+  `session.save` also work out an account's root from its username as
+  `account.register` does, by the same words. The merge itself is worked
+  out in one place, `session.save`. A
   change to one copy has to be made in the others.
   Sharing them means a Toolbox package, which should come before the next
   root worked out from an identity.
