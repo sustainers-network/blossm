@@ -16,21 +16,13 @@ export const signedIn = async (person) =>
 
 // Saves the session to the actor's address and returns once a challenge is
 // waiting for its code.
-export const save = async ({ expect, emailFor, wait }, person) => {
-  const email = emailFor(person.name);
-  const reply = await person.command("session.core", "save", {
-    email,
-    ...(person.state.notes.password && {
-      password: person.state.notes.password,
+export const save = async ({ expect, emailFor }, person) =>
+  expect(
+    await person.command("session.core", "save", {
+      email: emailFor(person.name),
     }),
-  });
-  if (reply.status == 400 && /password/.test(reply.body?.message))
-    wait(
-      `another address: ${person.name}'s configured test address has a password this run does not hold. ` +
-        "Pass --email with a new tag, as in you+2@example.com"
-    );
-  return expect(reply, 202);
-};
+    202
+  );
 
 export const signIn = async (world, person) => {
   if (await signedIn(person)) return;
