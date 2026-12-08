@@ -185,24 +185,30 @@ export default async ({
     };
   };
 
+  // What is answered once the scene's `register` is stored, whoever stored
+  // it: the work above is finished for that event if it was not, and
+  // `thenFn` answers from its completion.
+  const registered = {
+    afterCommit: { rule, event: { root: sceneRoot, number: 0 } },
+    statusCode: 202,
+    thenFn,
+  };
+
   // Registering again is answered with the scene that is there, to whoever
   // registered it: its founder, or the session it was registered from, which
   // may never have got the token that names the founder. Anyone else is
-  // refused. The work for the stored event is finished first if it was not.
-  const existing = await aggregateFn(sceneRoot, { notFoundThrows: false });
-  if (existing) {
-    const { principal, initiator: registeredBy } = existing.state;
+  // refused.
+  const pickUp = ({ state: { principal, initiator: registeredBy } }) => {
     if (
       !(context.principal && context.principal.root == principal?.root) &&
       !(initiator && initiator == registeredBy)
     )
       throw deps.conflictError.message("This subject already has a scene.");
-    return {
-      afterCommit: { rule, event: { root: sceneRoot, number: 0 } },
-      statusCode: 202,
-      thenFn,
-    };
-  }
+    return registered;
+  };
+
+  const existing = await aggregateFn(sceneRoot, { notFoundThrows: false });
+  if (existing) return pickUp(existing);
 
   const group = {
     root: deps.uuid(),
@@ -217,27 +223,24 @@ export default async ({
     network: process.env.NETWORK,
   };
 
-  return {
-    events: [
-      // The scene, written before anything else. It names everything the
-      // work above needs: who founds it, its group, and the network the
-      // group lets in.
-      {
-        action: "register",
-        root: sceneRoot,
-        payload: {
-          subject: payload.subject,
-          group,
-          principal,
-          foundingNetwork: context.network || process.env.NETWORK,
-          ...(initiator && { initiator }),
-        },
-        groupsAdded: [group],
-        correctNumber: 0,
+  // The scene, written before anything else. It names everything the work
+  // above needs: who founds it, its group, and the network the group lets
+  // in.
+  await logEventsFn([
+    {
+      action: "register",
+      root: sceneRoot,
+      payload: {
+        subject: payload.subject,
+        group,
+        principal,
+        foundingNetwork: context.network || process.env.NETWORK,
+        ...(initiator && { initiator }),
       },
-    ],
-    // The work above runs for the stored event before the request answers.
-    afterCommit: { rule, event: 0 },
-    thenFn,
-  };
+      groupsAdded: [group],
+      correctNumber: 0,
+    },
+  ]);
+
+  return registered;
 };

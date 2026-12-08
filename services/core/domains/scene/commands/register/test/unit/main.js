@@ -66,31 +66,36 @@ describe("Command handler unit tests", () => {
       stub().onFirstCall().returns(groupRoot).onSecondCall().returns(uuid)
     );
 
+    const logEventsFn = fake.resolves();
+
     const { thenFn, ...result } = await main({
       payload,
       context: { ...context, network: "some-context-network" },
       aggregateFn,
+      logEventsFn,
     });
 
-    const [{ payload: { initiator } }] = result.events;
+    const [[{ payload: { initiator } }]] = logEventsFn.firstCall.args;
     expect(thenFn).to.be.a("function");
-    expect(result).to.deep.equal({
-      events: [
-        {
-          action: "register",
-          payload: {
-            subject: payload.subject,
-            group: { root: groupRoot, service, network },
-            principal: { root: uuid, service, network },
-            foundingNetwork: "some-context-network",
-            initiator,
-          },
-          groupsAdded: [{ root: groupRoot, service, network }],
-          root,
-          correctNumber: 0,
+    expect(logEventsFn).to.have.been.calledOnceWith([
+      {
+        action: "register",
+        payload: {
+          subject: payload.subject,
+          group: { root: groupRoot, service, network },
+          principal: { root: uuid, service, network },
+          foundingNetwork: "some-context-network",
+          initiator,
         },
-      ],
-      afterCommit: { rule, event: 0 },
+        groupsAdded: [{ root: groupRoot, service, network }],
+        root,
+        correctNumber: 0,
+      },
+    ]);
+    // The work for the stored event is run before the answer.
+    expect(result).to.deep.equal({
+      afterCommit: { rule, event: { root, number: 0 } },
+      statusCode: 202,
     });
     // A hash, which holds nothing of the session it was made from.
     expect(initiator).to.match(/^[0-9a-f]{64}$/);
@@ -105,8 +110,9 @@ describe("Command handler unit tests", () => {
           payload: { subject },
           context: { principal: { root: principalRoot } },
           aggregateFn,
+          logEventsFn: async () => {},
         })
-      ).events[0].root;
+      ).afterCommit.event.root;
     expect(await sceneRoot(payload.subject)).to.equal(root);
     expect(root).to.match(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
