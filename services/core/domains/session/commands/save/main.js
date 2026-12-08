@@ -144,8 +144,10 @@ const getEventsForAccountRegistering = async ({
   hmacEmail,
   generateRootFn,
 }) => {
-  // Generate a new account root.
-  const accountRoot = generateRootFn();
+  // An email has one account, on a root worked out from the address's HMAC.
+  // Two sign-ups for one new address both carry this root, numbered 0, and
+  // the store keeps the first.
+  const accountRoot = rootFor(["account.identity", "email", hmacEmail]);
 
   // If there is a context principal, use it. Else, create a new principal.
   const principal = context.principal
@@ -175,9 +177,15 @@ const getEventsForAccountRegistering = async ({
         domain: "account",
         service: process.env.SERVICE,
         root: accountRoot,
+        correctNumber: 0,
         payload: {
           emailHmac: hmacEmail,
           emailEncrypted,
+          account: {
+            root: accountRoot,
+            service: process.env.SERVICE,
+            network: process.env.NETWORK,
+          },
           principal,
         },
       },
@@ -275,49 +283,42 @@ export default async ({
     message: payload.email
   });
 
-  // Check to see if there is an account with the provided email.
-  const [account] = await queryAggregatesFn({
-    domain: "account",
-    queryPairs: [{
-      key: "emailHmac",
-      value: hmacEmail,
-    }],
-  });
-
-  // Whether the session already has the account's principal. It is answered
-  // as any other address is, with a challenge: one that carries no events,
-  // and whose upgrade gives the session the account it has.
-  const own =
-    account &&
+  // What the session's principal is the principal of, if anything: an
+  // account, for a session that is signed in.
+  const sessionPrincipalAggregate =
     context.principal &&
-    account.state.principal.root == context.principal.root &&
-    account.state.principal.service == context.principal.service &&
-    account.state.principal.network == context.principal.network;
-
-  // Keep a reference to the context's principal aggregate.
-  let sessionPrincipalAggregate;
-
-  // Check to see if the principal of the current session is already associated with an account.
-  if (context.principal && !own) {
-    // Get the subject associated with the principal of the current session.
-    sessionPrincipalAggregate = await aggregateFn(context.principal.root, {
+    (await aggregateFn(context.principal.root, {
       domain: "principal",
       service: context.principal.service,
       network: context.principal.network,
-    })
-    
-    // If the principal of the current session is already associated with a subject, throw an error.
-    if (sessionPrincipalAggregate.state.subject)
-      throw deps.badRequestError.message(
-        "The session already belongs to a different subject."
-      );
-  }
+    }));
+  const { subject } = sessionPrincipalAggregate?.state || {};
 
+  // What has the address: an account registered with it, or the claim of a
+  // username account it was added to. Each names its account. A session that
+  // has an account is not asked: see below.
+  const [held] = subject
+    ? []
+    : await queryAggregatesFn({
+        domain: "account",
+        queryPairs: [{ key: "emailHmac", value: hmacEmail }],
+      });
+  const account =
+    held &&
+    (held.state.account.root == held.root
+      ? held
+      : await aggregateFn(held.state.account.root, { domain: "account" }));
+
+  // A session that has an account keeps it, whatever address it sends, and
+  // is answered as any other: with a challenge, one that carries no events
+  // and whose upgrade gives the session the account it has. No address is
+  // looked up for it, so nothing is said about one: an account is given an
+  // address by `account.add-email`.
   // If an account is found, merge the roles given to the principal already in the context
   // to the account's principal.
   // If not found, register a new account and set the principal to be the principal in the context.
-  const { events, principal, accountRoot } = own
-    ? { events: [], principal: account.state.principal, accountRoot: account.root }
+  const { events, principal, accountRoot } = subject
+    ? { events: [], principal: context.principal, accountRoot: subject.root }
     : account
     ? await getEventsForPermissionsMerge({
         principal: account.state.principal,
