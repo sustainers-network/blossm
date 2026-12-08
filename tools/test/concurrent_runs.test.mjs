@@ -4,6 +4,7 @@
 // write, so that neither can see what the other is about to store.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { hash } from "@blossm/crypt";
 import runtime, { rendezvous } from "../runtime.mjs";
 
 const network = "local.network";
@@ -228,6 +229,136 @@ test("a step that already wrote something else is still refused", async () => {
 
   await assert.rejects(step("some-other-root"), { statusCode: 409 });
   assert.equal((await step("some-root")).body.outcome, "duplicate");
+});
+
+// A challenge issued to the session, which an accepted answer gives a
+// principal, with two events for one store to carry.
+const challenge = { root: "some-challenge-root", service: "core", network };
+const issued = async (r) =>
+  r.store("core.challenge").seed([
+    {
+      root: challenge.root,
+      action: "issue",
+      payload: {
+        code: await hash("some-code"),
+        expires: new Date(Date.now() + 60000).toISOString(),
+        upgrade: { principal },
+        claims,
+        events: ["GroupMember", "GroupAdmin"].map((id) => ({
+          domain: "principal",
+          service: "core",
+          action: "add-roles",
+          root: principal.root,
+          payload: { roles: [{ id }] },
+        })),
+      },
+      context,
+    },
+  ]);
+const answer = (r, code = "some-code") =>
+  r.request("answer.challenge.core", {
+    payload: { code },
+    context: { ...context, challenge },
+    claims,
+  });
+// One answer, with everything it sets off written once.
+const oneAnswer = (r, before = []) => {
+  assert.deepEqual(actions(r, "core.challenge"), [
+    "issue",
+    ...before,
+    "answer",
+    "complete",
+  ]);
+  assert.deepEqual(actions(r, "core.principal"), ["add-roles", "add-roles"]);
+  assert.deepEqual(actions(r, "core.session"), ["start", "upgrade"]);
+};
+
+test("challenge.answer: the request and the notice both upgrade the session", async () => {
+  const r = await start();
+  await issued(r);
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const reply = await answer(r);
+  const notices = await r.settled();
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(reply.body.context, { ...context, challenge, principal });
+  assert.deepEqual(statuses(notices), [204]);
+  oneAnswer(r);
+});
+
+test("challenge.answer: two notices of one answer both run its work for the first time", async () => {
+  const r = await start();
+  const [{ payload }] = await issued(r);
+  const [stored] = await r.store("core.challenge").seed([
+    {
+      root: challenge.root,
+      action: "answer",
+      payload: {
+        answered: "some-date",
+        answerNumber: 1,
+        events: payload.events,
+        upgrade: payload.upgrade,
+      },
+      context: { ...context, challenge },
+    },
+  ]);
+  r.store("core.session").before.transaction = rendezvous(2);
+
+  const notices = await Promise.all([...r.notify(stored), ...r.notify(stored)]);
+
+  assert.deepEqual(statuses(notices), [204, 204]);
+  oneAnswer(r);
+});
+
+test("challenge.answer: the right code sent twice at one moment writes one answer, answers both and uses no pickup", async () => {
+  const r = await start();
+  await issued(r);
+  r.store("core.challenge").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([answer(r), answer(r)]);
+  const notices = await r.settled();
+
+  assert.deepEqual(statuses(replies), [202, 202]);
+  assert.deepEqual(statuses(notices), [204]);
+  oneAnswer(r);
+});
+
+test("challenge.answer: a wrong guess takes the right code's number, and the answer is written at the next", async () => {
+  const r = await start();
+  await issued(r);
+  const challenges = r.store("core.challenge");
+  // Once, between the right answer's read and its write.
+  let guess;
+  challenges.before.transaction = async () => {
+    delete challenges.before.transaction;
+    guess = await answer(r, "some-wrong-code");
+  };
+
+  const reply = await answer(r);
+  await r.settled();
+
+  assert.equal(guess.error.message, "This code is wrong.");
+  assert.equal(reply.statusCode, 202);
+  oneAnswer(r, ["fail"]);
+});
+
+test("challenge.answer: requests for an answered challenge still compete for one pickup", async () => {
+  const r = await start();
+  await issued(r);
+  await answer(r);
+  await r.settled();
+  r.store("core.challenge").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([answer(r), answer(r)]);
+
+  assert.deepEqual(statuses(replies).sort(), [202, 412]);
+  assert.deepEqual(actions(r, "core.challenge"), [
+    "issue",
+    "answer",
+    "complete",
+    "pickup",
+  ]);
 });
 
 const subject = {

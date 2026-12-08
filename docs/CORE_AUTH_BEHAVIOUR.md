@@ -426,13 +426,17 @@ the caller sees for such an error is unknown.
   is left, and is answered with a newly signed token for the same session
   and expiry. Each step is kept once by its store. After five pickups, right
   or wrong, the sign-in cannot be picked up and a new code is needed.
-- Concurrency: of several first answers at once, right or wrong, one is
-  written and the rest are answered 412; a right one that lost can be sent
-  again. Wrong guesses at once use one attempt between them and only one is
-  told it was wrong. Of several requests at once for an answered challenge,
-  one gets the next pickup number and has its code compared; the rest are
-  answered 412 with nothing compared. The request and the notice of one
-  answer write the same steps.
+- Concurrency: a right answer whose number is taken reads the challenge
+  again. When another right answer took it, this one carries on from the
+  stored answer and is answered the same, using no pickup. When a wrong
+  guess took it, the expiry and the count of wrong codes are checked again
+  and the answer is written at the next number; a third refusal is answered
+  412. Wrong guesses at once use one attempt between them: only one is told
+  it was wrong and the rest are answered 412. Of several requests at once
+  for an answered challenge, one gets the next pickup number and has its
+  code compared; the rest are answered 412 with nothing compared. The
+  request and the notice of one answer write the same steps. Run both ways
+  at one moment in `tools/test/concurrent_runs.test.mjs`.
 - Failure: if the answer or the failed attempt cannot be written, nothing else
   happens and the caller is not told whether the code was right. If anything
   after the answer fails, the request fails with nothing answered and the

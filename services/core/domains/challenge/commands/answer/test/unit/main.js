@@ -188,6 +188,121 @@ describe("Command handler unit tests", () => {
       ],
     });
   });
+  describe("when a right answer's number is taken", () => {
+    const stale = () =>
+      Object.assign(new Error("Event number incorrect."), { statusCode: 412 });
+    const open = (state = {}) => ({
+      lastEventNumber: 0,
+      state: {
+        ...challenge,
+        expires: deps.moment().add(1, "m").toDate().toISOString(),
+        ...state,
+      },
+    });
+    // The challenge as each reading finds it. The last is found from then on.
+    const readings = (...found) => {
+      let read = 0;
+      return fake(() => found[Math.min(read++, found.length - 1)]);
+    };
+
+    it("should carry on from the answer another right code stored, and use no pickup", async () => {
+      const compareFake = fake.returns(true);
+      replace(deps, "compare", compareFake);
+      const logEventsFnFake = fake.rejects(stale());
+
+      const { thenFn, ...result } = await main({
+        payload,
+        context,
+        aggregateFn: readings(open(), {
+          lastEventNumber: 1,
+          state: { ...open().state, answered: "some-date", answerNumber: 1 },
+        }),
+        logEventsFn: logEventsFnFake,
+      });
+
+      // Only its own answer was tried: no pickup was counted.
+      expect(logEventsFnFake).to.have.been.calledOnce;
+      expect(compareFake).to.have.been.calledOnce;
+      expect(thenFn).to.be.a("function");
+      expect(result).to.deep.equal({
+        afterCommit: {
+          rule: "answer.challenge.core",
+          event: { root: contextChallenge, number: 1 },
+        },
+        statusCode: 202,
+        revoke: [{ type: "challenge", network }],
+      });
+    });
+    it("should write at the next number after a wrong guess took it", async () => {
+      replace(deps, "compare", fake.returns(true));
+      const logEventsFnFake = fake(async ([{ correctNumber }]) => {
+        if (correctNumber == 1) throw stale();
+      });
+
+      const result = await main({
+        payload,
+        context,
+        aggregateFn: readings(open(), { ...open({ attempts: 1 }), lastEventNumber: 1 }),
+        logEventsFn: logEventsFnFake,
+      });
+
+      expect(logEventsFnFake).to.have.been.calledTwice;
+      expect(logEventsFnFake.secondCall.args[0][0]).to.include({
+        action: "answer",
+        correctNumber: 2,
+      });
+      expect(result.afterCommit.event).to.deep.equal({
+        root: contextChallenge,
+        number: 2,
+      });
+    });
+    it("should refuse it once the wrong guesses that took its number used up the attempts, or the code expired", async () => {
+      replace(deps, "compare", fake.returns(true));
+      for (const [state, message] of [
+        [{ attempts: 5 }, "This code has been tried too many times."],
+        [
+          { expires: deps.moment().subtract(1, "s").toDate().toISOString() },
+          "This code expired.",
+        ],
+      ]) {
+        const logEventsFnFake = fake.rejects(stale());
+        try {
+          await main({
+            payload,
+            context,
+            aggregateFn: readings(open(), { ...open(state), lastEventNumber: 1 }),
+            logEventsFn: logEventsFnFake,
+          });
+          throw new Error("should not get here");
+        } catch (e) {
+          expect(e.message).to.equal(message);
+        }
+        expect(logEventsFnFake).to.have.been.calledOnce;
+      }
+    });
+    it("should pass on a third refused number, and any other failure at once", async () => {
+      replace(deps, "compare", fake.returns(true));
+      for (const [statusCode, calls] of [
+        [412, 3],
+        [500, 1],
+      ]) {
+        const failure = Object.assign(new Error("some-error"), { statusCode });
+        const logEventsFnFake = fake.rejects(failure);
+        try {
+          await main({
+            payload,
+            context,
+            aggregateFn: fake.returns(open()),
+            logEventsFn: logEventsFnFake,
+          });
+          throw new Error("should not get here");
+        } catch (e) {
+          expect(e).to.equal(failure);
+        }
+        expect(logEventsFnFake).to.have.callCount(calls);
+      }
+    });
+  });
   it("should count a pickup, then point at the stored answer, when the challenge is already answered", async () => {
     const aggregateFake = fake.returns({
       lastEventNumber: 4,
