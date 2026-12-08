@@ -598,3 +598,64 @@ test(
     assert.deepEqual(actions(r, "core.group"), ["add-admins", "add-networks"]);
   }
 );
+
+test("scene.delete: two deletes at one moment write one, and the other is answered as for a deleted scene", async () => {
+  const r = await start();
+  await r.store("core.group").seed([
+    {
+      root: inNode.group.root,
+      action: "add-admins",
+      payload: { admins: [inNode.principal.root] },
+    },
+  ]);
+  await r.store("core.scene").seed([
+    {
+      root: inNode.scene.root,
+      action: "register",
+      payload: { group: inNode.group, principal: inNode.principal },
+    },
+    {
+      root: inNode.scene.root,
+      action: "complete",
+      payload: { source: "some-register-event-hash" },
+    },
+  ]);
+  r.store("core.scene").before.transaction = rendezvous(2);
+  const remove = () =>
+    r.request("delete.scene.core", {
+      payload: { scene: inNode.scene },
+      context: inNode,
+    });
+
+  const replies = await Promise.all([remove(), remove()]);
+
+  assert.deepEqual(statuses(replies).sort(), [202, 204]);
+  assert.deepEqual(actions(r, "core.scene"), [
+    "register",
+    "complete",
+    "delete",
+  ]);
+});
+
+test("node.verify: two verifies at one moment write one, and the other is answered as for a verified node", async () => {
+  const r = await start();
+  await r.store("system.node").seed([
+    {
+      root: node.root,
+      action: "register",
+      payload: { network: "some.node-network" },
+    },
+    { root: node.root, action: "complete", payload: { scene: inNode.scene } },
+  ]);
+  r.store("system.node").before.transaction = rendezvous(2);
+  const verify = () => r.request("verify.node.system", { context: inNode });
+
+  const replies = await Promise.all([verify(), verify()]);
+
+  assert.deepEqual(statuses(replies).sort(), [202, 204]);
+  assert.deepEqual(actions(r, "system.node"), [
+    "register",
+    "complete",
+    "verify",
+  ]);
+});
