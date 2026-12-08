@@ -4,7 +4,7 @@ import deps from "./deps.js";
 // its own root in that domain's DNS, which only the domain's owner can do:
 //
 //   _blossm.<network>  TXT  "blossm-node=<node root>"
-export default async ({ context, aggregateFn }) => {
+export default async ({ context, aggregateFn, logEventsFn }) => {
   const node = context.node;
 
   const nodeAggregate = await aggregateFn(node.root);
@@ -39,14 +39,14 @@ export default async ({ context, aggregateFn }) => {
       );
   }
 
-  return {
-    events: [
-      {
-        action: "verify",
-        root: node.root,
-        correctNumber: nodeAggregate.lastEventNumber + 1,
-        payload: { verified: deps.stringDate() },
-      },
-    ],
-  };
+  await logEventsFn([
+    {
+      action: "verify",
+      root: node.root,
+      correctNumber: nodeAggregate.lastEventNumber + 1,
+      payload: { verified: deps.stringDate() },
+    },
+  ]);
+
+  return { statusCode: 202 };
 };

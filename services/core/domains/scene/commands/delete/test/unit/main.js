@@ -30,7 +30,12 @@ const stores = ({ admins, deleted } = {}) =>
   );
 const statusCode = async (admins) => {
   try {
-    await main({ context, payload: { scene }, aggregateFn: stores({ admins }) });
+    await main({
+      context,
+      payload: { scene },
+      aggregateFn: stores({ admins }),
+      logEventsFn: async () => {},
+    });
   } catch (e) {
     return e.statusCode;
   }
@@ -47,21 +52,27 @@ describe("Command handler unit tests", () => {
   it("should let an admin of the scene's group delete it", async () => {
     const aggregateFn = stores({ admins: ["some-other-root", principal.root] });
 
-    const result = await main({ context, payload: { scene }, aggregateFn });
+    const logEventsFn = fake.resolves();
 
-    expect(result).to.deep.equal({
-      events: [
-        {
-          root: scene.root,
-          action: "delete",
-          // The number after the scene's last event: the store writes a
-          // numbered event before the command answers, so the 202 is only
-          // given for a delete that is committed.
-          correctNumber: 5,
-          payload: { deleted: deps.stringDate() },
-        },
-      ],
+    const result = await main({
+      context,
+      payload: { scene },
+      aggregateFn,
+      logEventsFn,
     });
+
+    expect(logEventsFn).to.have.been.calledOnceWith([
+      {
+        root: scene.root,
+        action: "delete",
+        // The number after the scene's last event: the store writes a
+        // numbered event before the command answers, so the 202 is only
+        // given for a delete that is committed.
+        correctNumber: 5,
+        payload: { deleted: deps.stringDate() },
+      },
+    ]);
+    expect(result).to.deep.equal({ statusCode: 202 });
     expect(aggregateFn).to.have.been.calledWith(scene.root);
     expect(aggregateFn).to.have.been.calledWith(group.root, {
       domain: "group",
@@ -157,7 +168,8 @@ describe("Command handler unit tests", () => {
     expect(written[2].deleted).to.be.a("string");
   });
   it("deletes a scene stored before registrations were finished in steps", async () => {
-    const result = await main({
+    const logEventsFn = fake.resolves();
+    await main({
       context,
       payload: { scene },
       aggregateFn: fake(async (_root, { domain } = {}) =>
@@ -165,9 +177,11 @@ describe("Command handler unit tests", () => {
           ? { state: { admins: [principal.root] } }
           : { state: { group, founder: principal.root }, lastEventNumber: 0 }
       ),
+      logEventsFn,
     });
-    expect(result.events[0].action).to.equal("delete");
-    expect(result.events[0].correctNumber).to.equal(1);
+    const [[written]] = logEventsFn.firstCall.args;
+    expect(written.action).to.equal("delete");
+    expect(written.correctNumber).to.equal(1);
   });
   it("should return nothing if the scene has already been deleted", async () => {
     expect(

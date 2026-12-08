@@ -1,6 +1,6 @@
 import deps from "./deps.js";
 
-export default async ({ payload, context, aggregateFn }) => {
+export default async ({ payload, context, aggregateFn, logEventsFn }) => {
   const sceneAggregate = await aggregateFn(payload.scene.root);
 
   // If the scene has already been deleted, return.
@@ -32,16 +32,15 @@ export default async ({ payload, context, aggregateFn }) => {
   )
     throw deps.forbiddenError.message("This scene isn't accessible.");
 
-  return {
-    events: [
-      // Delete the scene. Numbered, so it is written before the command
-      // answers.
-      {
-        root: payload.scene.root,
-        action: "delete",
-        correctNumber: sceneAggregate.lastEventNumber + 1,
-        payload: { deleted: deps.stringDate() },
-      },
-    ],
-  };
+  // Delete the scene. Numbered, so it is written before the command answers.
+  await logEventsFn([
+    {
+      root: payload.scene.root,
+      action: "delete",
+      correctNumber: sceneAggregate.lastEventNumber + 1,
+      payload: { deleted: deps.stringDate() },
+    },
+  ]);
+
+  return { statusCode: 202 };
 };
