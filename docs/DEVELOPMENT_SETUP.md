@@ -770,8 +770,16 @@ any command gateway is built: a gateway reads it before it listens and will
 not start without it.
 
 ```bash
-blossm secret create caller-hmac-key -m "$(openssl rand -hex 32)" -e development
+gcloud auth application-default login --account="$OPERATOR"
+env -u GOOGLE_APPLICATION_CREDENTIALS \
+  blossm secret create caller-hmac-key -m "$(openssl rand -hex 32)" -e development
 ```
+
+`blossm secret create` signs in with application default credentials, which
+are a login of their own and expire apart from `gcloud auth login`. If the
+shell sets `GOOGLE_APPLICATION_CREDENTIALS` to a key file that is not there,
+the command stops before it does anything; `env -u` runs it without the
+variable. Both were met on development on 2026-12-08.
 
 Each command gateway's build grants its build identity and its own runtime
 identity leave to read the secret, so a command gateway needs
