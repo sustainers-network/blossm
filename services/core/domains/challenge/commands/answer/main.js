@@ -11,14 +11,26 @@ const rule = "answer.challenge.core";
 const tries = 3;
 
 // How an answer ends when it cannot go on as its challenge was issued, and
-// what the person is then answered: a merge that went stale, by this
-// command's own name for it, and a session that `session.upgrade` refuses
-// for good, by the reason it gives.
+// what the person is then answered: carried events that were refused for
+// good, by this command's own names for it, and a session that
+// `session.upgrade` refuses for good, by the reason it gives.
 const refused = {
   "stale-merge": () =>
     deps.invalidArgumentError.message(
       "This sign-in is out of date. Ask for a new code.",
       { info: { reason: "stale-merge" } }
+    ),
+  // Said as `account.add-email` says it of an address another account has,
+  // and never with the address.
+  "identity-taken": () =>
+    deps.conflictError.message(
+      "This email isn't available. Ask for a new code.",
+      { info: { reason: "email-unavailable" } }
+    ),
+  "stale-account": () =>
+    deps.invalidArgumentError.message(
+      "This account changed after the code was sent. Ask for a new code.",
+      { info: { reason: "stale-account" } }
     ),
   "session-has-account": () =>
     deps.conflictError.message("This session already has an account.", {
@@ -34,6 +46,37 @@ const refused = {
 const numbered = (events) =>
   events.some((event) => event.correctNumber != undefined);
 
+// How an answer ends when the numbered events it carried are refused, which
+// they will be on every try: a number once taken stays taken. Answers nothing
+// when the events need not be written after all.
+//
+// In the principal store they are a merge, numbered from the session's
+// principal as it was when the merge was worked out, and that principal has
+// changed since. In the account store, an event numbered 0 claims a root
+// worked out from an email, and the rest are numbered from an account as it
+// was when the challenge was issued: either the email was given an account
+// first, or that account has changed since.
+const lost = async (carried, aggregateFn) => {
+  const [{ domain }] = carried;
+  if (domain != "account") return "stale-merge";
+
+  const claim = carried.find(({ correctNumber }) => correctNumber === 0);
+  const holder =
+    claim &&
+    (await aggregateFn(claim.root, { domain, notFoundThrows: false }));
+  if (!holder) return "stale-account";
+
+  // The address is attached to this very account already, by another code
+  // for it: there is nothing left to write and nothing to refuse.
+  if (
+    claim.action == "claim-email" &&
+    holder.state.account.root == claim.payload.account.root
+  )
+    return;
+
+  return "identity-taken";
+};
+
 // Run because a challenge's `answer` event was saved: by the request that saved
 // it, before it answers, and by that event's notice until the work is stored as
 // done. `operation.source` is the stored event and `operation.id` its hash.
@@ -42,6 +85,7 @@ const numbered = (events) =>
 const complete = async ({
   operation: { id, source },
   context,
+  aggregateFn,
   commandFn,
   logEventsFn,
 }) => {
@@ -61,9 +105,11 @@ const complete = async ({
   });
 
   // The events the challenge carried, one step for each store they go to. A
-  // store with a numbered event goes first: that is the session principal
-  // giving up its roles in an account merge, numbered from when the merge was
-  // worked out. The rest follow in the order of their names.
+  // store with a numbered event goes first: the session principal giving up
+  // its roles in an account merge, numbered from when the merge was worked
+  // out, or the account store claiming an email or writing to an account as
+  // it was when the challenge was issued. No challenge carries both. The
+  // rest follow in the order of their names.
   const stores = Object.entries(
     Object.groupBy(events, ({ service, domain }) => `${service}.${domain}`)
   ).sort(
@@ -74,11 +120,15 @@ const complete = async ({
     try {
       await logEventsFn(carried, { step: `carried:${store}` });
     } catch (error) {
-      // The session's principal changed after the merge was worked out, so the
-      // merge is out of date and will stay so. Nothing else has been written.
-      // Recorded as how this answer ended, so that it is not tried forever.
+      // A number the step asked for is taken, and not by this step: its
+      // store answers a second run of the same step with what the first
+      // wrote. So what the challenge was to write is out of date and will
+      // stay so. The store wrote none of the step's events, and nothing else
+      // has been written. Recorded as how this answer ended, so that it is
+      // not tried forever.
       if (index || !numbered(carried) || error.statusCode != 412) throw error;
-      return done("stale-merge");
+      const outcome = await lost(carried, aggregateFn);
+      if (outcome) return done(outcome);
     }
   }
 
@@ -119,7 +169,8 @@ export default async ({
   logEventsFn,
   generateRootFn,
 }) => {
-  if (operation) return complete({ operation, context, commandFn, logEventsFn });
+  if (operation)
+    return complete({ operation, context, aggregateFn, commandFn, logEventsFn });
 
   // Get the root from the challenge context.
   const root = context.challenge.root;

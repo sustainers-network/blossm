@@ -135,16 +135,26 @@ const fixture = ({ issue = {}, sessionPrincipalEvents = 3, push } = {}) => {
       order.push(step);
       return { outcome: "committed", events: kept.get(id) };
     },
-    aggregateFn: () => async (root) => {
-      const written = events("core.challenge").filter((e) => e.headers.root == root);
-      return {
-        lastEventNumber: written.length - 1,
-        state: written.reduce(
-          (state, e) => handlers[e.headers.action](state, e.payload),
-          {}
-        ),
-      };
-    },
+    // The challenge's own store, or the account store, whose handlers merge.
+    aggregateFn:
+      () =>
+      async (root, { domain = "challenge", notFoundThrows = true } = {}) => {
+        const written = events(`core.${domain}`).filter(
+          (e) => e.headers.root == root
+        );
+        if (!written.length && !notFoundThrows) return;
+        return {
+          lastEventNumber: written.length - 1,
+          state: written.reduce(
+            (state, e) =>
+              (domain == "challenge" ? handlers[e.headers.action] : merge)(
+                state,
+                e.payload
+              ),
+            {}
+          ),
+        };
+      },
     queryAggregatesFn: none,
     readFactFn: none,
     streamFactFn: none,
@@ -215,6 +225,7 @@ const fixture = ({ issue = {}, sessionPrincipalEvents = 3, push } = {}) => {
   // Everything any store holds, as text.
   const stored = () => JSON.stringify([[...stores], [...kept], [...upgrades]]);
   return {
+    write,
     request,
     runEvent,
     options,
@@ -774,6 +785,216 @@ describe("Challenge consumption through the command runtime", () => {
       // A second notice finds the work done and calls nothing.
       f.fail.error = new Error("called again");
       assert.deepEqual(await f.runEvent({ rule, event: f.answer() }), completion);
+    });
+  });
+
+  describe("an email attached to a username account", () => {
+    // What `account.add-email` has a challenge carry: the address's claim, on
+    // a root worked out from it, and the address on the account, numbered
+    // from the two events the account had. No upgrade: the session has the
+    // account already.
+    const claimRoot = "email-claim-root";
+    const attach = [
+      { domain: "account", service: "core", action: "claim-email", root: claimRoot, correctNumber: 0, payload: { emailHmac: "some-email-hmac", account } },
+      { domain: "account", service: "core", action: "set-email", root: account.root, correctNumber: 2, payload: { emailEncrypted: "some-encrypted-email", emailClaim: { ...account, root: claimRoot } } },
+    ];
+    const other = { ...account, root: "other-account-root" };
+    const of = (root, action) => ({ event: { headers: { root, action } } });
+    const attaching = ({ accountEvents = 2, before = [] } = {}) => {
+      const f = fixture({ issue: { events: attach, upgrade: undefined } });
+      f.write("core.account", [
+        ...Array.from({ length: accountEvents }, () => of(account.root, "some-action")),
+        ...before,
+      ]);
+      return f;
+    };
+    const claimedBy = (holder) => ({
+      event: {
+        headers: { root: claimRoot, action: "claim-email" },
+        payload: { emailHmac: "some-email-hmac", account: holder },
+      },
+    });
+    const outcome = (f) =>
+      f.kept.get(`${f.answer().hash} complete`)[0].payload.outcome;
+    const actions = (f) =>
+      f.events("core.account").map((e) => e.headers.action);
+
+    it("writes the claim and the address together once the code is answered, and answers 202 with no token", async () => {
+      const f = attaching();
+
+      const reply = await f.request();
+
+      assert.deepEqual(f.order, ["answer", "carried:core.account", "complete", "answered"]);
+      assert.deepEqual(actions(f).slice(2), ["claim-email", "set-email"]);
+      assert.equal(outcome(f), "completed");
+      assert.equal(reply.status, 202);
+      assert.equal(reply.body._tokens, undefined);
+      assert.equal(reply.body._revoke[0].type, "challenge");
+    });
+
+    it("ends as identity-taken when another account was given the address first, writes neither event, and says 409 email-unavailable each time", async () => {
+      const f = attaching({ before: [claimedBy(other)] });
+      const before = await f.counts();
+
+      for (const pickups of [0, 1]) {
+        const error = await thrownBy(f.request);
+
+        assert.equal(error.statusCode, 409);
+        assert.deepEqual(error.info(), { reason: "email-unavailable" });
+        assert.equal(outcome(f), "identity-taken");
+        // The answer and its completion, then a pickup, and nothing else.
+        assert.deepEqual(await f.counts(), {
+          ...before,
+          "core.challenge": before["core.challenge"] + 2 + pickups,
+        });
+      }
+      assert(!f.order.includes("carried:core.account"));
+    });
+
+    it("ends as stale-account when the account changed after the code was sent, writes neither event, and says so with a 409", async () => {
+      const f = attaching({ accountEvents: 3 });
+
+      const error = await thrownBy(f.request);
+
+      assert.equal(error.statusCode, 409);
+      assert.deepEqual(error.info(), { reason: "stale-account" });
+      assert.equal(outcome(f), "stale-account");
+      assert.deepEqual(actions(f), ["some-action", "some-action", "some-action"]);
+    });
+
+    it("carries on when the address is this account's already, by another code for it", async () => {
+      const f = attaching({
+        accountEvents: 2,
+        before: [claimedBy(account), of(account.root, "set-email")],
+      });
+
+      const reply = await f.request();
+
+      assert.equal(reply.status, 202);
+      assert.equal(outcome(f), "completed");
+      assert.equal(f.events("core.account").length, 4);
+    });
+
+    it("is ended by the notice the same way, which is then not sent again", async () => {
+      for (const [given, ended] of [
+        [{ before: [claimedBy(other)] }, "identity-taken"],
+        [{ accountEvents: 3 }, "stale-account"],
+      ]) {
+        const f = attaching(given);
+        f.fail.step = "complete";
+        f.fail.error = new Error("the store was not reached");
+        await thrownBy(f.request);
+        f.fail.step = undefined;
+
+        const completion = await f.runEvent({ rule, event: f.answer() });
+
+        assert.equal(completion.payload.outcome, ended);
+        assert.deepEqual(completion.payload, { source: f.answer().hash, outcome: ended });
+        assert.deepEqual(await f.runEvent({ rule, event: f.answer() }), completion);
+      }
+    });
+
+    it("does not take the account store's refusal for another reason for either", async () => {
+      const f = attaching();
+      f.fail.step = "carried:core.account";
+      f.fail.error = Object.assign(new Error("unavailable"), { statusCode: 503 });
+
+      assert.equal(await thrownBy(f.request), f.fail.error);
+      assert(!f.order.includes("complete"));
+    });
+  });
+
+  describe("a sign-up whose email was given an account first", () => {
+    // What `session.save` has a new email's challenge carry: the account on
+    // the root worked out from the address, numbered 0, and its principal's
+    // first role.
+    const signUp = [
+      { domain: "account", service: "core", action: "register", root: account.root, correctNumber: 0, payload: { emailHmac: "some-email-hmac", account, principal } },
+      { domain: "principal", service: "core", action: "add-roles", root: principal.root, payload: { roles: ["AccountAdmin"] } },
+    ];
+
+    it("registers the account first, then the rest, when the address has none", async () => {
+      const f = fixture({ issue: { events: signUp } });
+
+      const reply = await f.request();
+
+      assert.deepEqual(f.order.slice(0, 4), [
+        "answer",
+        "carried:core.account",
+        "carried:core.principal",
+        "session-upgrade",
+      ]);
+      assert.equal(reply.status, 202);
+    });
+
+    it("ends as identity-taken with nothing written for it and no upgrade, and is told to ask for a new code", async () => {
+      const f = fixture({ issue: { events: signUp } });
+      // The account another sign-up's answer registered a moment before.
+      f.write("core.account", [
+        {
+          event: {
+            headers: { root: account.root, action: "register" },
+            payload: { account, principal: { ...principal, root: "other-principal" } },
+          },
+        },
+      ]);
+
+      const error = await thrownBy(f.request);
+
+      assert.equal(error.statusCode, 409);
+      assert.equal(error.message, "This email isn't available. Ask for a new code.");
+      assert.deepEqual(f.order, ["answer", "complete"]);
+      assert.equal(f.events("core.account").length, 1);
+      assert.equal(f.events("core.principal").length, 3);
+      assert.equal(f.upgrades.size, 0);
+      assert.deepEqual(f.signed, []);
+    });
+  });
+
+  describe("a password replaced by a code mailed to the account's address", () => {
+    // What `account.recover-password` has a challenge carry: the new
+    // password's hash, numbered from the two events the account had.
+    const replace = [
+      { domain: "account", service: "core", action: "set-password", root: account.root, correctNumber: 2, payload: { password: "some-new-hash" } },
+    ];
+    const recovering = (accountEvents) => {
+      const f = fixture({ issue: { events: replace } });
+      f.write(
+        "core.account",
+        Array.from({ length: accountEvents }, () => ({
+          event: { headers: { root: account.root, action: "some-action" } },
+        }))
+      );
+      return f;
+    };
+
+    it("writes the hash, then gives the session the account, and signs", async () => {
+      const f = recovering(2);
+
+      const reply = await f.request();
+
+      assert.deepEqual(f.order, [
+        "answer",
+        "carried:core.account",
+        "session-upgrade",
+        "complete",
+        "access",
+        "answered",
+      ]);
+      assert.equal(f.events("core.account").at(-1).headers.action, "set-password");
+      assert.equal(reply.body._tokens[0].type, "access");
+    });
+
+    it("ends as stale-account when the account changed after the code was sent: no hash, no upgrade, a 409", async () => {
+      const f = recovering(3);
+
+      const error = await thrownBy(f.request);
+
+      assert.equal(error.statusCode, 409);
+      assert.deepEqual(error.info(), { reason: "stale-account" });
+      assert.deepEqual(f.order, ["answer", "complete"]);
+      assert.equal(f.events("core.account").length, 3);
+      assert.equal(f.upgrades.size, 0);
     });
   });
 

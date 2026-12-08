@@ -82,7 +82,9 @@ testing:
       service: core
     # Answering writes the events the challenge was issued with, one step for
     # each store. Signing in writes these for the account, its principal and
-    # the principal's groups.
+    # the principal's groups. The account store is also read, when its
+    # numbered events are refused, to tell an email another account has from
+    # an account that changed.
     - domain: account
       procedure: event-store
       service: core
@@ -502,6 +504,365 @@ testing:
           network: some.network
         session:
           root: some-ended-session-root
+          service: some-service
+          network: some.network
+      code: 204
+    # The right code for a challenge that attaches an email to a username
+    # account: 202, with the challenge cookie cleared and no token, since the
+    # session has the account already. The address's claim, numbered 0 on its
+    # own root, and the address on the account, numbered as its next event,
+    # are written together before the answer.
+    - pre:
+        # A username account, set up: two events.
+        - domain: account
+          service: core
+          root: some-attaching-account-root
+          action: register-username
+          payload:
+            username: some-attaching-username
+            password: "#some-password"
+            account:
+              root: some-attaching-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-attaching-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+        # Its setup, finished.
+        - domain: account
+          service: core
+          root: some-attaching-account-root
+          action: complete
+          payload:
+            source: some-register-event-hash
+            outcome: registered
+        # The challenge, carrying the claim and the address.
+        - domain: challenge
+          service: core
+          root: some-attaching-root
+          action: issue
+          payload:
+            code: "#567890"
+            expires: 9999-12-31T00:00:00.000Z
+            events:
+              - domain: account
+                service: core
+                action: claim-email
+                root: some-email-claim-root
+                correctNumber: 0
+                payload:
+                  emailHmac: some-email-hmac
+                  account:
+                    root: some-attaching-account-root
+                    service: core
+                    network: local.network
+              - domain: account
+                service: core
+                action: set-email
+                root: some-attaching-account-root
+                correctNumber: 2
+                payload:
+                  emailEncrypted: some-encrypted-email
+                  emailClaim:
+                    root: some-email-claim-root
+                    service: core
+                    network: local.network
+      payload:
+        code: "567890"
+      context:
+        challenge:
+          root: some-attaching-root
+          service: some-service
+          network: some.network
+      revoke:
+        - type: challenge
+          network:
+      code: 202
+    # A saved `answer` of another account's challenge for the same address:
+    # 204. The claim's number is taken, by the account above, so neither of
+    # its events is written, and that is stored as how the answer ended
+    # (`identity-taken`), so the notice is not sent again.
+    - event:
+        action: answer
+        domain: challenge
+        service: core
+      root: some-late-attaching-root
+      payload:
+        answered: "2020-01-03T00:02:13.000Z"
+        answerNumber: 0
+        events:
+          - domain: account
+            service: core
+            action: claim-email
+            root: some-email-claim-root
+            correctNumber: 0
+            payload:
+              emailHmac: some-email-hmac
+              account:
+                root: some-other-attaching-account-root
+                service: core
+                network: local.network
+          - domain: account
+            service: core
+            action: set-email
+            root: some-other-attaching-account-root
+            correctNumber: 0
+            payload:
+              emailEncrypted: some-other-encrypted-email
+              emailClaim:
+                root: some-email-claim-root
+                service: core
+                network: local.network
+      context:
+        challenge:
+          root: some-late-attaching-root
+          service: some-service
+          network: some.network
+      code: 204
+    # A saved `answer` whose challenge was to attach another address to the
+    # first account, numbered from before it was given the one above: 204.
+    # The account's number is taken, so neither event is written, the other
+    # address stays free, and the answer is stored as ended (`stale-account`).
+    - event:
+        action: answer
+        domain: challenge
+        service: core
+      root: some-stale-attaching-root
+      payload:
+        answered: "2020-01-03T00:02:13.000Z"
+        answerNumber: 0
+        events:
+          - domain: account
+            service: core
+            action: claim-email
+            root: some-second-email-claim-root
+            correctNumber: 0
+            payload:
+              emailHmac: some-second-email-hmac
+              account:
+                root: some-attaching-account-root
+                service: core
+                network: local.network
+          - domain: account
+            service: core
+            action: set-email
+            root: some-attaching-account-root
+            correctNumber: 2
+            payload:
+              emailEncrypted: some-second-encrypted-email
+              emailClaim:
+                root: some-second-email-claim-root
+                service: core
+                network: local.network
+      context:
+        challenge:
+          root: some-stale-attaching-root
+          service: some-service
+          network: some.network
+      code: 204
+    # A saved `answer` of a sign-up for an address that was given an account
+    # in the meantime: 204. The account's root is worked out from the address
+    # and its `register` is numbered 0, so it is refused, nothing it carried
+    # is written, the session is given nothing, and the answer is stored as
+    # ended (`identity-taken`).
+    - pre:
+        # The account the address was given first.
+        - domain: account
+          service: core
+          root: some-signed-up-account-root
+          action: register
+          payload:
+            emailHmac: some-signed-up-email-hmac
+            account:
+              root: some-signed-up-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-signed-up-principal-root
+              service: core
+              network: local.network
+        # The session the late answer came from.
+        - domain: session
+          service: core
+          root: some-late-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      event:
+        action: answer
+        domain: challenge
+        service: core
+      root: some-late-sign-up-root
+      payload:
+        answered: "2020-01-03T00:02:13.000Z"
+        answerNumber: 0
+        events:
+          - domain: account
+            service: core
+            action: register
+            root: some-signed-up-account-root
+            correctNumber: 0
+            payload:
+              emailHmac: some-signed-up-email-hmac
+              account:
+                root: some-signed-up-account-root
+                service: core
+                network: local.network
+              principal:
+                root: some-late-principal-root
+                service: core
+                network: local.network
+          - domain: principal
+            service: core
+            action: add-roles
+            root: some-late-principal-root
+            payload:
+              roles:
+                - id: AccountAdmin
+                  subject:
+                    root: some-signed-up-account-root
+                    domain: account
+                    service: core
+                    network: local.network
+        upgrade:
+          account:
+            root: some-signed-up-account-root
+            service: core
+            network: local.network
+          principal:
+            root: some-late-principal-root
+            service: core
+            network: local.network
+      context:
+        challenge:
+          root: some-late-sign-up-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-late-session-root
+          service: some-service
+          network: some.network
+      code: 204
+    # A saved `answer` of a password recovery: 204 once the new hash is
+    # written to the account, numbered as its next event, and the session is
+    # given the account.
+    - pre:
+        # A username account, set up: two events.
+        - domain: account
+          service: core
+          root: some-recovering-account-root
+          action: register-username
+          payload:
+            username: some-recovering-username
+            password: "#some-forgotten-password"
+            account:
+              root: some-recovering-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-recovering-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+        # Its setup, finished.
+        - domain: account
+          service: core
+          root: some-recovering-account-root
+          action: complete
+          payload:
+            source: some-register-event-hash
+            outcome: registered
+        # The session the answer came from.
+        - domain: session
+          service: core
+          root: some-recovering-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      event:
+        action: answer
+        domain: challenge
+        service: core
+      root: some-recovering-root
+      payload:
+        answered: "2020-01-03T00:02:13.000Z"
+        answerNumber: 0
+        events:
+          - domain: account
+            service: core
+            action: set-password
+            root: some-recovering-account-root
+            correctNumber: 2
+            payload:
+              password: some-new-password-hash
+        upgrade:
+          account:
+            root: some-recovering-account-root
+            service: core
+            network: local.network
+          principal:
+            root: some-recovering-principal-root
+            service: core
+            network: local.network
+      context:
+        challenge:
+          root: some-recovering-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-recovering-session-root
+          service: some-service
+          network: some.network
+      code: 204
+    # A saved `answer` of a second recovery for that account, numbered from
+    # before the first replaced the password: 204. Its number is taken, so
+    # the hash is not written, the session is given nothing, and the answer
+    # is stored as ended (`stale-account`).
+    - pre:
+        # The session the late answer came from.
+        - domain: session
+          service: core
+          root: some-late-recovering-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      event:
+        action: answer
+        domain: challenge
+        service: core
+      root: some-late-recovering-root
+      payload:
+        answered: "2020-01-03T00:02:13.000Z"
+        answerNumber: 0
+        events:
+          - domain: account
+            service: core
+            action: set-password
+            root: some-recovering-account-root
+            correctNumber: 2
+            payload:
+              password: some-other-new-password-hash
+        upgrade:
+          account:
+            root: some-recovering-account-root
+            service: core
+            network: local.network
+          principal:
+            root: some-recovering-principal-root
+            service: core
+            network: local.network
+      context:
+        challenge:
+          root: some-late-recovering-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-late-recovering-session-root
           service: some-service
           network: some.network
       code: 204
