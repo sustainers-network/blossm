@@ -724,7 +724,7 @@ describe("Command handler unit tests", () => {
 
     expect(counted(logEventsFn)).to.deep.equal([
       {
-        root: `${identityRoot}-from-${Buffer.from("203.0.113.7").toString("hex")}`,
+        root: `${identityRoot}-from-${"7".repeat(64)}`,
         action: "request",
       },
       { root: identityRoot, action: "request" },

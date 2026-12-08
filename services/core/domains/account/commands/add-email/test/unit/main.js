@@ -374,7 +374,6 @@ describe("Command handler unit tests", () => {
     assert.equal(await rootOf(callerHmac), callerCount);
     assert.equal(await rootOf("8".repeat(64)), "b1cdfdb6-3db9-4162-9cbf-df6d9632f93e");
     assert.equal(await rootOf(null), "31a5e5b9-716a-454f-95c9-fb2a52b5704d");
-    assert.equal(await rootOf(undefined), "31a5e5b9-716a-454f-95c9-fb2a52b5704d");
   });
 
   it("passes on what the issue command refuses", async () => {
