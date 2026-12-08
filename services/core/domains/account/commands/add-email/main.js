@@ -151,10 +151,8 @@ export default async ({
     queryPairs: [{ key: "emailHmac", value: emailHmac }],
   });
 
-  // This account has it already: there is nothing to do. An account stored
-  // before it named itself has no `account`: what holds the address is then
-  // the account. `session.save` reads it the same.
-  const holder = held && (held.state.account?.root ?? held.root);
+  // This account has it already: there is nothing to do.
+  const holder = held && held.state.account.root;
   if (holder == account.root) return;
 
   // An account has one address, and keeps it. This comes before the answer

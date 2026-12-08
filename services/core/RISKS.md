@@ -506,21 +506,7 @@ it is closed.
   negligible and not zero.
 - **An email's root is the first 128 bits of a hash of its HMAC**, as a
   username's is of the name. An email's account is found by the index on
-  the HMAC and written on that root: the two agree for every account
-  registered from now on.
-- **An email account stored before this is on a root of its own and names
-  no account.** `session.save` and `account.add-email` take what holds the
-  address for the account when it names none, by the same reading, so such
-  an account is signed in to and its address is refused to every other
-  account. The index finds it before anything is carried for the root
-  worked out from the address, so nothing is written there while it
-  stands.
-- **Two such accounts for one address are not told apart.** Two sign-ups
-  answered at once could each register one before this. The index then
-  returns both and the first one returned is the address's account: which
-  that is, is the store's order, and nothing here chooses or joins them.
-  The other can no longer be signed in to. An address with two has to be
-  mended by hand before it matters which.
+  the HMAC and written on that root.
 
 ## Group
 

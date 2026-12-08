@@ -339,36 +339,6 @@ describe("Command handler unit tests", () => {
       },
     });
   });
-  it("signs in to an account stored before accounts named themselves, taking what holds the address as the account", async () => {
-    replace(deps, "secret", fake.returns(hmacSecret));
-    replace(deps, "hmacCreate", fake.returns(hmacEmail));
-    // No `account` in its state, and a root not worked out from the address.
-    const { account: _, ...state } = account.state;
-    const old = { root: "some-old-account-root", state };
-    const aggregateFake = fake.returns({ state: principalAggregate });
-    const commandFnFake = fake.returns({
-      body: { _tokens, receipt: { challenge } },
-      statusCode,
-    });
-
-    const result = await main({
-      payload,
-      context: {},
-      commandFn: commandFnFake,
-      aggregateFn: aggregateFake,
-      queryAggregatesFn: fake.returns([old]),
-    });
-
-    expect(result.statusCode).to.equal(statusCode);
-    // Only the account's principal is read: the account is what was found.
-    expect(aggregateFake).to.have.been.calledOnceWith(principalRoot, {
-      domain: "principal",
-    });
-    const { options } = commandFnFake.firstCall.args[0];
-    expect(options.events).to.deep.equal([]);
-    expect(options.upgrade.account.root).to.equal("some-old-account-root");
-    expect(options.upgrade.principal.root).to.equal(principalRoot);
-  });
   it("should return successfully if account is found and there are no new roles to add", async () => {
     const secretFake = fake.returns(hmacSecret);
     replace(deps, "secret", secretFake);
