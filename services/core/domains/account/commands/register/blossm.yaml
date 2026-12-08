@@ -181,7 +181,7 @@ testing:
           value:
       code: 202
     # The same session asks for another username with the token it had before:
-    # 409. A session makes one account.
+    # 409. A session registers one username.
     - payload:
         username: yet-another-username
         password: some-password

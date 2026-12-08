@@ -13,11 +13,12 @@ actions:
   # A username account's first event, and the record that its setup finished.
   - register-username
   - complete
-  # The one username account a session may make, kept on a root worked out
-  # from the session's hash and written together with `register-username`.
+  # The one username a session registered, kept on a root worked out from the
+  # session's hash and written together with `register-username`.
   - claim-session
   # A count of registrations asked for from one address, on a root worked out
-  # from the address.
+  # from the address. Counts are never removed: every counted request stays
+  # as an event.
   - request
 
 # The fields a state can hold and the type of each. The store refuses an event

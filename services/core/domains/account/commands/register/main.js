@@ -219,8 +219,10 @@ export default async ({
 
   if (reserved.includes(username)) throw unavailable();
 
-  // A username has one account, and a session makes one account. Each is a
-  // root of its own, worked out from the username and from the session.
+  // A username has one account, and a session registers one username. Each
+  // is a root of its own, worked out from the username and from the session.
+  // The session's claim knows only of registrations here: a session given an
+  // account by a sign-in with an email has none, see RISKS.md.
   const initiator = hashOf(context.session);
   const accountRoot = rootFor(["account.identity", "username", username]);
   const claimRoot = rootFor(["account.identity", "session", initiator]);
@@ -260,9 +262,9 @@ export default async ({
   // again is answered with the account that is there, to the session it was
   // registered from, which may never have got the token that names it. The
   // password is not asked about: the session is the proof. Anyone else is
-  // told the username is taken. A session that made an account under another
-  // username is refused, whatever its token says of it. Answers nothing when
-  // both are free.
+  // told the username is taken. A session that registered another username
+  // is refused, whatever its token says of it. Answers nothing when both
+  // are free.
   const standing = async () => {
     const [account, claim] = await Promise.all(
       [accountRoot, claimRoot].map((root) =>
@@ -281,7 +283,8 @@ export default async ({
 
   // A session that has a principal keeps it, as when it is saved to an email.
   // One whose principal is already an account's, by a sign-in with an email
-  // say, can't become another's.
+  // say, can't become another's. This reads the token, so a token from
+  // before that sign-in is not refused here.
   if (context.principal) {
     const { state } = await aggregateFn(context.principal.root, {
       domain: "principal",

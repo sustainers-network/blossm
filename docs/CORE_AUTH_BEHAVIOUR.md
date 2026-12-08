@@ -512,9 +512,11 @@ the caller sees for such an error is unknown.
   `administrator`, `api`, `auth`, `authenticator`, `blossm`, `root`,
   `security`, `support`, `system` or `www`, and no account has it, or 409
   with `reason: username-unavailable`. No answer repeats the username. The
-  session has made no account under another username, whatever its token
-  says, and its principal is not already some account's, or 409 with
-  `reason: session-has-account`. Fewer than 5 registrations counted for the
+  session has registered no other username, whatever its token says, and
+  the principal its token names is not already some account's, or 409 with
+  `reason: session-has-account`. A session given an account by a sign-in
+  with an email is refused only when its token says so: one sent with a
+  token from before that sign-in is registered, see Risks. Fewer than 5 registrations counted for the
   caller's address in the last 15 minutes, or 409 with `reason: requests`,
   as `challenge.issue` answers its limit. An IPv6 address is counted by its
   first four groups, and requests with no usable address share one count.
@@ -565,8 +567,11 @@ the caller sees for such an error is unknown.
   session at once, one is written; the other loses the number of the
   session's claim, so nothing of it is stored and its username stays free,
   and it is answered 409 `session-has-account`. A count that loses its
-  number to another from the same address is read and tried again, three
-  times at most. The request and the notice of one account write the same
+  number to another from the same address is read and tried again until it
+  is written or the limit is reached. A registration and an email sign-in
+  of one session that cross can leave the session with the email account
+  after the username is claimed: the request is then answered 403 by
+  `session.access`, also when it asks again, see Risks. The request and the notice of one account write the same
   steps and the same completion. Nothing else can write to the account
   between its two events: `set-password` refuses an account that has a
   password. Run each way at one moment in
@@ -622,7 +627,7 @@ the caller sees for such an error is unknown.
   gateway.
 - Input: actions `register`, `set-password`, `register-username`,
   `complete`, `claim-session` and `request`. A root is an account, a
-  session's claim on the one username account it made (worked out from the
+  session's claim on the one username it registered (worked out from the
   session's hash, holding the account's reference), or a count of
   registrations from one address (worked out from the address, holding the
   times of its last five). An email is kept as an HMAC and encrypted, never
@@ -636,11 +641,12 @@ the caller sees for such an error is unknown.
 - Result: each action's payload is merged over the state, except
   `request`, which adds its time to a list of five.
 - Failure: a number already taken is 412, which is what keeps a username to
-  one account and a session to one username account. `register` is not
+  one account and a session to one username registration. `register` is not
   numbered and is queued.
 - Tests: `services/core/domains/account/event_store/blossm.yaml`
 - Assumed: two registrations of one email at once. Nothing in the store keeps
-  an `emailHmac` to one account.
+  an `emailHmac` to one account. Growth: counts and session claims are never
+  removed, and every counted registration stays as an event.
 - Risks: `services/core/RISKS.md` (Account)
 
 ## Group

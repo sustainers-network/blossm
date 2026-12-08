@@ -176,8 +176,8 @@ it is closed.
   two things were done by one person.
 - **Taking usernames ahead of others is limited per caller, and still
   possible across callers.** An address gets five registrations in 15
-  minutes, an IPv6 /64 counting as one address, and a session makes one
-  account. Someone with many addresses is held back by neither. People
+  minutes, an IPv6 /64 counting as one address, and a session registers one
+  username. Someone with many addresses is held back by neither. People
   behind one shared address share its five. Requests that reach the command
   with no usable address all share one count; the gateway always passes an
   address, so today there are none.
@@ -193,9 +193,35 @@ it is closed.
   can be signed a token naming the account**, by registering the same
   username again. That is the session the account was given to, known by a
   hash kept in the account.
-- **A session that made a username account can never make another.** Its
-  claim is kept for good, on a root worked out from the session's hash.
-  Someone who wants a second account starts a new session.
+- **A session registers one username, and never another.** That much is
+  kept whole: its claim is written in one transaction with the account, on a
+  root worked out from the session's hash, and stays for good. Someone who
+  wants a second username starts a new session.
+- **Open: a session can still be pointed at a second account by mixing a
+  token from before a sign-in with an email sign-in.** The claim above
+  knows only of username registrations, and `session.save` does not read
+  it. Three ways, each needing the session's own tokens:
+  a session signed in with an email, then `account.register` sent with the
+  token it had before, which names no principal: a username account is made
+  and the session is given it. A session that registered a username, then
+  `session.save` and the code's answer sent with the token from before: the
+  session is given the email account. And the two at one moment: the
+  username is claimed and its account finished, the email sign-in's upgrade
+  lands last, and the registration is answered 403 by `session.access`,
+  again each time it asks. In all three both accounts are whole and nobody
+  else's account or session is touched. The email account is reached by
+  signing in with the email from a new session. The username account is
+  reached with its password once a command signs in with one, and until
+  then is out of reach like any username account whose session ended. A
+  token the session already holds for the older account keeps working until
+  it expires, and is refused a new one. To close: one guard on every
+  assignment of an account to a session, written with the assignment, which
+  belongs with the change to `session.save` that brings password sign-in
+  and email claims.
+- **Registration counts are never removed.** There is one small aggregate
+  per address, and one claim per session that registered. Every counted
+  request stays as an event: an address that registers without pause adds
+  about 175,000 a year.
 - **The hash of the session keeps its reference out of the account's state,
   its completion and its notices, and not out of the event.** Every event
   carries the context of the request that wrote it, and `register-username`
