@@ -74,17 +74,6 @@ testing:
       domain: session
       service: core
       procedure: command
-    # The real group add-principals command. main.js does not call it; why it is
-    # listed is not known.
-    - name: add-principals
-      domain: group
-      service: core
-      procedure: command
-    # The principal store, which the scene register command writes the founder's
-    # roles to.
-    - domain: principal
-      service: core
-      procedure: event-store
 
   # Posts the build sends to the running command, in order and against the same
   # stores. `pre` first writes the listed events to their stores. `idempotency`
