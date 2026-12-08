@@ -1,6 +1,6 @@
 import * as chai from "chai";
 import sinonChai from "sinon-chai";
-import { replace, restore, fake } from "sinon";
+import { replace, restore, fake, stub, useFakeTimers } from "sinon";
 import { compare } from "@blossm/crypt";
 
 import commandPost from "@blossm/command-post";
@@ -39,6 +39,8 @@ process.env.NETWORK = network;
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+const generateRootFn = () => "some-request-id";
+
 const thrownBy = async (fn) => {
   try {
     await fn();
@@ -62,13 +64,30 @@ describe("Command handler unit tests", () => {
       context,
       aggregateFn: async () => undefined,
       logEventsFn,
+      generateRootFn,
     });
 
-    const [written] = logEventsFn.firstCall.args;
+    // First the count of who asked, which holds a time and an id.
+    const [[count]] = logEventsFn.firstCall.args;
+    expect(count).to.deep.equal({
+      root: count.root,
+      action: "request",
+      correctNumber: 0,
+      payload: { requested: count.payload.requested, requestId: "some-request-id" },
+    });
+    expect(count.root).to.match(uuid);
+    expect(new Date(count.payload.requested).getTime()).to.be.closeTo(
+      Date.now(),
+      5000
+    );
+
+    const [written] = logEventsFn.secondCall.args;
     const [{ payload: { password: hash, initiator } }, claim] = written;
     expect(thenFn).to.be.a("function");
-    // The account and the session's claim on it, in one write to one store.
-    expect(logEventsFn).to.have.been.calledOnceWith([
+    // Then the account and the session's claim on it, in one write to one
+    // store.
+    expect(logEventsFn).to.have.been.calledTwice;
+    expect(written).to.deep.equal([
       {
         action: "register-username",
         root,
@@ -88,7 +107,8 @@ describe("Command handler unit tests", () => {
         correctNumber: 0,
       },
     ]);
-    expect(claim.root).to.match(uuid).and.to.not.equal(root);
+    expect(new Set([root, claim.root, count.root]).size).to.equal(3);
+    expect(claim.root).to.match(uuid);
     // The work for the stored event is run before the answer.
     expect(result).to.deep.equal({
       afterCommit: { rule, event: { root, number: 0 } },
@@ -110,6 +130,7 @@ describe("Command handler unit tests", () => {
           context: sentContext,
           aggregateFn: async () => undefined,
           logEventsFn: async () => {},
+          generateRootFn,
         })
       ).afterCommit.event.root;
 
@@ -132,8 +153,9 @@ describe("Command handler unit tests", () => {
         context: sentContext,
         aggregateFn: async () => undefined,
         logEventsFn,
+        generateRootFn,
       });
-      return logEventsFn.firstCall.args[0][1].root;
+      return logEventsFn.secondCall.args[0][1].root;
     };
 
     const claim = await claimRoot(username);
@@ -159,6 +181,7 @@ describe("Command handler unit tests", () => {
         context,
         aggregateFn: async () => undefined,
         logEventsFn,
+        generateRootFn,
       });
 
     for (const ok of [
@@ -234,6 +257,7 @@ describe("Command handler unit tests", () => {
         context,
         aggregateFn: aggregateFake,
         logEventsFn,
+        generateRootFn,
       });
 
     for (const ok of [
@@ -246,7 +270,8 @@ describe("Command handler unit tests", () => {
       " ".repeat(10),
     ])
       await register(ok);
-    expect(logEventsFn).to.have.callCount(5);
+    // A count and a claim for each.
+    expect(logEventsFn).to.have.callCount(10);
     // Hashed as it was sent.
     expect(hashFake.lastCall.args).to.deep.equal([" ".repeat(10)]);
 
@@ -284,7 +309,9 @@ describe("Command handler unit tests", () => {
             payload,
             context,
             aggregateFn: async () => undefined,
-            logEventsFn: fake.rejects(failure),
+            // The count is written, and the account is not.
+            logEventsFn: stub().onSecondCall().rejects(failure),
+            generateRootFn,
           })
         )
       ).to.equal(failure);
@@ -361,7 +388,8 @@ describe("Command handler unit tests", () => {
           return { outcome: "committed", events: kept.get(id) };
         },
         // The account store, or the principal store when it is named. Every
-        // action's payload is merged into the state.
+        // action's payload is merged into the state, and a count keeps the
+        // times of its last five requests, as the store's handlers do.
         aggregateFn:
           () =>
           async (root, { domain = "account", notFoundThrows = true } = {}) => {
@@ -374,7 +402,13 @@ describe("Command handler unit tests", () => {
             }
             return {
               lastEventNumber: written.length - 1,
-              state: Object.assign({}, ...written.map((e) => e.payload)),
+              state: {
+                ...Object.assign({}, ...written.map((e) => e.payload)),
+                requests: written
+                  .filter((e) => e.headers.action == "request")
+                  .map((e) => e.payload.requested)
+                  .slice(-5),
+              },
             };
           },
         queryAggregatesFn: none,
@@ -428,7 +462,11 @@ describe("Command handler unit tests", () => {
           ),
       };
       const runEvent = run(options);
-      const request = async (sentContext = context, sentPayload = payload) => {
+      const request = async (
+        sentContext = context,
+        sentPayload = payload,
+        { ip } = {}
+      ) => {
         const reply = {};
         const res = {
           set: () => res,
@@ -445,6 +483,8 @@ describe("Command handler unit tests", () => {
               context: sentContext,
               claims,
               headers: {},
+              // The caller's address, as a gateway passes it on.
+              ...(ip && { tx: { ip } }),
             },
           },
           res
@@ -475,6 +515,8 @@ describe("Command handler unit tests", () => {
         upgrades,
         register,
         accounts,
+        requests: () =>
+          events("core.account").filter((e) => e.headers.action == "request"),
         counts,
         pushed: () => pushed,
       };
@@ -618,7 +660,10 @@ describe("Command handler unit tests", () => {
       // One account and one claim: both events of the loser were refused
       // together.
       expect(
-        r.events("core.account").map((e) => e.headers.action)
+        r
+          .events("core.account")
+          .map((e) => e.headers.action)
+          .filter((action) => action != "request")
       ).to.deep.equal(["register-username", "claim-session", "complete"]);
       expect(r.upgrades.size).to.equal(1);
     });
@@ -731,6 +776,100 @@ describe("Command handler unit tests", () => {
         "register-username",
         "complete",
       ]);
+    });
+    describe("the limit on registrations from one address", () => {
+      const ip = "203.0.113.7";
+      // Another session and username each time: a session makes one account.
+      const ask = (r, number, from) =>
+        r.request(
+          { ...context, session: { ...session, root: `some-session-root-${number}` } },
+          { username: `some_user-${number}`, password },
+          { ip: from }
+        );
+
+      it("counts each registration before hashing, and refuses the sixth in 15 minutes with nothing hashed or claimed", async () => {
+        const clock = useFakeTimers({ now: 1e12, toFake: ["Date"] });
+        const hashFake = fake.resolves("some-hash");
+        replace(deps, "hash", hashFake);
+        const r = runtime();
+
+        for (let number = 1; number <= 5; number++) {
+          expect((await ask(r, number, ip)).status).to.equal(202);
+          clock.tick(60 * 1000);
+        }
+        // Each was counted before its password was hashed.
+        expect(r.requests()).to.have.lengthOf(5);
+        const before = await r.counts();
+        hashFake.resetHistory();
+
+        const error = await thrownBy(() => ask(r, 6, ip));
+
+        expect(error.statusCode).to.equal(409);
+        expect(error.toJSON().info.reason).to.equal("requests");
+        expect(hashFake).to.not.have.been.called;
+        expect(await r.counts()).to.deep.equal(before);
+
+        // The session that registered is still answered, and a taken or
+        // malformed username still told so: none of that is counted.
+        expect((await ask(r, 1, ip)).status).to.equal(202);
+        expect(
+          (await thrownBy(() => r.request(other, { username: "some_user-1", password }, { ip })))
+            .toJSON().info.reason
+        ).to.equal("username-unavailable");
+        expect(await r.counts()).to.deep.equal(before);
+
+        // Another address is not held back by this one.
+        expect((await ask(r, 7, "203.0.113.8")).status).to.equal(202);
+
+        // The first of the five is 15 minutes old a moment before this, and
+        // the second is not yet.
+        clock.tick(10 * 60 * 1000 - 1);
+        expect((await thrownBy(() => ask(r, 6, ip))).statusCode).to.equal(409);
+        clock.tick(1);
+        expect((await ask(r, 6, ip)).status).to.equal(202);
+        expect((await thrownBy(() => ask(r, 8, ip))).statusCode).to.equal(409);
+      });
+      it("holds the addresses of one IPv6 /64 to one count, and requests with no usable address to another", async () => {
+        replace(deps, "hash", fake.resolves("some-hash"));
+        const r = runtime();
+        const addresses = [
+          "2001:db8:1:2::1",
+          "2001:db8:1:2:ffff:0:0:9",
+          "2001:db8:1:3::1",
+          "::1",
+          "203.0.113.7",
+          "not-an-address",
+          "203.0.113.7, 198.51.100.1",
+          undefined,
+        ];
+        for (const [number, from] of addresses.entries())
+          expect((await ask(r, number, from)).status).to.equal(202);
+
+        const roots = r.requests().map((e) => e.headers.root);
+        expect(roots[1]).to.equal(roots[0]);
+        expect(roots[6]).to.equal(roots[5]);
+        expect(roots[7]).to.equal(roots[5]);
+        expect(new Set(roots).size).to.equal(5);
+
+        // A count holds a time and an id, and nothing of who or what.
+        for (const count of r.requests()) {
+          expect(Object.keys(count.payload)).to.deep.equal(["requested", "requestId"]);
+          for (const from of addresses.filter(Boolean))
+            expect(count.headers.root).to.not.include(from);
+          expect(JSON.stringify([count.payload, count.headers.root])).to.not.match(
+            /some_user|some-password/
+          );
+        }
+      });
+      it("counts both of two registrations from one address at the same moment", async () => {
+        replace(deps, "hash", fake.resolves("some-hash"));
+        const r = runtime();
+
+        const replies = await Promise.all([ask(r, 1, ip), ask(r, 2, ip)]);
+
+        expect(replies.map((reply) => reply.status)).to.deep.equal([202, 202]);
+        expect(r.requests().map((e) => e.headers.number)).to.deep.equal([0, 1]);
+      });
     });
     it("finishes a pushed registration without signing, and the session then gets its token", async () => {
       const r = runtime();

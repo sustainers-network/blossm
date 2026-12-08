@@ -1,6 +1,15 @@
+import { isIP, isIPv6 } from "node:net";
+
 import deps from "./deps.js";
 
 const rule = "register-username.account.core";
+
+// Accounts one caller can ask for within the window. No more than the
+// request times the store keeps, see the event store's handlers.
+const MAX_REQUESTS = 5;
+const REQUEST_WINDOW = 15 * 60 * 1000;
+// How many times a count is tried when its number keeps being taken.
+const tries = 3;
 
 // Names nobody can register. Some are too short to pass the pattern anyway.
 const reserved = [
@@ -41,6 +50,70 @@ const rootFor = (parts) => {
 // that session again, and nothing that names it.
 const hashOf = ({ root, service, network }) =>
   digest([network, service, root]).toString("hex");
+
+// The part of an address that says who is calling, as `challenge.issue` works
+// it out: a copy, since a command's build holds only its own files. A host on
+// IPv6 is usually handed a whole /64, so its first four groups are what stay
+// the same. Anything that isn't one address is no caller at all.
+const caller = (ip) => {
+  if (!isIP(ip)) return undefined;
+  if (!isIPv6(ip)) return ip;
+  // Write out the groups that "::" stands for, then keep the first four.
+  const [head, tail] = ip.split("::");
+  const before = head ? head.split(":") : [];
+  const after = tail ? tail.split(":") : [];
+  return (
+    tail === undefined
+      ? before
+      : [...before, ...Array(8 - before.length - after.length).fill("0"), ...after]
+  )
+    .slice(0, 4)
+    .join(":");
+};
+
+// Counts this registration against the caller's address, and refuses it if
+// the limit is reached. Requests with no usable address share one count.
+//
+// The count is an aggregate of its own in the account store, on a root worked
+// out from the address. The limit is checked before anything is written, and
+// the count is then written, numbered, before a password is hashed or a
+// username claimed. So a refused request counts nowhere and claims nothing.
+// A count that loses its number to another at the same moment is read and
+// checked again.
+const countRequest = async ({ ip, aggregateFn, logEventsFn, generateRootFn }) => {
+  const root = rootFor(["account.register", "caller", caller(ip) ?? ""]);
+
+  for (let attempt = 1; ; attempt++) {
+    const count = await aggregateFn(root, { notFoundThrows: false });
+    const recent = (count?.state.requests || []).filter(
+      (requested) => Date.now() - new Date(requested).getTime() < REQUEST_WINDOW
+    );
+    if (recent.length >= MAX_REQUESTS)
+      throw deps.invalidArgumentError.message(
+        "Too many accounts have been asked for. Try again in a few minutes.",
+        { info: { reason: "requests" } }
+      );
+
+    try {
+      await logEventsFn([
+        {
+          root,
+          action: "request",
+          correctNumber: count ? count.lastEventNumber + 1 : 0,
+          // The id keeps a repeated idempotency key from making two requests
+          // look like one event, which the store would drop without counting.
+          payload: {
+            requested: new Date().toISOString(),
+            requestId: generateRootFn(),
+          },
+        },
+      ]);
+      return;
+    } catch (error) {
+      if (error.statusCode != 412 || attempt == tries) throw error;
+    }
+  }
+};
 
 const unavailable = () =>
   deps.conflictError.message("This username isn't available.", {
@@ -118,9 +191,12 @@ export default async ({
   operation,
   payload,
   context,
+  // The caller's address, when the request came through a gateway.
+  ip,
   commandFn,
   aggregateFn,
   logEventsFn,
+  generateRootFn,
 }) => {
   if (operation) return setUp({ operation, commandFn, logEventsFn });
 
@@ -221,6 +297,8 @@ export default async ({
     service: process.env.SERVICE,
     network: process.env.NETWORK,
   });
+
+  await countRequest({ ip, aggregateFn, logEventsFn, generateRootFn });
 
   const hash = await deps.hash(password);
 
