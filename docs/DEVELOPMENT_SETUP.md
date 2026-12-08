@@ -663,6 +663,11 @@ signature: the `producer` key of each store, and `jwt/access`,
   `challenge.issue` no longer reads the account store, and the challenge
   gateway no longer routes to `challenge.issue`: once both are deployed,
   remove those three grants by hand.
+- Removing these grants needs more than the operator's standing roles: give
+  the operator `roles/cloudkms.admin`, `roles/run.admin` and
+  `roles/cloudtasks.admin` on the project for the time it takes, wait a
+  minute or two, and take them away afterwards. All five removals were done
+  on development on 2026-12-08.
 
 ```bash
 # Take away the signing grant `session.upgrade` no longer uses.
@@ -676,15 +681,15 @@ done
 gcloud run services remove-iam-policy-binding us-east1-event-store-core-account-1976011256 \
   --region=us-east1 --project=blossm-network-development \
   --member='serviceAccount:blossm-challenge-issue@blossm-network-development.iam.gserviceaccount.com' \
-  --role=roles/run.invoker --condition=None --account="$OPERATOR"
+  --role=roles/run.invoker --account="$OPERATOR"
 gcloud tasks queues remove-iam-policy-binding event-store-core-account \
   --location=us-east1 --project=blossm-network-development \
   --member='serviceAccount:blossm-challenge-issue@blossm-network-development.iam.gserviceaccount.com' \
-  --role=roles/cloudtasks.enqueuer --condition=None --account="$OPERATOR"
+  --role=roles/cloudtasks.enqueuer --account="$OPERATOR"
 gcloud run services remove-iam-policy-binding us-east1-command-core-challenge-is-3479535689 \
   --region=us-east1 --project=blossm-network-development \
   --member='serviceAccount:blossm-challenge-gateway@blossm-network-development.iam.gserviceaccount.com' \
-  --role=roles/run.invoker --condition=None --account="$OPERATOR"
+  --role=roles/run.invoker --account="$OPERATOR"
 
 # Rotate: add a version. It takes the key's default algorithm.
 gcloud kms keys versions create --key=access --keyring=jwt --location=global \
