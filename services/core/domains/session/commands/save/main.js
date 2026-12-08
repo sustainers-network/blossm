@@ -303,11 +303,14 @@ export default async ({
         domain: "account",
         queryPairs: [{ key: "emailHmac", value: hmacEmail }],
       });
+  // An account stored before it named itself has no `account`: what holds
+  // the address is then the account. `account.add-email` reads it the same.
+  const holder = held && (held.state.account?.root ?? held.root);
   const account =
     held &&
-    (held.state.account.root == held.root
+    (holder == held.root
       ? held
-      : await aggregateFn(held.state.account.root, { domain: "account" }));
+      : await aggregateFn(holder, { domain: "account" }));
 
   // A session that has an account keeps it, whatever address it sends, and
   // is answered as any other: with a challenge, one that carries no events

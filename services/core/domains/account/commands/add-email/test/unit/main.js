@@ -159,6 +159,16 @@ describe("Command handler unit tests", () => {
         principal: reference("some-principal-root"),
       },
     },
+    // As accounts were stored before they named themselves, on a root that
+    // is not worked out from the address.
+    "an account registered with it that holds no reference to itself": {
+      root: "some-old-account-root",
+      state: {
+        emailHmac,
+        emailEncrypted: "some-other-encrypted-email",
+        principal: reference("some-principal-root"),
+      },
+    },
   }))
     it(`refuses an address that is ${name} with 409 email-unavailable, without the address, and mails nothing`, async () => {
       const { error, commandFn } = await run({ held });
