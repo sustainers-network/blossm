@@ -171,10 +171,16 @@ it is closed.
   account is out of reach until that command exists. This is the state
   between two changes, not the design.
 - **Anyone can learn whether a username is taken**, by trying to register
-  it: the answer has to say. A username is public and can't be changed, so it
-  can be used to tell that two things were done by one person, and a name can
-  be taken ahead of whoever would want it. Nothing limits how many one
-  person registers, each from a new session, which anyone can start.
+  it: the answer has to say, and asking about a taken name is not counted. A
+  username is public and can't be changed, so it can be used to tell that
+  two things were done by one person.
+- **Taking usernames ahead of others is limited per caller, and still
+  possible across callers.** An address gets five registrations in 15
+  minutes, an IPv6 /64 counting as one address, and a session makes one
+  account. Someone with many addresses is held back by neither. People
+  behind one shared address share its five. Requests that reach the command
+  with no usable address all share one count; the gateway always passes an
+  address, so today there are none.
 - **A username whose account setup cannot be finished stays taken.** The
   account's first event is the claim on the name. Its principal's role and
   the session's upgrade follow as steps, tried again by the request, by the
@@ -187,11 +193,26 @@ it is closed.
   can be signed a token naming the account**, by registering the same
   username again. That is the session the account was given to, known by a
   hash kept in the account.
-- **A session that registers a second username before it gets the answer to
-  the first becomes the second account's.** A token that still names no
-  principal is not refused, so the session is moved to the second account and
-  the first stays as it was written. A token that names a principal is
-  checked: one that is already an account's is refused.
+- **A session that made a username account can never make another.** Its
+  claim is kept for good, on a root worked out from the session's hash.
+  Someone who wants a second account starts a new session.
+- **The hash of the session keeps its reference out of the account's state,
+  its completion and its notices, and not out of the event.** Every event
+  carries the context of the request that wrote it, and `register-username`
+  and `claim-session` carry the session's reference there. The store is
+  private, and a reference is not a token.
+- **An ended session is known by the status of `session.upgrade`'s
+  refusal.** Registration finishes the account without its session on any
+  400 from that command, which today has one cause. A second cause added
+  there would be taken for an ended session and not tried again. The
+  upgrade should name its reason and registration match it.
+- **Two helpers are copied between commands**, since a command's build holds
+  only its own files: the shaping of a hash into a uuid root, in
+  `scene.register`, `node.register` and `account.register`, and the part of
+  an address that names a caller, in `challenge.issue` and
+  `account.register`. A change to one copy has to be made in the others.
+  Sharing them means a Toolbox package, which should come before the next
+  root worked out from an identity.
 - **No password is checked against known breaches**, and nothing but its
   length is asked of it, by decision.
 - **An account's root is the first 128 bits of a hash of its username.** Two

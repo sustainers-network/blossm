@@ -506,12 +506,20 @@ the caller sees for such an error is unknown.
   409 with `reason: username-invalid`. The password is taken as sent and must
   be at least 10 characters (Unicode code points) and at most 72 bytes, or
   400 with `reason: password_length`. Nothing else is asked of a password,
-  and it is not checked against known breaches.
-- Preconditions: the username is not `admin`, `administrator`, `api`,
-  `auth`, `authenticator`, `blossm`, `root`, `security`, `support`, `system`
-  or `www`, and no account has it, or 409 with `reason: username-unavailable`.
-  No answer repeats the username. A session whose principal is already some
-  account's is refused with 400.
+  and it is not checked against known breaches. The gateway adds the
+  caller's address.
+- Preconditions: in this order. The username is not `admin`,
+  `administrator`, `api`, `auth`, `authenticator`, `blossm`, `root`,
+  `security`, `support`, `system` or `www`, and no account has it, or 409
+  with `reason: username-unavailable`. No answer repeats the username. The
+  session has made no account under another username, whatever its token
+  says, and its principal is not already some account's, or 409 with
+  `reason: session-has-account`. Fewer than 5 registrations counted for the
+  caller's address in the last 15 minutes, or 409 with `reason: requests`,
+  as `challenge.issue` answers its limit. An IPv6 address is counted by its
+  first four groups, and requests with no usable address share one count.
+  Only a request that gets this far is counted: asking again for one's own
+  account, and a username that is taken or malformed, are not.
 - Result: 202. Body: `receipt.account`, `receipt.principal`, the new
   `context`, and cookie `access` from `session.access`, expiring exactly when
   the caller's token does. The session the account was registered from gets
@@ -521,16 +529,24 @@ the caller sees for such an error is unknown.
   only while that session lasts. A forgotten password cannot be recovered or
   reset, and with no email on the account, which none can have yet, the
   account is lost with it.
-- Events: `register-username` on the account root, numbered 0, in
-  core.account. It holds the lowercase username, the bcrypt hash of the
-  password, the account's own reference, its principal (the session's, or a
-  new one) and a SHA-256 hash of the session it came from. Then, as steps:
+- Events: first `request` on a count's root, worked out from the caller's
+  address, numbered, in core.account, with a time and an id and nothing
+  else. Then, in one write that the store commits whole or not at all,
+  `register-username` on the account root, numbered 0, and `claim-session`
+  on a root worked out from the session's hash, numbered 0, naming the
+  account. `register-username` holds the lowercase username, the bcrypt hash
+  of the password, the account's own reference, its principal (the
+  session's, or a new one) and a SHA-256 hash of the session it came from.
+  The hash keeps the session's reference out of the account's state, the
+  completion and the notices. The event itself still carries the request's
+  context, session reference included, as every event does. Then, as steps:
   `principal-setup`, principal `add-roles` (AccountAdmin over the account)
   and `set-subject` (the account) in core.principal, written together.
   `session-upgrade`, a call to `session.upgrade` with the account and the
   principal. Last `complete` on the account root, numbered 1, with `source`
-  (the hash of the `register-username` event), `outcome`, `account` and
-  `principal`. The password is in no event, step, notice, log or error.
+  (the hash of the `register-username` event), `outcome: registered`,
+  `account` and `principal`. The password is in no event, step, notice, log
+  or error.
 - Timing: `register-username` is written first. The command is then run for
   that stored event, see "A command that runs on an event": by the request,
   which waits for it, and by the event's notice from Pub/Sub. Whichever is
@@ -542,27 +558,38 @@ the caller sees for such an error is unknown.
   registered asks again and writes no second account: the command finishes
   whatever work is left for the stored event and answers as the first time.
   Each step is kept once by its store.
-- Concurrency: of two sessions asking for one username at once, one is
-  answered 412, and 409 when it asks again. The request and the notice of
-  one account write the same steps. Nothing else can write to the account
+- Concurrency: of two registrations of one username at once, one writes the
+  account. The other reads it again and is answered as it would be had it
+  asked later: with that account when it comes from the same session, and
+  409 `username-unavailable` otherwise. Of two usernames asked for by one
+  session at once, one is written; the other loses the number of the
+  session's claim, so nothing of it is stored and its username stays free,
+  and it is answered 409 `session-has-account`. A count that loses its
+  number to another from the same address is read and tried again, three
+  times at most. The request and the notice of one account write the same
+  steps and the same completion. Nothing else can write to the account
   between its two events: `set-password` refuses an account that has a
-  password.
+  password. Run each way at one moment in
+  `tools/test/concurrent_runs.test.mjs`.
 - Failure: if `register-username` is not written, nothing is. If anything
   after it fails, the request fails with nothing answered and the username
   stays taken; the notice is sent again until `complete` is stored, or until
   about 20 failed tries move it to the dead letters, and the same session
-  asking again also carries on from where it stopped. A session that has
-  ended by the time of its upgrade is left as it is and the account is
-  finished with `outcome: registered` in place of `completed`; an ended
-  session is refused at the gateway, and by `session.access` with 400. If
-  signing fails, everything is written and asking again gets the token.
+  asking again also carries on from where it stopped. A session that ended
+  before it was given the account is left as it is and the account is
+  finished all the same: any 400 from `session.upgrade` is read as that. An
+  ended session is refused at the gateway, and by `session.access` with 400.
+  If signing fails, everything is written and asking again gets the token. A
+  request refused after it was counted stays counted.
 - Tests: `services/core/domains/account/commands/register/test/unit/main.js`,
   `services/core/domains/account/commands/register/blossm.yaml`,
   `tools/e2e/scenarios/10_username.mjs`
 - Assumed: Pub/Sub delivering the notice to the deployed command, and a
-  notice that ends in the dead letters. Two sessions at once against the real
-  store. Nothing limits how many usernames one person registers, each from a
-  new session. The e2e scenario has not been run against a deployment.
+  notice that ends in the dead letters. Two events on two roots being one
+  transaction is read from the released store's code and run against a
+  model of the database, not against PostgreSQL. The limit at the gateway,
+  where the address is the one Google saw. The e2e scenario has not been run
+  against a deployment.
 - Risks: `services/core/RISKS.md` (Account)
 
 ### C.core.account.set-password
@@ -593,17 +620,24 @@ the caller sees for such an error is unknown.
 - Caller: `session.save`, `challenge.issue`, `challenge.answer`,
   `account.register` and `account.set-password`, inside the deployment. On no
   gateway.
-- Input: actions `register`, `set-password`, `register-username` and
-  `complete`. An email is kept as an HMAC and encrypted, never plain. A
+- Input: actions `register`, `set-password`, `register-username`,
+  `complete`, `claim-session` and `request`. A root is an account, a
+  session's claim on the one username account it made (worked out from the
+  session's hash, holding the account's reference), or a count of
+  registrations from one address (worked out from the address, holding the
+  times of its last five). An email is kept as an HMAC and encrypted, never
+  plain. A
   username is kept lowercase and readable, in a store whose blocks are
   encrypted, with the password's bcrypt hash, the account's own reference,
   its principal and a hash of the session it was registered from; `complete`
   adds the hash of that event and how the setup ended. Indexed by `emailHmac`
   and the principal, not by username: a username's root is worked out from
   it.
-- Result: each action's payload is merged over the state.
+- Result: each action's payload is merged over the state, except
+  `request`, which adds its time to a list of five.
 - Failure: a number already taken is 412, which is what keeps a username to
-  one account. `register` is not numbered and is queued.
+  one account and a session to one username account. `register` is not
+  numbered and is queued.
 - Tests: `services/core/domains/account/event_store/blossm.yaml`
 - Assumed: two registrations of one email at once. Nothing in the store keeps
   an `emailHmac` to one account.

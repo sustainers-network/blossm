@@ -5,26 +5,30 @@ import { randomBytes } from "node:crypto";
 import { start } from "../sign_in.mjs";
 
 export default async (world) => {
-  const { actor, step, expect, check } = world;
+  const { actor, step, expect, check, wait } = world;
   const person = actor("username");
   const other = actor("username-other");
   const username = `e2e-${randomBytes(6).toString("hex")}`;
   const password = randomBytes(18).toString("base64url");
 
   let first;
+  // The cookies of the session before it had an account.
+  let before;
   await step("creates an account with a username and a password, in one answer", async () => {
     await start(world, person);
+    before = { ...person.state.cookies };
     // Sent with a copy of the cookies, so what this answer sets is thrown
     // away: the person is left as a browser that never got it.
-    first = expect(
-      await person.command(
-        "account.core",
-        "register",
-        { username, password },
-        { auth: { cookies: { ...person.state.cookies } } }
-      ),
-      202
+    const reply = await person.command(
+      "account.core",
+      "register",
+      { username, password },
+      { auth: { cookies: before } }
     );
+    // Each run registers one account, and an address gets five in 15 minutes.
+    if (reply.body?.info?.reason == "requests")
+      wait("the registration limit for this address to reset, about 15 minutes");
+    first = expect(reply, 202);
     check(
       first.context.account && first.context.principal,
       "no account in the context"
@@ -65,14 +69,19 @@ export default async (world) => {
     );
   });
 
-  await step("cannot create a second account from the same session", async () => {
-    expect(
-      await person.command("account.core", "register", {
-        username: `e2e-${randomBytes(6).toString("hex")}`,
-        password,
-      }),
-      400
-    );
+  await step("cannot create a second account from the same session, with the token from before the first either", async () => {
+    for (const auth of [undefined, { cookies: before }]) {
+      const { info } = expect(
+        await person.command(
+          "account.core",
+          "register",
+          { username: `e2e-${randomBytes(6).toString("hex")}`, password },
+          { auth }
+        ),
+        409
+      );
+      check(info.reason == "session-has-account", `reason is ${info.reason}`);
+    }
   });
 
   await step("cannot be given a username someone else has, in capitals either", async () => {
