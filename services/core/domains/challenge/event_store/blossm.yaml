@@ -54,7 +54,10 @@ schema:
   # which `challenge.issue-factor` makes on a root worked out from the proof.
   required:
     method: String
-  # On a proof that asks for a code of an authenticator app next, and on the
+  # On a sign-in's mailed code: the account it signs in to, whose second
+  # proof is read when the code is found right and then kept as `required`
+  # on the `answer`. On a proof that asks for a code of an authenticator app
+  # next, and on the
   # challenge answered with that code: the account whose app it is, which
   # the code is checked against whatever the sign-in gives the session. On
   # that challenge's `answer`: `factor`, the event that records the

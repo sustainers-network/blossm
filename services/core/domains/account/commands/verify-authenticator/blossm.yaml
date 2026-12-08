@@ -128,8 +128,7 @@ testing:
         proof:
           action: use-recovery-code
           payload:
-            recoveryCodes:
-              - some-other-salt:2801276d8eaf2535934f3184eeb999a9883a1f912786e0bd68783e7403f0b68d
+            recoveryCode: some-salt:07ac9274387f1712b139e61767f1786285d8fb05249584f0e719fe5c7eafdb85
       code: 200
 
     # The same code typed with dashes and capitals: 200 all the same.

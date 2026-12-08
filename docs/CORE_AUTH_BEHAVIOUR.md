@@ -199,13 +199,12 @@ the caller sees for such an error is unknown.
   the same events as for a known email, worked out by the same function and
   passed to `challenge.password`. The account is read on the root worked out
   from the username, before the password is compared, and nothing is
-  written. For an email whose account has `twoFactor.enabled`, the
-  challenge is also passed `required.method: password`: its answered code
-  then signs nobody in, and what it carries goes on to the second
-  challenge. When that account's second proof is an authenticator app it
-  is passed `required.method: app` and the account's reference in place of
-  that: the mailed code is then followed by a code of the app, not by the
-  password. None when the username has no account, when the account's setup
+  written. For an email that has an account, the
+  challenge is also passed that account's reference (`options.account`).
+  Whether the account asks for a second proof is not read here:
+  `challenge.answer` reads it when the code is accepted, and then signs
+  nobody in, with what the challenge carries going on to the second
+  challenge. None when the username has no account, when the account's setup
   has not finished, or when the session's principal is the account's
   already.
 - Timing: calls `challenge.issue`, or `challenge.password`, and waits for it.
@@ -223,7 +222,7 @@ the caller sees for such an error is unknown.
   `identity-taken`, 409 with `reason: email-unavailable`, with nothing of
   its own written. Asking again signs that session in to the one account.
   Whether an email's account asks for a second proof is read when the code
-  is issued, not when it is answered, see Risks.
+  is answered, not when it is issued.
   All run at one moment in
   `tools/test/concurrent_runs.test.mjs`.
 - Failure: a failure reading the secret, the account or KMS is thrown before
@@ -420,9 +419,11 @@ the caller sees for such an error is unknown.
   counted, no code is made and nobody is mailed. Or `app`, a code of an
   authenticator app or a recovery code, for which likewise nothing is
   counted, made or mailed. `options.account` is the reference of the
-  account such a code is checked against, stored as `factorAccount`: it is
-  passed with `method: app`, and with `required.method: app` by a caller
-  whose first challenge carries nothing that names the account. `options.root` is a root
+  account a sign-in's second proof belongs to, stored as `factorAccount`:
+  `session.save` passes it for an email that has an account, so that the
+  answer reads what that account asks for, and it is passed with
+  `method: app` and with `required.method: app` as the account a code of
+  the app is checked against. `options.root` is a root
   the caller worked out, for a challenge that is the same one however
   often it is asked for; only `challenge.issue-factor` passes the last
   two. Options come only from the
@@ -534,7 +535,12 @@ the caller sees for such an error is unknown.
   asks for a second proof (`required`) signs nobody in: its right code is
   answered 202 with `receipt.challenge` (the second challenge),
   `required.method`, and cookie `challenge` replaced by a token for that
-  second challenge. No `context`, no access token, and nothing the
+  second challenge. A sign-in's mailed code is issued with no `required`
+  and with the account it signs in to (`factorAccount`): that account is
+  read when the code is found right, and a second proof it has by then,
+  turned on before or after the code was mailed, is asked for in the same
+  way, a code of its app (`app`) or its password (`password`). One it has
+  turned off by then is not asked for. No `context`, no access token, and nothing the
   challenge carried is written. The same code sent again is answered with
   the same second challenge. Once that one can no longer sign anyone in
   (expired, five wrong answers, or ended in a refusal) the first is
@@ -548,17 +554,24 @@ the caller sees for such an error is unknown.
   `required` when it asks for a second proof, and
   the claims kept from the token the challenge was issued for. For
   `method: app` also `factor`, the account event that records the code's
-  use (`record-totp-step` with the step, or `use-recovery-code` with the
-  digests left) at the account's next number, and `proof`, a bcrypt hash
+  use (`record-totp-step` with the step, or `use-recovery-code` with what
+  the account keeps of the code; each with `factorChallenge`, this
+  challenge's root) at the account's next number, and `proof`, a bcrypt hash
   of the code as sent, which is what the same code sent again is compared
   with. An event the challenge carries for that same account at that same
   number is numbered one later. Never the
   code or a password. A wrong code for an unanswered challenge writes a numbered `fail`
   there before it is refused. Every request for a challenge already answered
   writes a numbered `pickup` there, with only a random `attemptId`, before
-  its code is compared. Then, as steps: for `method: app` first `factor`,
-  the code's use written to core.account, whose refused number (412) ends
-  the answer as `factor-replayed` with no other step. `carried:<service>.<domain>`
+  its code is compared. Then, as steps: for `method: app` first
+  `factor:<number>`, the code's use written to core.account at that
+  number. When the number is taken (412) the account is read again: if it
+  names this challenge the other run of this answer wrote the use; if the
+  code can no longer be used (its step is not later than the last one
+  accepted, the recovery code is no longer kept, or the app is off) the
+  answer ends as `factor-replayed` with no other step; otherwise the use
+  is written at the account's next number, in a step named after it, as
+  often as it takes. `carried:<service>.<domain>`
   for each store the challenge carries events for (core.principal first on a
   merge, where the session principal's `remove-roles` is numbered, then
   core.account and core.group), all of one store's events written together.
@@ -605,8 +618,10 @@ the caller sees for such an error is unknown.
   answer read the same thing and so end alike, but for one case, see
   Risks. Two sessions that answer one app's code or one recovery code at
   one moment both store their answer, and both write the code's use at one
-  number of the account: one is written and signs in, the other ends as
-  `factor-replayed`. Run both ways
+  number of the account: one is written and signs in, the other reads the
+  account, finds the code used and ends as `factor-replayed`. A password
+  replaced at that moment takes the number without using the code: the
+  use is written at the next number and the sign-in goes on. Run both ways
   at one moment in `tools/test/concurrent_runs.test.mjs`.
 - Failure: if the answer or the failed attempt cannot be written, nothing else
   happens and the caller is not told whether the code was right. If anything
@@ -1216,8 +1231,8 @@ the caller sees for such an error is unknown.
   event, step, notice, log or error. For an app the count is written by
   `account.verify-authenticator`, on its own root, and the code's use is
   not written apart: the event that turns the proof off takes the number
-  it would have had, and the account's secret, step and digests stay in
-  its state, unused, see Risks. The code is in no event, step, notice,
+  it would have had, and the store drops the account's secret, step and
+  digests from its state with it. The code is in no event, step, notice,
   log or error.
 - Timing: the count is written before the comparison. The event is written
   by the framework before the answer.
@@ -1268,7 +1283,8 @@ the caller sees for such an error is unknown.
   caller to write at that number) and, for `confirm` and `regenerate`,
   `recoveryCodes`: ten new codes, 16 random bytes each as 32 hexadecimal
   characters, plain, here only. The proof is `record-totp-step` with the
-  step; `use-recovery-code` with the digests of the codes left;
+  step; `use-recovery-code` with what the account keeps of the code, which
+  its store then takes off the list;
   `enable-authenticator` with `twoFactor` (`method: app`,
   `enabled: true`), the waiting ciphertext as `authenticatorSecret`, the
   step and the ten digests; or `regenerate-recovery-codes` with the step
@@ -1427,7 +1443,9 @@ the caller sees for such an error is unknown.
   the secret encrypted with the `authenticator/secret` key; once a code
   confirmed it, `authenticatorSecret` (the same ciphertext), `totpStep`
   (the last 30 second step a code was accepted for) and `recoveryCodes`
-  (a salt and a SHA-256 digest for each code not yet used). No secret and
+  (a salt and a SHA-256 digest for each code not yet used), and no longer
+  `authenticatorPending`: a secret is confirmed once. A sign-in that used
+  a code leaves `factorChallenge`, the root of its challenge. No secret and
   no recovery code is kept plain. A count of codes tried at
   `account.disable-two-factor` and `account.regenerate-recovery-codes` is
   on a root worked out from the account's. A count
@@ -1453,7 +1471,11 @@ the caller sees for such an error is unknown.
   it. An email's account is found by that index, and written on the root
   worked out from the HMAC.
 - Result: each action's payload is merged over the state, except
-  `request`, which adds its time to a list of five.
+  `request`, which adds its time to a list of five;
+  `use-recovery-code`, which takes the code it names (`recoveryCode`) off
+  `recoveryCodes`; `enable-authenticator`, which also drops
+  `authenticatorPending`; and `disable-two-factor`, which also drops
+  `authenticatorSecret`, `totpStep` and `recoveryCodes`.
 - Failure: a number already taken is 412, which is what keeps a username to
   one account, a session to one username registration and an email to one
   account: `register` and `claim-email` are both numbered 0 on the email's

@@ -684,16 +684,80 @@ describe("Command handler unit tests", () => {
     });
   });
 
+  describe("a second proof read when a sign-in's mailed code is accepted", () => {
+    const factorAccount = { root: "some-account-root", service: "core", network };
+    const mailed = (state) => ({
+      lastEventNumber: 0,
+      state: {
+        ...challenge,
+        method: "email",
+        factorAccount,
+        upgrade: { account: factorAccount },
+        expires: deps.moment().add(1, "m").toDate().toISOString(),
+        ...state,
+      },
+    });
+    // What the answer keeps as `required`, for an account with `twoFactor`.
+    const kept = async (twoFactor, state) => {
+      replace(deps, "compare", fake.returns(true));
+      const logEventsFn = fake.resolves();
+      const aggregateFn = fake(async (root, { domain } = {}) =>
+        domain == "account" ? { state: { twoFactor } } : mailed(state)
+      );
+      await main({ payload, context, aggregateFn, commandFn: fake(), logEventsFn });
+      restore();
+      return { required: logEventsFn.firstCall.args[0][0].payload.required, aggregateFn };
+    };
+
+    it("should ask for a code of the app or for the password, as the account has it now, and for nothing when it has none", async () => {
+      expect((await kept({ method: "app", enabled: true })).required).to.deep.equal({ method: "app" });
+      expect((await kept({ method: "email", enabled: true })).required).to.deep.equal({ method: "password" });
+      expect((await kept({ enabled: false })).required).to.equal(undefined);
+      const never = await kept();
+      expect(never.required).to.equal(undefined);
+      expect(never.aggregateFn).to.have.been.calledWith("some-account-root", { domain: "account" });
+    });
+
+    it("should read no account for a challenge issued with a second proof, one that names no account, or one that is itself a second proof", async () => {
+      const on = { method: "email", enabled: true };
+      const issued = await kept(on, { required: { method: "app" } });
+      expect(issued.required).to.deep.equal({ method: "app" });
+      const unnamed = await kept(on, { factorAccount: undefined });
+      expect(unnamed.required).to.equal(undefined);
+      for (const { aggregateFn } of [issued, unnamed])
+        expect(aggregateFn).to.not.have.been.calledWith("some-account-root");
+    });
+  });
+
   describe("an authenticator app's code", () => {
     const factorAccount = { root: "some-account-root", service: "core", network };
     const proof = { action: "record-totp-step", payload: { totpStep: 7 } };
+    // The use as the answer keeps it: with the challenge it answered.
     const factor = {
       domain: "account",
       service: "core",
       root: "some-account-root",
       correctNumber: 4,
-      ...proof,
+      action: proof.action,
+      payload: { totpStep: 7, factorChallenge: contextChallenge },
     };
+    const appOn = { method: "app", enabled: true };
+    const taken = () => Object.assign(new Error("Taken."), { statusCode: 412 });
+    // A run for the stored answer, over an account that holds `state`.
+    const finish = ({ use = factor, state, logEventsFn, commandFn = fake() }) =>
+      main({
+        operation: {
+          id: "some-answer-hash",
+          source: {
+            headers: { root: contextChallenge },
+            payload: { factor: use, upgrade: { account: factorAccount } },
+          },
+        },
+        context,
+        aggregateFn: fake.resolves({ lastEventNumber: 6, state }),
+        commandFn,
+        logEventsFn,
+      });
     const live = (state) => ({
       lastEventNumber: 0,
       state: {
@@ -850,40 +914,43 @@ describe("Command handler unit tests", () => {
         logEventsFn,
       });
 
-      expect(order).to.deep.equal(["factor", `carried:${service}.principal`, "session-upgrade"]);
-      expect(logEventsFn.firstCall.args).to.deep.equal([[factor], { step: "factor" }]);
+      expect(order).to.deep.equal(["factor:4", `carried:${service}.principal`, "session-upgrade"]);
+      expect(logEventsFn.firstCall.args).to.deep.equal([[factor], { step: "factor:4" }]);
       expect(result.events[0].payload.outcome).to.equal("completed");
     });
 
-    it("should end an answer whose code's number is taken as factor-replayed, with nothing else written, and refuse it with 409", async () => {
-      const taken = Object.assign(new Error("Taken."), { statusCode: 412 });
-      const logEventsFn = fake.rejects(taken);
-      const commandFn = fake();
+    it("should end an answer whose code's number is taken, and whose code the account has used since, as factor-replayed, with nothing else written, and refuse it with 409", async () => {
+      const recovery = {
+        ...factor,
+        action: "use-recovery-code",
+        payload: { recoveryCode: "some-salt:some-digest", factorChallenge: contextChallenge },
+      };
+      for (const [use, state] of [
+        // The step of the code, or a later one, was accepted elsewhere.
+        [factor, { twoFactor: appOn, totpStep: 7, factorChallenge: "some-other-challenge" }],
+        [factor, { twoFactor: appOn, totpStep: 8 }],
+        // The recovery code is no longer one the account keeps.
+        [recovery, { twoFactor: appOn, totpStep: 1, recoveryCodes: ["some-other-salt:some-other-digest"] }],
+        // The app was turned off.
+        [factor, { twoFactor: { enabled: false } }],
+      ]) {
+        const logEventsFn = fake.rejects(taken());
+        const commandFn = fake();
 
-      const result = await main({
-        operation: {
-          id: "some-answer-hash",
-          source: {
-            headers: { root: contextChallenge },
-            payload: { factor, upgrade: { account: factorAccount } },
-          },
-        },
-        context,
-        commandFn,
-        logEventsFn,
-      });
+        const result = await finish({ use, state, logEventsFn, commandFn });
 
-      expect(result).to.deep.equal({
-        events: [
-          {
-            action: "complete",
-            root: contextChallenge,
-            payload: { source: "some-answer-hash", outcome: "factor-replayed" },
-          },
-        ],
-      });
-      expect(logEventsFn).to.have.been.calledOnce;
-      expect(commandFn).to.not.have.been.called;
+        expect(result).to.deep.equal({
+          events: [
+            {
+              action: "complete",
+              root: contextChallenge,
+              payload: { source: "some-answer-hash", outcome: "factor-replayed" },
+            },
+          ],
+        });
+        expect(logEventsFn).to.have.been.calledOnce;
+        expect(commandFn).to.not.have.been.called;
+      }
 
       replace(deps, "hash", fake.resolves("some-hash-of-the-code"));
       const { thenFn } = await main({
@@ -901,6 +968,47 @@ describe("Command handler unit tests", () => {
       }
       expect(error.statusCode).to.equal(409);
       expect(error.toJSON().info).to.deep.equal({ reason: "factor-replayed" });
+    });
+
+    it("should write the use of a code that can still be used at the account's next number when its own was taken by something else, as often as that happens, and sign in", async () => {
+      const recovery = {
+        ...factor,
+        action: "use-recovery-code",
+        payload: { recoveryCode: "some-salt:some-digest", factorChallenge: contextChallenge },
+      };
+      for (const [use, state] of [
+        [factor, { twoFactor: appOn, totpStep: 6 }],
+        [recovery, { twoFactor: appOn, totpStep: 9, recoveryCodes: ["some-salt:some-digest"] }],
+      ]) {
+        // Two numbers are lost before one is written.
+        let lost = 2;
+        const logEventsFn = fake(async () => {
+          if (lost-- > 0) throw taken();
+        });
+
+        const result = await finish({ use, state, logEventsFn });
+
+        expect(logEventsFn.args).to.deep.equal([
+          [[use], { step: "factor:4" }],
+          [[{ ...use, correctNumber: 7 }], { step: "factor:7" }],
+          [[{ ...use, correctNumber: 7 }], { step: "factor:7" }],
+        ]);
+        expect(result.events[0].payload.outcome).to.equal("completed");
+      }
+    });
+
+    it("should carry on when the account names this challenge as the last to use a code: the other run of this answer wrote the use", async () => {
+      const logEventsFn = fake(async (events, { step }) => {
+        if (step.startsWith("factor")) throw taken();
+      });
+
+      const result = await finish({
+        state: { twoFactor: appOn, totpStep: 7, factorChallenge: contextChallenge },
+        logEventsFn,
+      });
+
+      expect(logEventsFn).to.have.been.calledOnce;
+      expect(result.events[0].payload.outcome).to.equal("completed");
     });
 
     it("should pass on any other failure to write the code's use, to be tried again", async () => {

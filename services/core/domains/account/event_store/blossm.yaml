@@ -33,7 +33,8 @@ actions:
   # secret is sent: the secret is then the account's, with its recovery
   # codes. `challenge.answer` writes one of the next two before it signs
   # anyone in: the time step of the code it accepted, so that the code is
-  # accepted once, or the recovery codes that are left after one was used.
+  # accepted once, or the recovery code that was used, which the store
+  # takes off the account's list. Each names the challenge it answered.
   # `account.regenerate-recovery-codes` writes the last. All numbered.
   - begin-authenticator
   - enable-authenticator
@@ -90,6 +91,12 @@ schema:
   # digest. A code is never kept.
   recoveryCodes:
     - String
+  # Only on `use-recovery-code`: what the account kept of the code that was
+  # used, which is then taken off the list above.
+  recoveryCode: String
+  # The root of the challenge whose answer last used a code of the app or a
+  # recovery code to sign in, written with that use.
+  factorChallenge: String
   # A hash of the session a username account was registered from.
   initiator: String
   # From `complete`: the hash of the `register-username` event, and how the
@@ -248,10 +255,13 @@ testing:
     - action: record-totp-step
       payload:
         totpStep: 58000001
-    # A recovery code used, fourteenth in order: the state must hold the
-    # ones that are left.
+        factorChallenge: some-challenge-root
+    # A recovery code used, fourteenth in order. The handler takes it off
+    # the list, so `result` gives the state to expect.
     - action: use-recovery-code
       payload:
+        recoveryCode: some-salt:some-digest
+      result:
         recoveryCodes:
           - some-other-salt:some-other-digest
     # New recovery codes, fifteenth in order: the state must hold them and
@@ -484,6 +494,24 @@ testing:
             password: some-password-hash
             twoFactor:
               enabled: false
+        # An authenticator app turned off: its secret, the step of its last
+        # code and its recovery codes go with it.
+        - state:
+            username: some-username
+            twoFactor:
+              method: app
+              enabled: true
+            authenticatorSecret: some-encrypted-secret
+            totpStep: 58000000
+            recoveryCodes:
+              - some-salt:some-digest
+          payload:
+            twoFactor:
+              enabled: false
+          result:
+            username: some-username
+            twoFactor:
+              enabled: false
     - action: begin-authenticator
       examples:
         # A secret waiting for its first code: it is added and the rest is
@@ -500,7 +528,8 @@ testing:
     - action: enable-authenticator
       examples:
         # The app confirmed: the secret, the step, the recovery codes and the
-        # second proof are added and the rest is kept.
+        # second proof are added, the secret that was waiting is dropped and
+        # the rest is kept.
         - state:
             username: some-username
             authenticatorPending: some-encrypted-secret
@@ -514,7 +543,6 @@ testing:
               - some-salt:some-digest
           result:
             username: some-username
-            authenticatorPending: some-encrypted-secret
             twoFactor:
               method: app
               enabled: true
@@ -536,18 +564,28 @@ testing:
             totpStep: 58000001
     - action: use-recovery-code
       examples:
-        # A recovery code used: the list is replaced by the ones that are
-        # left and the rest is kept.
+        # A recovery code used: it is taken off the list and the rest is
+        # kept.
         - state:
             totpStep: 58000000
             recoveryCodes:
               - some-salt:some-digest
               - some-other-salt:some-other-digest
           payload:
-            recoveryCodes:
-              - some-other-salt:some-other-digest
+            recoveryCode: some-salt:some-digest
+            factorChallenge: some-challenge-root
           result:
             totpStep: 58000000
+            factorChallenge: some-challenge-root
+            recoveryCodes:
+              - some-other-salt:some-other-digest
+        # One that is on the list no longer: nothing changes.
+        - state:
+            recoveryCodes:
+              - some-other-salt:some-other-digest
+          payload:
+            recoveryCode: some-salt:some-digest
+          result:
             recoveryCodes:
               - some-other-salt:some-other-digest
     - action: regenerate-recovery-codes

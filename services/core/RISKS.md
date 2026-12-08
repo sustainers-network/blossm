@@ -267,8 +267,11 @@ it is closed.
   limits are `challenge.issue`'s for the address, and the password
   proof's five pickups for a session.
 - **Whether an email's account asks for a second proof is read when the
-  code is issued.** A code issued before `enable-two-factor` was written
-  signs in alone when it is answered within its three minutes.
+  code is found right**, not when it is mailed, so a code mailed before a
+  second proof was turned on does not sign in alone. What is left is the
+  moment between that reading and the answer being written: a second proof
+  turned on in it is not asked for. A sign-in that was finished before
+  stays signed in.
 
 ## Account
 
@@ -307,9 +310,10 @@ it is closed.
 - **An app's secret and the digests of its recovery codes stay in the
   account's events for good**, also after the app is turned off, after
   another secret replaced one that was waiting, and after codes were
-  regenerated. Turning the app off leaves `authenticatorSecret`,
-  `totpStep` and `recoveryCodes` in the state as well, where nothing reads
-  them while it is off; setting an app up again replaces them.
+  regenerated. The state drops them: the waiting secret once it is
+  confirmed, and the secret, the step and the digests when the app is
+  turned off, so an app that was turned off is set up again only with a
+  new secret. A secret that was begun and never confirmed stays waiting.
 - **A recovery code is 128 random bits kept as a salted SHA-256 digest**,
   not a slow hash: at that length guessing is not the risk. A code of the
   app is six digits, and what bounds guessing is five wrong answers per
@@ -324,20 +328,31 @@ it is closed.
 - **A bcrypt hash of the code that answered a challenge is kept on the
   answer**, so that the same code sent again after a lost answer finds
   it. Six digits under bcrypt are found in a million tries by whoever
-  reads the challenge store. By then the code is used: the account
-  refuses it and every earlier one. A recovery code's hash there is of
-  128 bits.
+  reads the challenge store. The hash is written with the answer, before
+  the code's use is written to the account, so it is of a code the
+  account still takes for as long as that write is outstanding: an
+  instant as a rule, and up to the rest of the code's 90 seconds when the
+  account store cannot be written and the notice is still being sent
+  again. Once the answer has ended, as a sign-in or as `factor-replayed`,
+  the account refuses that code and every earlier one. A recovery code's
+  hash there is of 128 bits.
 - **An answered code is used even when the sign-in then ends in a
   refusal.** The code's use is written before what the challenge carries,
   so a recovery whose `set-password` then lost its place
   (`stale-account`), or a sign-in refused because the session has another
   account, has spent the code. With a recovery code that is one of ten
   gone.
-- **`factor-replayed` is also what a right code is answered when the
-  account changed between the check and the write**, by a password
-  replaced at that moment say: the number the code's use was to take is
-  gone, and what took it is not read. The person signs in again with the
-  next code.
+- **A code's use is told apart from anything else that took its number
+  by reading the account again.** A password replaced at that moment does
+  not end the sign-in: the use is written at the next number. An answer
+  ends as `factor-replayed` only when the account then refuses the code:
+  it was used elsewhere, or the app was turned off. That the other run of
+  the same answer wrote the use is read from `factorChallenge`, which
+  holds only the last challenge to use a code: if a third sign-in used a
+  later code between one run's write and the other's reading, the second
+  run records `factor-replayed` for an answer whose code was written, and
+  whichever run's ending is stored first is what the person is answered.
+  ASSUMED not to happen in practice; no test runs it.
 - **A lost answer to `confirm-authenticator` loses the ten recovery
   codes.** They are answered once and kept only as digests. The app is on
   all the same, and `regenerate-recovery-codes` with a code of the app

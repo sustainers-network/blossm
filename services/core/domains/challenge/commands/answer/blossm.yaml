@@ -1212,8 +1212,8 @@ testing:
       code: 409
 
     # One of the account's recovery codes: 202, with a context and an access
-    # token, and the challenge cookie cleared. The account is first left the
-    # one other code, on its next number.
+    # token, and the challenge cookie cleared. The code's use is first written to the
+    # account, on its next number.
     - payload:
         code: 00112233445566778899aabbccddeeff
       context:

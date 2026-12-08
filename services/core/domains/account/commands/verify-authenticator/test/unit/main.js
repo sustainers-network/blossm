@@ -162,7 +162,7 @@ describe("Command handler unit tests", () => {
     ).to.equal("record-totp-step");
   });
 
-  it("takes a recovery code once: the event leaves the account the others, and no secret is read", async () => {
+  it("takes a recovery code the account keeps: the event names what is kept of it, and no secret is read", async () => {
     const result = await run(recoveryCode);
 
     expect(result).to.deep.equal({
@@ -170,7 +170,7 @@ describe("Command handler unit tests", () => {
         number: 7,
         proof: {
           action: "use-recovery-code",
-          payload: { recoveryCodes: [kept(otherCode, "some-other-salt")] },
+          payload: { recoveryCode: kept(recoveryCode, "some-salt") },
         },
       },
     });

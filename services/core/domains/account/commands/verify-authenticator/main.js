@@ -160,19 +160,19 @@ export default async ({
 
   const number = account.lastEventNumber + 1;
 
-  // A recovery code is used once: the account keeps the ones that are left.
+  // A recovery code is used once: the event names what the account keeps of
+  // it, and the account's store then keeps it no longer.
   if (!purpose && RECOVERY_CODE.test(code)) {
-    const kept = state.recoveryCodes || [];
-    const used = kept.findIndex((stored) =>
+    const used = state.recoveryCodes.find((stored) =>
       same(stored, digest(code, stored.split(":")[0]))
     );
-    if (used < 0) throw wrong();
+    if (!used) throw wrong();
     return {
       response: {
         number,
         proof: {
           action: "use-recovery-code",
-          payload: { recoveryCodes: kept.filter((_, index) => index != used) },
+          payload: { recoveryCode: used },
         },
       },
     };

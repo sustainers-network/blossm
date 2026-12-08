@@ -222,6 +222,8 @@ describe("Command handler unit tests", () => {
       domain: "challenge",
       payload: { email },
       options: {
+        // The account whose second proof the answered code is to ask for.
+        account: { root: accountRoot, service, network },
         upgrade: {
           account: {
             root: accountRoot,
@@ -319,6 +321,8 @@ describe("Command handler unit tests", () => {
       domain: "challenge",
       payload: { email },
       options: {
+        // The account whose second proof the answered code is to ask for.
+        account: { root: accountRoot, service, network },
         upgrade: {
           account: {
             root: accountRoot,
@@ -435,6 +439,8 @@ describe("Command handler unit tests", () => {
       payload: { email },
 
       options: {
+        // The account whose second proof the answered code is to ask for.
+        account: { root: accountRoot, service, network },
         upgrade: {
           account: {
             root: accountRoot,
@@ -988,7 +994,7 @@ describe("Command handler unit tests", () => {
       ]
     );
   });
-  it("asks for the account's password after the code when the account asks for a second proof, and answers as for any address", async () => {
+  it("names the account the code signs in to, and asks for the same whatever second proof the account has", async () => {
     replace(deps, "secret", fake.returns(hmacSecret));
     replace(deps, "hmacCreate", fake.returns(hmacEmail));
     const issued = async (twoFactor) => {
@@ -1028,31 +1034,27 @@ describe("Command handler unit tests", () => {
       return { result, options: commandFn.firstCall.args[0].options };
     };
 
-    const on = await issued({ method: "email", enabled: true });
-    assert.deepEqual(on.options.required, { method: "password" });
-    // What it is to write and give is passed on as before, for the second
-    // challenge to carry.
-    assert.equal(on.options.events.length, 2);
-    assert.equal(on.options.upgrade.account.root, "some-username-account-root");
-
-    // An account whose second proof is an authenticator app is asked for a
-    // code of it, and the account it is checked against is named.
-    const app = await issued({ method: "app", enabled: true });
-    assert.deepEqual(app.options.required, { method: "app" });
-    assert.deepEqual(app.options.account, {
+    // Whether the account asks for a second proof is not read here: the
+    // account is named, and `challenge.answer` reads it when the code is
+    // accepted. So the same is asked for whatever the account has.
+    const never = await issued();
+    for (const twoFactor of [
+      { method: "email", enabled: true },
+      { method: "app", enabled: true },
+      { enabled: false },
+    ]) {
+      const { options, result } = await issued(twoFactor);
+      assert.deepEqual(options, never.options);
+      expect(result).to.deep.equal(never.result);
+    }
+    assert.equal("required" in never.options, false);
+    assert.deepEqual(never.options.account, {
       root: "some-username-account-root",
       service,
       network,
     });
-    assert.equal("account" in on.options, false);
-    expect(app.result).to.deep.equal(on.result);
-
-    // An account that turned it off, or never turned it on, is asked for none.
-    const off = await issued({ enabled: false });
-    const never = await issued();
-    assert.equal("required" in off.options, false);
-    assert.equal("required" in never.options, false);
-    expect(on.result).to.deep.equal(never.result);
+    assert.equal(never.options.events.length, 2);
+    assert.equal(never.options.upgrade.account.root, "some-username-account-root");
   });
   it("should throw correctly", async () => {
     const errorMessage = "some-error";

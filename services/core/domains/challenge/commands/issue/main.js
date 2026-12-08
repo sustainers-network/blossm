@@ -151,7 +151,9 @@ export default async ({
   // `account`, or one of its recovery codes: nothing is made, mailed or
   // counted for that either, and `challenge.answer` has the command that
   // owns those codes check it. `account` is also named beside a `required`
-  // of that method, and is kept for the second challenge.
+  // of that method, and is kept for the second challenge; and by a sign-in's
+  // mailed code, as the account whose second proof `challenge.answer` reads
+  // once the code is right.
   // `root` is the root to make it on, when the caller works one out: a
   // challenge already there is not made again, and only its token is signed.
   options: {

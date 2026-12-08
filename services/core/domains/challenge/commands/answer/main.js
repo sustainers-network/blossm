@@ -41,8 +41,8 @@ const refused = {
       info: { reason: "session-terminated" },
     }),
   // The code that answered was used for the account at the same moment
-  // elsewhere, or the account changed between the code being checked and
-  // its use being written.
+  // elsewhere, or stopped being one of the account's before its use was
+  // written.
   "factor-replayed": () =>
     deps.conflictError.message(
       "This code was just used. Sign in again with the next one.",
@@ -65,7 +65,7 @@ const refused = {
 // is here, as `factor`. Once the challenge is answered, what is sent again
 // is compared with a slow hash of the code that answered, kept on the
 // answer: the code itself is kept nowhere, and has been used.
-const answers = async ({ payload, state, aggregateFn, commandFn }) => {
+const answers = async ({ payload, state, root: challenge, aggregateFn, commandFn }) => {
   if (state.method == "app") {
     const { code } = payload;
     if (typeof code != "string") return false;
@@ -88,7 +88,10 @@ const answers = async ({ payload, state, aggregateFn, commandFn }) => {
           service,
           root,
           correctNumber: number,
-          ...proof,
+          action: proof.action,
+          // The account keeps which challenge's answer last used a code, so
+          // that a second run of that answer knows the use as its own.
+          payload: { ...proof.payload, factorChallenge: challenge },
         },
       };
     } catch (error) {
@@ -115,6 +118,39 @@ const answers = async ({ payload, state, aggregateFn, commandFn }) => {
     Buffer.byteLength(password) <= 72
   );
 };
+
+// The second proof an answered challenge asks for before anyone is signed
+// in. The one place that says what an account asks for after a mailed code.
+//
+// A challenge that was issued with one asks for that: a recovery, whose
+// mailed code is followed only by an app's. A sign-in's mailed code names
+// the account it signs in to (`factorAccount`), and that account is read
+// now, as the code is accepted and not as it was mailed, so that a second
+// proof turned on in between is asked for: a code from the account's
+// authenticator app, or its password. A challenge that is itself a second
+// proof asks for nothing more.
+const asked = async ({ state, aggregateFn }) => {
+  const { required, factorAccount, method } = state;
+  if (required || method != "email" || !factorAccount) return required;
+
+  const {
+    state: { twoFactor },
+  } = await aggregateFn(factorAccount.root, { domain: "account" });
+  return twoFactor?.enabled
+    ? { method: twoFactor.method == "app" ? "app" : "password" }
+    : undefined;
+};
+
+// Whether the code whose use `factor` records can no longer be used for the
+// account as it is now: its step is not later than the last one accepted,
+// its recovery code is no longer one the account keeps, or the account's
+// second proof is no longer an app.
+const used = ({ action, payload }, { twoFactor, totpStep, recoveryCodes }) =>
+  !twoFactor.enabled ||
+  twoFactor.method != "app" ||
+  (action == "use-recovery-code"
+    ? !recoveryCodes.includes(payload.recoveryCode)
+    : payload.totpStep <= totpStep);
 
 // What a wrong answer is told, by how the challenge is answered.
 const wrong = ({ method }) =>
@@ -193,19 +229,30 @@ const complete = async ({
 
   // The use of the code that answered, written to the account before
   // anything else: the step of an authenticator app's code, or the recovery
-  // codes left without the one that was used. Numbered from the account as
-  // the code was checked against it.
+  // code that was used, with this challenge's root. Numbered from the
+  // account as the code was checked against it, in a step named after that
+  // number.
+  //
+  // The number can be taken (412) by something that did not use the code: a
+  // password replaced at the same moment, say. The account is then read
+  // again. If it names this challenge, the other run of this same answer
+  // wrote the use, and this run carries on. If the code can no longer be
+  // used, something else used it, and that is recorded as how the answer
+  // ended, with nothing else written. Otherwise the use is written at the
+  // account's next number, as often as it takes: each time round another
+  // event was written to the account, and nothing else bounds it.
   if (factor)
-    try {
-      await logEventsFn([factor], { step: "factor" });
-    } catch (error) {
-      // The number is taken, and not by this step: the same code was used
-      // at the same moment elsewhere, or the account changed. It will stay
-      // taken, so this is recorded as how the answer ended and not tried
-      // forever. Nothing has been written.
-      if (error.statusCode != 412) throw error;
-      return done("factor-replayed");
-    }
+    for (let use = factor; ; )
+      try {
+        await logEventsFn([use], { step: `factor:${use.correctNumber}` });
+        break;
+      } catch (error) {
+        if (error.statusCode != 412) throw error;
+        const account = await aggregateFn(factor.root, { domain: "account" });
+        if (account.state.factorChallenge == source.headers.root) break;
+        if (used(factor, account.state)) return done("factor-replayed");
+        use = { ...factor, correctNumber: account.lastEventNumber + 1 };
+      }
 
   // The events the challenge carried, one step for each store they go to. A
   // store with a numbered event goes first: the session principal giving up
@@ -281,6 +328,10 @@ export default async ({
   // Whether this request's code has been compared and found right. For a
   // code of an authenticator app it is then what the account is to keep.
   let right = false;
+  // Whether the second proof the challenge asks for has been read, which
+  // it is once the code is right, and what it is.
+  let read = false;
+  let required;
 
   // The challenge is read again when the answer's number was taken, and
   // everything below is decided again from what it holds then.
@@ -386,7 +437,7 @@ export default async ({
         },
       ]);
 
-      if (!(await answers({ payload, state, aggregateFn, commandFn })))
+      if (!(await answers({ payload, state, root, aggregateFn, commandFn })))
         throw wrong(state);
       return {
         afterCommit: { rule, event: { root, number: state.answerNumber } },
@@ -421,7 +472,7 @@ export default async ({
     // Make sure the code is correct. A code found right is not compared
     // again when the answer's number was taken: the challenge's code does
     // not change.
-    right ||= await answers({ payload, state, aggregateFn, commandFn });
+    right ||= await answers({ payload, state, root, aggregateFn, commandFn });
     if (!right) {
       // Record the failed attempt before saying the code is wrong. The event is
       // numbered, so concurrent guesses compete for one slot and a guess that
@@ -442,6 +493,10 @@ export default async ({
     }
 
     const { factor } = right;
+    if (!read) {
+      required = await asked({ state, aggregateFn });
+      read = true;
+    }
     // An event the challenge carried for the same account, numbered from
     // the account as the code's use is: the use is written first, so that
     // event's number is the one after. One numbered from an earlier state
@@ -476,7 +531,7 @@ export default async ({
               // again: a slow hash of it, never the code.
               proof: await deps.hash(payload.code),
             }),
-            ...(state.required && { required: state.required }),
+            ...(required && { required }),
             ...(state.upgrade && { upgrade: state.upgrade }),
             ...(state.claims && { claims: state.claims }),
           },
