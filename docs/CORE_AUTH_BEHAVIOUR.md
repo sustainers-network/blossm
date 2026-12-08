@@ -62,14 +62,21 @@ with no context.
   network reach a procedure. The rest are dropped by the gateway.
 
 **What a command answers.** 202 when it submitted events, with `_id` and `_tx`
-in the body. 200 when it has a response and no events. 204 with neither. Tokens
+in the body. 200 when it has a response and no events. 204 with neither. A
+command that writes its own events before it answers, so that it can answer
+for a number another writer took, sets its own status and its body has no
+`_id` or `_tx`: `session.upgrade`, `scene.register`, `scene.delete`,
+`node.register`, `node.verify` and `challenge.answer`. Tokens
 are set as cookies named after their type (`access`, `challenge`), `HttpOnly`,
 `Secure`, `SameSite=Lax`, on the token's network, expiring when the token
 does. A revoke clears the cookie.
 
 **How events are written.** An event with a number (`correctNumber`) is written
 before the command answers, and its store refuses a number already taken with
-a 412. A store that gets only unnumbered events from a command is queued: the
+a 412. The commands named above do not pass that 412 on when the writer that
+took the number was doing the same work: each reads again, answers from what
+is there if that is what it was asked for, and otherwise checks everything
+again before it writes at the next number, three times at most. A store that gets only unnumbered events from a command is queued: the
 command answers once the queue has accepted them, not once they are written.
 Numbered stores are written first, and the queued ones only after those
 succeed. Nothing undoes one store's write when another fails. What a command
@@ -875,7 +882,11 @@ the caller sees for such an error is unknown.
 - Timing: the delete is written before the answer. Nothing is queued.
 - Idempotency: a repeat reads the scene as deleted, writes nothing and
   answers 204, whatever idempotency value is sent.
-- Concurrency: of two at once, one is answered 412.
+- Concurrency: of two at once, one writes the delete and is answered 202.
+  The other reads the scene again, finds it deleted and is answered 204. A
+  delete whose number was taken by anything else checks everything again
+  before it writes at the next number; a third refusal is answered 412. Run
+  at one moment in `tools/test/concurrent_runs.test.mjs`.
 - Failure: a delete the store refuses or does not take is thrown, and the
   scene stays. No 202 is given for a delete that is not written.
 - Tests: `services/core/domains/scene/commands/delete/test/unit/main.js`,
@@ -1007,7 +1018,10 @@ the caller sees for such an error is unknown.
 - Events: `verify` on the node root, numbered, in system.node.
 - Timing: written before the answer.
 - Idempotency: a repeat finds the node verified and answers 204.
-- Concurrency: of two at once, one is answered 412.
+- Concurrency: of two at once, one writes `verify` and is answered 202. The
+  other reads the node again, finds it verified and is answered 204. A
+  third refusal of the number is answered 412. Run at one moment in
+  `tools/test/concurrent_runs.test.mjs`.
 - Failure: a DNS lookup that fails counts as no record, 400.
 - Tests: `services/system/domains/node/commands/verify/test/unit/main.js`,
   `tools/e2e/scenarios/5_node.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
@@ -1065,7 +1079,8 @@ the caller sees for such an error is unknown.
   secret, whatever idempotency value is sent. The work for one `create` event
   is done once: its two steps are each kept once by their store.
 - Concurrency: does not arise between requests, the roots are new. The
-  request and the notice of one key write the same steps.
+  request and the notice of one key write the same steps. Run at one moment
+  in `tools/test/concurrent_runs.test.mjs`.
 - Failure: if `create` is not written, nothing is and the request fails. If
   anything after it fails, the request fails without answering a secret, and
   the notice is sent again until the key has its roles and `complete`, or

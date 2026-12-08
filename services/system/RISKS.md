@@ -53,6 +53,12 @@ it is closed.
   Putting the fact on a gateway again would hand that hash to anyone the
   route lets in. A gateway whose core network is another network has no way
   to read it, so key sign-in there does not work.
+- **A request to `key.create` can be answered 409 when its notice runs at
+  the same moment.** Its step `principal-setup` writes two events, and the
+  released store can take a step it reads while the other run commits it
+  for a different one. See Retries in `services/core/RISKS.md`. The key is
+  written and its setup is finished by the next try, but that request is
+  not answered its secret, so that key is lost as below.
 - **After a key is replaced, its node can be refused for a while.** Toolbox
   keeps a node's connection token per network, not per key, so it can go on
   presenting the old key's token until that copy expires.
