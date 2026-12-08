@@ -9,8 +9,9 @@
 //
 // Modelled: the database (one list of committed events and one count per
 // root for each store, where a transaction works on a copy that is dropped
-// when it throws), the unique columns of the Postgres events table, the
-// notice a store publishes for a committed event, and tokens.
+// when it throws), the unique columns of the Postgres events table, a
+// store's search for the roots whose state holds a value, the notice a store
+// publishes for a committed event, and tokens.
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
@@ -247,6 +248,25 @@ export default async ({ network, stores, commands, standIns = {} }) => {
           query: { ...(!hash && { root, number }) },
         }),
       aggregate: (root) => scope.run(env, () => state(root)),
+      // Every root whose state holds each pair's value at its key, as the
+      // store's query answers: it finds roots by their events and keeps
+      // those whose state matches.
+      query: (pairs) =>
+        scope.run(env, async () =>
+          (
+            await Promise.all(
+              [...new Set(committed.map(({ headers }) => headers.root))].map(
+                (root) => state(root)
+              )
+            )
+          ).filter((found) =>
+            pairs.every(
+              ({ key, value }) =>
+                key.split(".").reduce((part, name) => part?.[name], found.state) ===
+                value
+            )
+          )
+        ),
     };
   }
 
@@ -331,7 +351,21 @@ export default async ({ network, stores, commands, standIns = {} }) => {
             tx: { ...step.tx, claims },
           })
         ).body,
-      queryAggregatesFn: () => async () => [],
+      queryAggregatesFn:
+        () =>
+        async ({ domain, service: to = service, queryPairs }) =>
+          JSON.parse(
+            JSON.stringify(
+              (await store({ domain, service: to }).query(queryPairs)).map(
+                ({ headers, state }) => ({
+                  root: headers.root,
+                  service: headers.service,
+                  network: headers.network,
+                  state,
+                })
+              )
+            )
+          ),
       readFactFn: () => async () => undefined,
       streamFactFn: () => async () => undefined,
       countFn: () => async () => undefined,
