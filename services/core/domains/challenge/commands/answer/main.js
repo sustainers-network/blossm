@@ -10,9 +10,16 @@ const rule = "answer.challenge.core";
 // being taken. After that the refusal is the caller's to see.
 const tries = 3;
 
-// How an answer ends when `session.upgrade` refuses the session for good, by
-// the reason it gives, and what the person is then answered.
+// How an answer ends when it cannot go on as its challenge was issued, and
+// what the person is then answered: a merge that went stale, by this
+// command's own name for it, and a session that `session.upgrade` refuses
+// for good, by the reason it gives.
 const refused = {
+  "stale-merge": () =>
+    deps.invalidArgumentError.message(
+      "This sign-in is out of date. Ask for a new code.",
+      { info: { reason: "stale-merge" } }
+    ),
   "session-has-account": () =>
     deps.conflictError.message("This session already has an account.", {
       info: { reason: "session-has-account" },
@@ -139,14 +146,6 @@ export default async ({
       ],
       thenFn: async ({ completion }) => {
         const { outcome, principal, account } = completion.payload;
-
-        if (outcome == "stale-merge")
-          throw deps.invalidArgumentError.message(
-            "This sign-in is out of date. Ask for a new code.",
-            {
-              info: { reason: "stale-merge" },
-            }
-          );
 
         if (Object.hasOwn(refused, outcome)) throw refused[outcome]();
 
