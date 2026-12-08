@@ -199,6 +199,11 @@ export default async ({
   context,
   // The caller's address, when the request came through a gateway.
   ip,
+  // `finish` is for the command that signs in with a password, once it has
+  // found this account's password right and its setup unfinished: the setup
+  // is finished, and nothing is registered, counted or signed. A gateway
+  // passes on no options, so no request from outside can ask for it.
+  options: { finish } = {},
   commandFn,
   aggregateFn,
   logEventsFn,
@@ -265,6 +270,8 @@ export default async ({
     statusCode: 202,
     thenFn,
   };
+
+  if (finish) return { afterCommit: registered.afterCommit };
 
   // What is there already for this username and this session. Registering
   // again is answered with the account that is there, to the session it was

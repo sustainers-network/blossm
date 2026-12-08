@@ -477,7 +477,7 @@ describe("Command handler unit tests", () => {
       const request = async (
         sentContext = context,
         sentPayload = payload,
-        { ip } = {}
+        { ip, options: sentOptions } = {}
       ) => {
         const reply = {};
         const res = {
@@ -487,6 +487,7 @@ describe("Command handler unit tests", () => {
             order.push("answered");
             reply.body = body;
           },
+          sendStatus: (status) => (reply.status = status),
         };
         await commandPost({ ...options, runEventFn: runEvent })(
           {
@@ -495,6 +496,7 @@ describe("Command handler unit tests", () => {
               context: sentContext,
               claims,
               headers: {},
+              ...(sentOptions && { options: sentOptions }),
               // The caller's address, as a gateway passes it on.
               ...(ip && { tx: { ip } }),
             },
@@ -995,6 +997,35 @@ describe("Command handler unit tests", () => {
       expect((await thrownBy(() => r.request())).statusCode).to.equal(400);
       expect((await thrownBy(() => r.request(other))).statusCode).to.equal(409);
       expect(r.signed).to.deep.equal([]);
+    });
+    it("finishes an unfinished account for the command that signs in, from another session, and registers, counts and signs nothing", async () => {
+      const r = runtime();
+      r.fail.step = "principal-setup";
+      r.fail.error = new Error("the store was not reached");
+      await thrownBy(() => r.request());
+      r.fail.step = undefined;
+      const before = r.events("core.account").length;
+
+      const other = { ...context, session: { ...session, root: "another" } };
+      const reply = await r.request(other, payload, {
+        options: { finish: true },
+      });
+
+      // Answered with nothing, once the work of the stored event is done.
+      expect(reply).to.deep.equal({ status: 204 });
+      expect(r.order).to.deep.equal(["register-username", ...steps]);
+      // Only the completion was added to the account's store.
+      expect(r.events("core.account").length).to.equal(before + 1);
+      expect(r.signed).to.deep.equal([]);
+      // It was the registering session that was given the account.
+      expect([...r.upgrades.values()]).to.deep.equal([
+        { account, principal: r.register().payload.principal },
+      ]);
+
+      // Asked again for a finished account, it writes nothing.
+      const counts = await r.counts();
+      await r.request(other, payload, { options: { finish: true } });
+      expect(await r.counts()).to.deep.equal(counts);
     });
     it("finishes the account of a session that was given another account before its upgrade, and signs it nothing", async () => {
       const r = runtime();
