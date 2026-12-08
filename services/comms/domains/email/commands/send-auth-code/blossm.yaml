@@ -42,7 +42,7 @@ testing:
       payload:
         delivery:
           type: encrypt
-          message: '{"from":"authenticator","to":"some@email.com","subject":"Auth code","message":"123456 is your verification code."}'
+          message: '{"from":"authenticator","to":"some@email.com","subject":"Your sign-in code for some.network","message":"123456 is your code to sign in to some.network.\n\nsome.network uses Blossm for sign-in.\n\nIf you didn''t ask for this code, ignore this email and don''t share the code."}'
           key: address
           ring: email
           format: base64
