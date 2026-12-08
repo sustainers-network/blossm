@@ -330,8 +330,10 @@ the caller sees for such an error is unknown.
   a node's connection, reaches it too. Internally `session.save`, which also
   passes the events and upgrade the challenge is to carry.
 - Input: `email` (an email, lowercased), `password` (string, optional).
-- Preconditions: in this order. Fewer than 5 requests for this email from this
-  caller's address in 15 minutes, and fewer than 20 for the email from anyone,
+- Preconditions: in this order. The network of the caller's signed context,
+  or this service's own when the context has none, is a domain in its
+  standard written form, or 400 with nothing counted or mailed. Fewer than 5
+  requests for this email from this caller's address in 15 minutes, and fewer than 20 for the email from anyone,
   or 409 with `reason: requests`. With no usable address the email alone is
   held to 5. Through the route the email must have an account, or 409
   "This email isn't recognized." If the account has a password it must match,
@@ -345,8 +347,13 @@ the caller sees for such an error is unknown.
   and address, numbered, written first. `issue` on a new challenge root,
   numbered 0, with the hashed code, the upgrade, the caller's claims, the
   carried events, and `delivery`: the sender, recipient, subject and message
-  with the code, as one text encrypted with the `email/address` key. All in
-  core.challenge.
+  with the code, as one text encrypted with the `email/address` key. The
+  subject is "Your sign-in code for <network>". The message is plain text:
+  "<code> is your code to sign in to <network>.", then, only when the network
+  is not this service's own, "<network> uses Blossm for sign-in.", then "If
+  you didn't ask for this code, ignore this email and don't share the code.",
+  with an empty line between them. The network is the one checked above,
+  never a payload field. All in core.challenge.
 - Timing: the counts are written before anything else. The `issue` event is
   written before the answer. This command mails nothing and calls no other
   command: `comms.email.send-auth-code` sends the mail because the event was
@@ -1218,7 +1225,9 @@ the caller sees for such an error is unknown.
   anything is sent.
 - Result: 204 to Pub/Sub once the mail server took the mail and `complete` is
   stored. The mail is sent from `<from>@blossm.network` whatever the caller's
-  network. Nothing is answered to `challenge.issue` or to the person signing
+  network. The sender's name is the network of the `issue` event's context,
+  or this service's own when it has none: the network the subject and message
+  name. Nothing is answered to `challenge.issue` or to the person signing
   in.
 - Events: `complete` in comms.email, on a root that is the `issue` event's
   hash, numbered 0, with `source` (that hash) and `outcome: accepted`. No
