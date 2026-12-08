@@ -44,7 +44,7 @@ re-checked since.
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1990` | Verified locally on 2026-12-07; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1991` | Verified locally on 2026-12-08; run the install in your checkout too |
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
@@ -61,13 +61,13 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.1990`, published from Toolbox source
-`36bcecf55d1ab5be73b1c9d54027c30db8977417`.
+since is `@blossm/cli` `0.0.1991`, published from Toolbox source
+`40c4357ac7ef6008f2f9177665925e35be70d3cc`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.1990` on
-2026-12-07. Do not deploy with an earlier CLI than `0.0.1990`: commands that
-run on events and finish a request's work before answering
-(`challenge.answer`, `scene.register`, `node.register`) need it. Versions before `0.0.1959`
+`package.json` pins `@blossm/cli` to an exact version: `0.0.1991` on
+2026-12-08. Do not deploy with an earlier CLI than `0.0.1991`: its gateway
+builds get their test token from `session.access`, the command that signs
+tokens, and an earlier CLI's gateway build fails. Versions before `0.0.1959`
 generate MongoDB event stores only and ignore the fields this profile depends
 on: `defaults.eventStore: postgres`,
 `vendors.eventStore.postgres`, `environmentPrefixes`, `registries`,
@@ -321,7 +321,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1990` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1991` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 

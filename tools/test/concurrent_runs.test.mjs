@@ -611,18 +611,14 @@ test("node.register: one value sent for two networks at one moment registers one
   assert.deepEqual(actions(r, "system.node"), ["register", "complete"]);
 });
 
-// The released store reads a step by looking for each of its events on its
-// own. A run that looks while another run commits the step can find one
-// event and not the other, and is then refused with 409 as if the step had
-// written something else. This is what a healthy `node.register` was once
-// answered. It is the store's to mend, in `@blossm/event-store-commit-step`:
-// a step is committed whole, so a second look after a partial one sees all
-// of it. Until then this test fails, and is counted as to do.
+// The store reads a step by looking for each of its events on its own. A run
+// that looks while another run commits the step can find one event and not
+// the other. A step is committed whole, so the store looks again for what it
+// missed before deciding (`@blossm/event-store-commit-step` from 0.0.3).
+// Before that this run was refused with 409 as if the step had written
+// something else, which is what a healthy `node.register` was once answered.
 test(
   "scene.register: a run reads the group's step while the other run is committing it",
-  {
-    todo: "@blossm/event-store-commit-step reads a step again before refusing it",
-  },
   async () => {
     const r = await start();
     const [register] = await r.store("core.scene").seed([
