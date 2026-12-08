@@ -470,19 +470,3 @@ it is closed.
   a caller who never got its answer and asks again starts a second session,
   is mailed a second code and counted twice, or makes a second group. The
   same holds in the system service, see its `RISKS.md`.
-
-- **Two runs of one event's work at the same moment can still end one of
-  them with 409 "This step already wrote something else."** The work a
-  command does for a saved event is run by the request and by the event's
-  notice, and each step is kept once by its store. The store
-  (`@blossm/event-store-commit-step` 0.0.2) reads a step by looking for each
-  of its events separately, so a run that looks while the other commits a
-  step of two or more events can find one and not the rest, and takes that
-  for a different step. Nothing wrong is written, and asking again
-  succeeds, but a request can be answered that 409 and a notice that gets it
-  is not sent again. Steps of more than one event here: `group-foundation`
-  in `scene.register` (so `node.register` too) and a challenge's carried
-  events in `challenge.answer`; in the system service, `principal-setup` in
-  `key.create`. It closes when the store reads a step again before refusing
-  it. `tools/test/concurrent_runs.test.mjs` holds the case, counted as to do
-  until then.
