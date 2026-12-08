@@ -7,6 +7,10 @@ service: core
 # with a made-up token. The first must not come back 401 (unauthenticated) or
 # 500 and up; the other two must come back 401.
 commands:
+  # POST /register: any valid access token, no privilege asked. A session with
+  # no account creates one here, with a username and a password.
+  - name: register
+    privileges: none
   # POST /set-password: any valid access token, no privilege asked.
   - name: set-password
     privileges: none
