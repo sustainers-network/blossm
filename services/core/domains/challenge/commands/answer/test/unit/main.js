@@ -74,29 +74,35 @@ describe("Command handler unit tests", () => {
     const compareFake = fake.returns(true);
     replace(deps, "compare", compareFake);
 
+    const logEventsFnFake = fake.resolves();
+
     const { thenFn, ...result } = await main({
       payload,
       context,
       aggregateFn: aggregateFake,
       commandFn: commandFnFake,
+      logEventsFn: logEventsFnFake,
     });
 
-    expect(result).to.deep.equal({
-      events: [
-        {
-          action: "answer",
-          correctNumber: 1,
-          payload: {
-            answered: deps.stringDate(),
-            answerNumber: 1,
-            events: queued,
-            upgrade: challengeUpgrade,
-            claims: { exp, iss, aud },
-          },
-          root: contextChallenge,
+    expect(logEventsFnFake).to.have.been.calledOnceWith([
+      {
+        action: "answer",
+        correctNumber: 1,
+        payload: {
+          answered: deps.stringDate(),
+          answerNumber: 1,
+          events: queued,
+          upgrade: challengeUpgrade,
+          claims: { exp, iss, aud },
         },
-      ],
-      afterCommit: { rule: "answer.challenge.core", event: 0 },
+        root: contextChallenge,
+      },
+    ]);
+    expect(result).to.deep.equal({
+      afterCommit: {
+        rule: "answer.challenge.core",
+        event: { root: contextChallenge, number: 1 },
+      },
       statusCode: 202,
       revoke: [
         {
@@ -142,12 +148,14 @@ describe("Command handler unit tests", () => {
     const compareFake = fake.returns(true);
     replace(deps, "compare", compareFake);
     const commandFnFake = fake();
+    const logEventsFnFake = fake.resolves();
 
     const { thenFn, ...result } = await main({
       payload,
       context,
       aggregateFn: aggregateFake,
       commandFn: commandFnFake,
+      logEventsFn: logEventsFnFake,
     });
 
     expect(
@@ -155,19 +163,22 @@ describe("Command handler unit tests", () => {
     ).to.be.undefined;
     expect(commandFnFake).not.to.have.been.called;
 
-    expect(result).to.deep.equal({
-      events: [
-        {
-          action: "answer",
-          correctNumber: 1,
-          payload: {
-            answered: deps.stringDate(),
-            answerNumber: 1,
-          },
-          root: contextChallenge,
+    expect(logEventsFnFake).to.have.been.calledOnceWith([
+      {
+        action: "answer",
+        correctNumber: 1,
+        payload: {
+          answered: deps.stringDate(),
+          answerNumber: 1,
         },
-      ],
-      afterCommit: { rule: "answer.challenge.core", event: 0 },
+        root: contextChallenge,
+      },
+    ]);
+    expect(result).to.deep.equal({
+      afterCommit: {
+        rule: "answer.challenge.core",
+        event: { root: contextChallenge, number: 1 },
+      },
       statusCode: 202,
       revoke: [
         {

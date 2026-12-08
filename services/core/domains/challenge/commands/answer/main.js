@@ -221,25 +221,26 @@ export default async ({
 
   const answerNumber = challengeAggregate.lastEventNumber + 1;
 
-  return {
-    events: [
-      // The answer, written before anything else. It holds everything the
-      // work above needs, and never the code.
-      {
-        root,
-        action: "answer",
-        correctNumber: answerNumber,
-        payload: {
-          answered: deps.stringDate(),
-          answerNumber,
-          ...(state.events && { events: state.events }),
-          ...(state.upgrade && { upgrade: state.upgrade }),
-          ...(state.claims && { claims: state.claims }),
-        },
+  // The answer, written before anything else. It holds everything the work
+  // above needs, and never the code.
+  await logEventsFn([
+    {
+      root,
+      action: "answer",
+      correctNumber: answerNumber,
+      payload: {
+        answered: deps.stringDate(),
+        answerNumber,
+        ...(state.events && { events: state.events }),
+        ...(state.upgrade && { upgrade: state.upgrade }),
+        ...(state.claims && { claims: state.claims }),
       },
-    ],
+    },
+  ]);
+
+  return {
     // The work above runs for the stored answer before the request answers.
-    afterCommit: { rule, event: 0 },
+    afterCommit: { rule, event: { root, number: answerNumber } },
     ...accepted,
   };
 };
