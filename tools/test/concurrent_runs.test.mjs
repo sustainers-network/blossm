@@ -1043,9 +1043,12 @@ const signIn = (r, password = "some-password") =>
     context,
     claims,
   });
-// What the challenge store holds besides the counts of passwords tried.
+// What the challenge store holds besides the counts: passwords tried and
+// second proofs asked for, and those taken back.
 const proofActions = (r) =>
-  actions(r, "core.challenge").filter((action) => action != "request");
+  actions(r, "core.challenge").filter(
+    (action) => !["request", "release-request"].includes(action)
+  );
 const signedIn = { ...context, account: usernameAccount, principal };
 
 test("challenge.password: the request and the notice both upgrade the session", async () => {
@@ -2973,4 +2976,201 @@ test("an app replaced by another as its code is answered: the code was checked a
     await keys.decrypt({ message: state.authenticatorSecret }),
     second.toString("hex")
   );
+});
+
+// A session of its own for each sign-in, started as any other is.
+const sessionOf = async (r, number) => {
+  const from = {
+    ...context,
+    session: { ...session, root: `some-session-root-${number}` },
+  };
+  await r.store("core.session").seed([{ root: from.session.root, action: "start" }]);
+  return from;
+};
+const challengeEvents = (r, action) =>
+  r
+    .store("core.challenge")
+    .events()
+    .filter(({ headers }) => headers.action == action);
+// What these writes say for themselves. The framework's own record of the
+// request, which it keeps beside every event, is not theirs to shape.
+const said = (r) =>
+  JSON.stringify(
+    r
+      .store("core.challenge")
+      .events()
+      .map(({ headers, payload }) => [headers.root, payload])
+  );
+// The times a count still holds.
+const counted = async (r, root) =>
+  (await r.store("core.challenge").aggregate(root)).state.requests;
+const passwordAt = (r, from, { password = "some-password", ip } = {}) =>
+  r.request("password.challenge.core", {
+    payload: { username: "some-username", password },
+    context: from,
+    claims,
+    ip,
+  });
+
+test("challenge.password: a right password uses up none of the caller's tries, so six sessions sign in from one address one after another", async () => {
+  const r = await start();
+  await registered(r);
+  const ip = "203.0.113.7";
+
+  for (let number = 1; number <= 6; number++) {
+    const reply = await passwordAt(r, await sessionOf(r, number), { ip });
+    done(await r.settled());
+    assert.equal(reply.statusCode, 202);
+    assert.deepEqual(reply.body.receipt, { account: usernameAccount });
+  }
+
+  // Each try was counted, for the caller and for everyone, and the caller's
+  // was taken back by its own id, at the number after it.
+  const tries = challengeEvents(r, "request");
+  const releases = challengeEvents(r, "release-request");
+  assert.equal(tries.length, 12);
+  assert.equal(releases.length, 6);
+  const [{ headers: mine }, { headers: everyone }] = tries;
+  for (const [index, release] of releases.entries()) {
+    const taken = tries[index * 2];
+    assert.equal(release.headers.root, mine.root);
+    assert.equal(taken.headers.root, mine.root);
+    assert.equal(release.headers.number, taken.headers.number + 1);
+    assert.deepEqual(release.payload, { requestId: taken.payload.requestId });
+  }
+  assert.deepEqual(await counted(r, mine.root), []);
+  // Everyone's count keeps them all.
+  assert.equal((await counted(r, everyone.root)).length, 6);
+  nothingPlain(r, "some-password");
+  assert(!said(r).includes(ip));
+});
+
+test("challenge.password: five wrong passwords from one address are refused a sixth, and the right ones sent between them take none of them back", async () => {
+  const r = await start();
+  await registered(r);
+  const ip = "203.0.113.7";
+
+  for (let number = 1; number <= 5; number++) {
+    const wrong = await passwordAt(r, context, { password: "some-wrong-password", ip });
+    assert.deepEqual(wrong.error.toJSON().info, { reason: "credentials" });
+    if (number == 5) break;
+    const right = await passwordAt(r, await sessionOf(r, number), { ip });
+    done(await r.settled());
+    assert.equal(right.statusCode, 202);
+  }
+
+  const [{ headers: mine }] = challengeEvents(r, "request");
+  assert.equal((await counted(r, mine.root)).length, 5);
+  const refused = await passwordAt(r, await sessionOf(r, 5), { ip });
+  assert.equal(refused.statusCode, 409);
+  assert.deepEqual(refused.error.toJSON().info, { reason: "requests" });
+  // From another address the right password still signs in.
+  const elsewhere = await passwordAt(r, await sessionOf(r, 6), { ip: "203.0.113.8" });
+  assert.equal(elsewhere.statusCode, 202);
+});
+
+test("challenge.password: a wrong password counted at the moment a right one is taken back: the right one signs in all the same, and stays counted with the wrong one", async () => {
+  const r = await start();
+  await registered(r);
+  // The right password's try is counted, then found right. Before it is
+  // taken back, a wrong one from the same caller takes the number after it.
+  let writes = 0;
+  let wrong;
+  r.store("core.challenge").before.transaction = async () => {
+    if (++writes == 2) wrong = await signIn(r, "some-wrong-password");
+  };
+
+  const reply = await signIn(r);
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(wrong.error.toJSON().info, { reason: "credentials" });
+  assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
+  assert.deepEqual(challengeEvents(r, "release-request"), []);
+  const [{ headers: mine }] = challengeEvents(r, "request");
+  assert.equal((await counted(r, mine.root)).length, 2);
+});
+
+test("a caller with the password and no code of the app is made five second challenges in fifteen minutes and no sixth, and a sign-in that is finished gives its one back", async () => {
+  const r = await start();
+  await withApp(r);
+  const ip = "203.0.113.7";
+  const save = (from) =>
+    r.request("save.session.core", {
+      payload: { username: "some-username", password: "some-password" },
+      context: from,
+      claims,
+      ip,
+    });
+
+  const sessions = [];
+  const firsts = [];
+  for (let number = 1; number <= 5; number++) {
+    sessions.push(await sessionOf(r, number));
+    firsts.push(await save(sessions.at(-1)));
+    await r.settled();
+    owes(firsts.at(-1), "app");
+  }
+
+  // Every password was right, so none is counted, and each second challenge
+  // names where it was counted and nothing else of it.
+  const flows = issues(r)
+    .slice(-5)
+    .map(({ payload }) => payload.factorFlow);
+  const [{ root }] = flows;
+  for (const flow of flows) assert.deepEqual(Object.keys(flow), ["root", "requestId"]);
+  assert.equal(new Set(flows.map((flow) => flow.root)).size, 1);
+  assert.equal((await counted(r, root)).length, 5);
+  assert.equal(challengeEvents(r, "release-request").length, 5);
+
+  const last = await sessionOf(r, 6);
+  const sixth = await save(last);
+  await r.settled();
+  assert.equal(sixth.statusCode, 409);
+  assert.deepEqual(sixth.error.toJSON().info, { reason: "requests" });
+  assert.equal(issues(r).filter(({ payload }) => payload.factorFlow).length, 5);
+
+  // A wrong code leaves its challenge counted. The app's code takes it
+  // back, and signs the session in.
+  const wrong = await r.request("answer.challenge.core", {
+    payload: { code: "000000" },
+    context: { ...sessions[0], challenge: firsts[0].body.receipt.challenge },
+    claims,
+    ip,
+  });
+  assert.equal(wrong.statusCode, 409);
+  assert.equal((await counted(r, root)).length, 5);
+  const reply = await r.request("answer.challenge.core", {
+    payload: { code: appCode(appSecret) },
+    context: { ...sessions[0], challenge: firsts[0].body.receipt.challenge },
+    claims,
+    ip,
+  });
+  done(await r.settled());
+  assert.equal(reply.statusCode, 202);
+  assert.equal((await counted(r, root)).length, 4);
+  const [release] = challengeEvents(r, "release-request").slice(-1);
+  assert.equal(release.headers.root, root);
+  assert.deepEqual(release.payload, { requestId: flows[0].requestId });
+
+  // The sixth session's password, sent again, is now given its challenge.
+  owes(await save(last), "app");
+  assert.equal((await counted(r, root)).length, 5);
+  // From another address the same account is asked for its code as before.
+  owes(await r.request("save.session.core", {
+    payload: { username: "some-username", password: "some-password" },
+    context: await sessionOf(r, 7),
+    claims,
+    ip: "203.0.113.8",
+  }), "app");
+  nothingPlain(r, "some-password");
+  for (const sent of [ip, "203.0.113.8", usernameAccount.root])
+    assert(
+      !JSON.stringify(
+        [...challengeEvents(r, "request"), ...challengeEvents(r, "release-request")].map(
+          ({ headers, payload }) => [headers.root, payload]
+        )
+      ).includes(sent)
+    );
+  assert(!said(r).includes(ip));
 });

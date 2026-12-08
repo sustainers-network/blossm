@@ -425,8 +425,9 @@ the caller sees for such an error is unknown.
   `method: app` and with `required.method: app` as the account a code of
   the app is checked against. `options.root` is a root
   the caller worked out, for a challenge that is the same one however
-  often it is asked for; only `challenge.issue-factor` passes the last
-  two. Options come only from the
+  often it is asked for. `options.flow` is where a sign-in's second
+  challenge was counted, a root and an id, stored as `factorFlow`. Only
+  `challenge.issue-factor` passes the last three. Options come only from the
   command that calls this one, never from a payload.
 - Preconditions: in this order. The network of the caller's signed context,
   or this service's own when the context has none, is a domain in its
@@ -561,7 +562,11 @@ the caller sees for such an error is unknown.
   with. An event the challenge carries for that same account at that same
   number is numbered one later. Never the
   code or a password. A wrong code for an unanswered challenge writes a numbered `fail`
-  there before it is refused. Every request for a challenge already answered
+  there before it is refused. A right answer to a challenge that holds
+  `factorFlow`, a sign-in's second, first writes `release-request` on that
+  count with only its id, not numbered and tried once: whether or not it
+  is written, the answer goes on. A pickup and a notice's run take nothing
+  back. Every request for a challenge already answered
   writes a numbered `pickup` there, with only a random `attemptId`, before
   its code is compared. Then, as steps: for `method: app` first
   `factor:<number>`, the code's use written to core.account at that
@@ -665,7 +670,9 @@ the caller sees for such an error is unknown.
   password is found right. A gateway passes no such thing on.
 - Preconditions: in this order. Fewer than 5 tries counted for this username
   from the caller's address in the last 15 minutes, or 409 with
-  `reason: requests` and no password compared. An IPv6 address is counted by
+  `reason: requests` and no password compared. A try whose password is
+  found right is taken back from this count, so it is wrong passwords
+  that are limited, see Events. An IPv6 address is counted by
   its first four groups, and tries with no usable address share one count.
   The username is counted whether or not it has an account, and it has no
   limit of its own, see Risks. For a session that already proved a password:
@@ -704,7 +711,13 @@ the caller sees for such an error is unknown.
   nothing else. Their roots are worked out from the account's root, which is
   worked out from the username. For a session that already proved a
   password, a numbered `pickup` on its proof with only a random `attemptId`,
-  before the password is compared. For a right password, `authenticate` on a
+  before the password is compared. For a right password of no more than 72
+  bytes, as soon as it is compared and before anything else is written,
+  `release-request` on the caller's count, numbered just after its own try,
+  with only that try's id: the try is no longer counted. It is tried once.
+  When it is refused or fails, whatever the reason, the try stays counted
+  and the sign-in goes on, see Risks. Nothing is taken back from everyone's
+  count, for a wrong password, or by a notice's run. Then `authenticate` on a
   root worked out from the session's root (SHA-256 of `password-auth` and
   the root, shaped as a uuid), numbered 0, with the time, its number,
   `method: password`, the upgrade (the account and its principal), the
@@ -739,8 +752,8 @@ the caller sees for such an error is unknown.
   stored does the request call `session.access` and answer. A notice signs
   nothing.
 - Idempotency: a session proves one password, on one root. The same
-  username and password sent again writes no second proof: it is counted,
-  uses one pickup, finishes whatever work is left for the stored proof and
+  username and password sent again writes no second proof: it is counted
+  and, found right, taken back again, uses one pickup, finishes whatever work is left for the stored proof and
   is answered as the first time. After a stale merge, or a second
   challenge that ran out, it writes one more
   proof, see Events. After five pickups, right or wrong, the
@@ -802,22 +815,34 @@ the caller sees for such an error is unknown.
   holds `required`, or 400. The second challenge, if it is there already,
   can still sign someone in, or 409 with `reason: factor-spent` ("This
   sign-in ran out. Start it again."): it ended in a refusal, or was never
-  answered and has expired or had five wrong answers. Then those of
+  answered and has expired or had five wrong answers. When it is not there:
+  fewer than 5 second challenges made for this account from the caller's
+  address in the last 15 minutes and still counted, or 409 with
+  `reason: requests` ("Too many sign-ins have been started. Try again in a
+  few minutes."). The account is the one the second proof belongs to. An
+  IPv6 address is counted by its first four groups, and calls with no
+  usable address share one count for the account. Then those of
   `challenge.issue` for a mailed code.
 - Result: 202. Body: `receipt.challenge` and `required.method`. Cookie
   `challenge`, a token for the second challenge signed by
   `challenge.issue` with the first proof's claims. The same for every call
   for one proof.
-- Events: none of its own. It has `challenge.issue` write the second
-  challenge on a root worked out from the session's root, the proof's
+- Events: for a second challenge that is not there yet, a numbered
+  `request` on the count for the account and the caller's address (its
+  root worked out from both), with a time and an id and nothing else,
+  written before the address is read or anything is mailed. It has
+  `challenge.issue` write the second challenge on a root worked out from the session's root, the proof's
   root, the number of the proof's event and the method (SHA-256, shaped
   as a uuid), with the proof's upgrade, events and claims and with
   `method`. For `method: email` the account's address is decrypted with
   the `email/address` key and handed to `challenge.issue`, which counts
   and mails as for a sign-in. For `method: password` nothing is counted
   or mailed and there is no code. For `method: app` likewise, and the
-  first proof's `factorAccount` is passed on as `options.account`. The address is in no event, step,
-  notice, log or error.
+  first proof's `factorAccount` is passed on as `options.account`. Where
+  the challenge was counted is passed on as `options.flow`, the count's
+  root and the id, and kept on the challenge as `factorFlow`, so that
+  `challenge.answer` takes it back when the second proof is found right.
+  Neither address is in any event, step, notice, log or error.
 - Timing: calls `challenge.issue` and waits for it. See that row.
 - Idempotency: by the root. A second call for one proof finds the
   challenge, writes and mails nothing, and is answered a new token for it.
@@ -825,11 +850,13 @@ the caller sees for such an error is unknown.
   compete for a count's number or the challenge's: the one refused with
   412 asks again until it is answered. Once the challenge is there
   nothing is written, and each count taken is one more counted, so the
-  limit on codes ends the tries. Run at one moment in
+  limits end the tries. Both may be counted here while one challenge is
+  made: the other's count is never taken back, see Risks. Run at one moment in
   `tools/test/concurrent_runs.test.mjs`.
 - Failure: a failure reading the proof, the account or KMS is thrown before
-  any challenge. Whatever else `challenge.issue` refuses is passed on, the
-  limit on codes for the address among it.
+  any challenge. A count written before a failure stays counted. Whatever
+  else `challenge.issue` refuses is passed on, the limit on codes for the
+  address among it.
 - Tests: `services/core/domains/challenge/commands/issue-factor/test/unit/main.js`,
   `services/core/domains/challenge/commands/issue-factor/blossm.yaml`
 - Assumed: the generated steps against real stores and commands, which only
@@ -844,7 +871,7 @@ the caller sees for such an error is unknown.
 - Procedure: `services/core/domains/challenge/event_store`
 - Caller: the challenge commands, inside the deployment. On no gateway.
 - Input: actions `issue`, `answer`, `authenticate`, `complete`, `fail`,
-  `pickup`, `request`. A root is a
+  `pickup`, `request`, `release-request`. A root is a
   challenge, or a request count named after the email's HMAC, or after the
   identity a caller of `challenge.issue` named, alone or with
   the caller's address, or the proof that a session's password was found
@@ -853,7 +880,8 @@ the caller sees for such an error is unknown.
   second challenge of a sign-in (worked out from the session's root, the
   first proof's root, the number of its event and the method), or a count of
   passwords tried at a username, from one address or from everyone (worked
-  out from the account's root).
+  out from the account's root), or a count of second challenges made for an
+  account from one address (worked out from both).
 - Result: `issue`, `answer`, `authenticate` and `complete` merge their payload, so a
   challenge's state keeps the encrypted `delivery`, when it has one, and after `answer` its
   `answered` time and `answerNumber`, and after `complete` its `source` (the
@@ -867,7 +895,8 @@ the caller sees for such an error is unknown.
   event of its use (`factor`) and a bcrypt hash of the code (`proof`),
   never the code or the secret. `fail` adds one to `attempts`, and `pickup` one to
   `pickupAttempts`. `request` keeps the last 20
-  request times. Each saved `issue` is published to the topic
+  request times, each with its id, and `release-request` removes the one
+  with the id it names, or nothing when none has it. Each saved `issue` is published to the topic
   `issue.challenge.core`, which `comms.email.send-auth-code` is subscribed
   to, and each saved `answer` to `answer.challenge.core`, which
   `challenge.answer` is subscribed to, and each saved `authenticate` to

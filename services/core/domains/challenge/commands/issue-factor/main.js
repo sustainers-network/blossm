@@ -1,4 +1,13 @@
+import { isIP, isIPv6 } from "node:net";
+
 import deps from "./deps.js";
+
+// Second proofs one caller can be asked for, for one account, within the
+// window, and not answer right: each new second challenge is counted, and
+// taken back by `challenge.answer` when it is answered right. No more than
+// the request times the store keeps, see the event store's handlers.
+const MAX_FLOWS = 5;
+const FLOW_WINDOW = 15 * 60 * 1000;
 
 // Wrong answers a challenge takes before it stops, as `challenge.answer`
 // counts them: a copy, since a command's build holds only its own files.
@@ -19,6 +28,80 @@ const rootFor = (parts) => {
     hex.slice(16, 20),
     hex.slice(20),
   ].join("-");
+};
+
+// The part of an address that says who is calling, as `challenge.issue` works
+// it out: a copy, for the same reason. A host on IPv6 is usually handed a
+// whole /64, so its first four groups are what stay the same. Anything that
+// isn't one address is no caller at all.
+const caller = (ip) => {
+  if (!isIP(ip)) return undefined;
+  if (!isIPv6(ip)) return ip;
+  // Write out the groups that "::" stands for, then keep the first four.
+  const [head, tail] = ip.split("::");
+  const before = head ? head.split(":") : [];
+  const after = tail ? tail.split(":") : [];
+  return (
+    tail === undefined
+      ? before
+      : [...before, ...Array(8 - before.length - after.length).fill("0"), ...after]
+  )
+    .slice(0, 4)
+    .join(":");
+};
+
+// Counts a new second challenge before it is made, and refuses it if the
+// caller's limit for the account is reached. Requests with no usable address
+// share one count.
+//
+// A first proof found right is not counted against whoever sent it, so
+// without this someone who has an account's password, or its mailbox, could
+// start as many second challenges as they liked, with five tries at the
+// second proof on each. Each one made is counted here instead, for the
+// caller together with the account, and stays counted unless it is answered
+// right. Whoever finishes signing in uses up nothing.
+//
+// The count is an aggregate of its own in the challenge store, numbered as
+// `challenge.password` numbers its count: one that loses its number to
+// another at the same moment is read and checked again, until it is written
+// or the limit is reached. A time and an id are all it holds.
+//
+// Answers where it was counted, which is all the challenge keeps of it.
+const countFlow = async ({
+  account,
+  ip,
+  aggregateFn,
+  logEventsFn,
+  generateRootFn,
+}) => {
+  const root = rootFor(["factor-flows", account, caller(ip) ?? ""]);
+
+  for (;;) {
+    const count = await aggregateFn(root, { notFoundThrows: false });
+    const recent = (count?.state.requests || []).filter(
+      (requested) => Date.now() - new Date(requested).getTime() < FLOW_WINDOW
+    );
+    if (recent.length >= MAX_FLOWS)
+      throw deps.invalidArgumentError.message(
+        "Too many sign-ins have been started. Try again in a few minutes.",
+        { info: { reason: "requests" } }
+      );
+
+    const requestId = generateRootFn();
+    try {
+      await logEventsFn([
+        {
+          root,
+          action: "request",
+          correctNumber: count ? count.lastEventNumber + 1 : 0,
+          payload: { requested: new Date().toISOString(), requestId },
+        },
+      ]);
+      return { root, requestId };
+    } catch (error) {
+      if (error.statusCode != 412) throw error;
+    }
+  }
 };
 
 // Whether a challenge can no longer sign anyone in: it ended in a refusal,
@@ -44,9 +127,13 @@ const spent = ({ answered, outcome, expires, attempts = 0 }) =>
 // gateway.
 export default async ({
   context,
+  // The caller's address, when the request came through a gateway.
+  ip,
   options: { proof } = {},
   aggregateFn,
   commandFn,
+  logEventsFn,
+  generateRootFn,
 }) => {
   const first = proof && (await aggregateFn(proof, { notFoundThrows: false }));
   const {
@@ -80,6 +167,19 @@ export default async ({
       "This sign-in ran out. Start it again.",
       { info: { reason: "factor-spent" } }
     );
+
+  // A challenge that is not there yet is counted before it is made, for the
+  // account whose second proof it asks for. One that is there is picked up,
+  // and counted no second time.
+  const flow =
+    !made &&
+    (await countFlow({
+      account: (factorAccount ?? upgrade.account).root,
+      ip,
+      aggregateFn,
+      logEventsFn,
+      generateRootFn,
+    }));
 
   // A code is mailed to the address the account has, which is kept encrypted
   // and read here for the one use of handing it to the command that mails.
@@ -124,6 +224,9 @@ export default async ({
           // The account a code of an authenticator app is checked against,
           // whatever the sign-in gives the session.
           ...(factorAccount && { account: factorAccount }),
+          // Where this challenge was counted, when it was: kept on it so
+          // that a right answer takes the count back.
+          ...(flow && { flow }),
           ...(upgrade && { upgrade }),
           ...(events?.length && { events }),
         },

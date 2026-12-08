@@ -22,8 +22,12 @@ actions:
   # A try at picking up an accepted answer or password. The command writes
   # one before it compares the code or password again, and stops at five.
   - pickup
-  # A count of codes asked for, or of passwords tried, see handlers.js.
+  # A count of codes asked for, of passwords tried or of second proofs
+  # asked for, see handlers.js.
   - request
+  # One of those taken back: a password that was then found right, or a
+  # second proof that was then answered right.
+  - release-request
 
 # The fields a state can hold and the type of each. The store refuses an event
 # whose payload gives one of them a value of the wrong type.
@@ -97,11 +101,21 @@ schema:
   attempts: Number
   attemptId: String
   pickupAttempts: Number
-  # Only on a request count, see handlers.js.
+  # Only on a request count, see handlers.js. `requestIds` holds the id of
+  # each request whose time `requests` holds, in the same place.
   requested: Date
   requestId: String
   requests:
     - Date
+  requestIds:
+    - String
+  # On a challenge made for a second proof: where
+  # `challenge.issue-factor` counted it, the root of that count and the id of
+  # its request there. `challenge.answer` takes it back when the challenge
+  # is answered right.
+  factorFlow:
+    root: String
+    requestId: String
   expires: Date
   events:
     - Object
@@ -173,14 +187,17 @@ testing:
         attemptId: some-attempt-id
       result:
         attempts: 1
-    # A request counted, fourth in order. The handler keeps the time in a list,
-    # so `result` gives the state to expect.
+    # A request counted, fourth in order. The handler keeps the time in one
+    # list and the id in another, so `result` gives the state to expect.
     - action: request
       payload:
         requested: "2020-01-03T00:02:12.000Z"
+        requestId: some-request-id
       result:
         requests:
           - "2020-01-03T00:02:12.000Z"
+        requestIds:
+          - some-request-id
     # An answer's work finished, fifth in order. The state must hold what it
     # finished, how, and the session with what it was given.
     - action: complete
@@ -334,22 +351,68 @@ testing:
 
     - action: request
       examples:
-        # A first request: its time starts the list of requests.
+        # A first request: its time starts the list of requests, and its id
+        # the list of ids.
         - payload:
             requested: "2020-01-03T00:02:12.000Z"
+            requestId: some-request-id
           result:
             requests:
               - "2020-01-03T00:02:12.000Z"
-        # A second request: its time is added after the first.
+            requestIds:
+              - some-request-id
+        # A second request: its time and its id are added after the first.
         - state:
             requests:
               - "2020-01-03T00:02:12.000Z"
+            requestIds:
+              - some-request-id
           payload:
             requested: "2020-01-03T00:03:12.000Z"
+            requestId: some-other-request-id
           result:
             requests:
               - "2020-01-03T00:02:12.000Z"
               - "2020-01-03T00:03:12.000Z"
+            requestIds:
+              - some-request-id
+              - some-other-request-id
+
+    - action: release-request
+      examples:
+        # The second of three requests taken back: its time and its id go,
+        # and the other two stay as they were.
+        - state:
+            requests:
+              - "2020-01-03T00:02:12.000Z"
+              - "2020-01-03T00:03:12.000Z"
+              - "2020-01-03T00:04:12.000Z"
+            requestIds:
+              - some-request-id
+              - some-other-request-id
+              - some-third-request-id
+          payload:
+            requestId: some-other-request-id
+          result:
+            requests:
+              - "2020-01-03T00:02:12.000Z"
+              - "2020-01-03T00:04:12.000Z"
+            requestIds:
+              - some-request-id
+              - some-third-request-id
+        # An id the count does not hold: nothing is taken back.
+        - state:
+            requests:
+              - "2020-01-03T00:02:12.000Z"
+            requestIds:
+              - some-request-id
+          payload:
+            requestId: some-unknown-request-id
+          result:
+            requests:
+              - "2020-01-03T00:02:12.000Z"
+            requestIds:
+              - some-request-id
 
 #don't change
 procedure: event-store

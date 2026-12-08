@@ -27,7 +27,16 @@ const handlers = {
   request: (state, payload) => ({
     ...state,
     requests: [...(state.requests || []), payload.requested].slice(-20),
+    requestIds: [...(state.requestIds || []), payload.requestId].slice(-20),
   }),
+  "release-request": (state, payload) => {
+    const kept = (_, index) => state.requestIds[index] != payload.requestId;
+    return {
+      ...state,
+      requests: state.requests.filter(kept),
+      requestIds: state.requestIds.filter(kept),
+    };
+  },
   // The account store's.
   "register-username": merge,
 };
@@ -227,7 +236,9 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
       // As the store does when a write waits its turn.
       await Promise.resolve();
       const stored = write(`${service}.${domain}`, eventData);
-      if (action != "request") order.push(action);
+      // The counts are not part of the order of the work: a try counted and
+      // a try taken back are looked at on their own.
+      if (!["request", "release-request"].includes(action)) order.push(action);
       // The store publishes a saved proof, and its notice reaches the command
       // while the request is still at work.
       if (push && action == "authenticate")
@@ -473,7 +484,7 @@ describe("Password sign-in through the command runtime", () => {
       assert.equal(f.signed.length, 1);
     });
 
-    it("lets one address try five passwords for a username in 15 minutes, and compares nothing for the sixth", async () => {
+    it("lets one address try five wrong passwords for a username in 15 minutes, and compares nothing for the sixth", async () => {
       const f = fixture();
       const wrong = { username, password: "some-wrong-password" };
       for (let i = 0; i < 5; i++) {
@@ -580,6 +591,156 @@ describe("Password sign-in through the command runtime", () => {
     });
   });
 
+  describe("a password found right", () => {
+    // The caller's count as the store holds it: the root is the one a try
+    // was taken back from, or else the first a try was counted on.
+    const count = (f) =>
+      f.options.aggregateFn()(
+        (f.of("release-request")[0] ?? f.of("request")[0]).headers.root
+      );
+    // A session of its own for each sign-in: a session proves one password.
+    const from = (number) => ({
+      ...context,
+      session: { ...session, root: `session-root-${number}` },
+    });
+    const ip = "203.0.113.7";
+
+    it("is taken back from the caller's count by its own id, numbered just after its try and before the proof, and left in everyone's", async () => {
+      const f = fixture();
+
+      assert.equal((await f.request(payload, { ip })).status, 202);
+
+      const [mine, everyone] = f.of("request");
+      const [release] = f.of("release-request");
+      assert.equal(f.of("release-request").length, 1);
+      assert.equal(release.headers.root, mine.headers.root);
+      assert.equal(release.headers.number, mine.headers.number + 1);
+      assert.deepEqual(release.payload, { requestId: mine.payload.requestId });
+      assert.notEqual(everyone.headers.root, mine.headers.root);
+      const written = f.events("core.challenge");
+      assert(written.indexOf(release) < written.indexOf(f.proof()));
+      assert.deepEqual((await count(f)).state, { requests: [], requestIds: [] });
+      assert.equal(
+        (await f.options.aggregateFn()(everyone.headers.root)).state.requests
+          .length,
+        1
+      );
+    });
+
+    it("signs in six times in a row from one address, each from a session of its own", async () => {
+      const f = fixture();
+
+      for (let number = 1; number <= 6; number++)
+        assert.equal(
+          (await f.request(payload, { ip, from: from(number) })).status,
+          202
+        );
+
+      assert.equal(f.signed.length, 6);
+      assert.equal(f.of("release-request").length, 6);
+      assert.deepEqual((await count(f)).state.requests, []);
+    });
+
+    it("does not take a wrong try back: five wrong ones are refused a sixth however many right ones come between", async () => {
+      const f = fixture();
+      const wrong = { username, password: "some-wrong-password" };
+
+      for (let number = 1; number <= 5; number++) {
+        const error = await thrownBy(() => f.request(wrong, { ip }));
+        assert.equal(error.toJSON().info.reason, "credentials");
+        if (number < 5)
+          assert.equal(
+            (await f.request(payload, { ip, from: from(number) })).status,
+            202
+          );
+      }
+
+      assert.equal((await count(f)).state.requests.length, 5);
+      deps.compare.resetHistory();
+      const error = await thrownBy(() =>
+        f.request(payload, { ip, from: from(5) })
+      );
+      assert.deepEqual(error.toJSON().info, { reason: "requests" });
+      assert.equal(deps.compare.callCount, 0);
+    });
+
+    it("takes back nothing for a wrong password, an unknown username or a password over 72 bytes", async () => {
+      const long = "a".repeat(72);
+      deps.compare = fake(
+        async (sent, stored) => stored == "hashed-password" && sent.startsWith(long)
+      );
+      const f = fixture();
+
+      for (const sent of [
+        { username, password: "some-wrong-password" },
+        { username: "nobody-here", password },
+        { username, password: long + "b" },
+      ])
+        assert.equal(
+          (await thrownBy(() => f.request(sent, { ip }))).toJSON().info.reason,
+          "credentials"
+        );
+
+      assert.deepEqual(f.of("release-request"), []);
+    });
+
+    for (const [name, error] of [
+      ["its number is taken", stale()],
+      [
+        "the store does not answer",
+        Object.assign(new Error("Unavailable."), { statusCode: 503 }),
+      ],
+    ])
+      it(`signs in all the same when ${name} as the try is taken back, and the try stays counted`, async () => {
+        const f = fixture();
+        f.fail.step = "release-request";
+        f.fail.error = error;
+
+        const reply = await f.request(payload, { ip });
+
+        assert.equal(reply.status, 202);
+        assert.equal(f.signed.length, 1);
+        assert.deepEqual(f.of("release-request"), []);
+        assert.equal((await count(f)).state.requests.length, 1);
+      });
+
+    it("is taken back again when it is found right on a pickup, and never by a notice's run", async () => {
+      const f = fixture();
+      await f.request(payload, { ip });
+
+      await f.runEvent({ rule, event: f.proof() });
+      assert.equal(f.of("release-request").length, 1);
+
+      assert.equal((await f.request(payload, { ip })).status, 202);
+      assert.equal(f.of("pickup").length, 1);
+      assert.equal(f.of("release-request").length, 2);
+      assert.deepEqual((await count(f)).state.requests, []);
+    });
+
+    it("is taken back when a second proof is still owed", async () => {
+      const f = fixture({ factor: "email" });
+
+      const reply = await f.request(payload, { ip });
+
+      assert.equal(reply.status, 202);
+      assert.deepEqual(f.signed, []);
+      assert.equal(f.of("release-request").length, 1);
+      assert.deepEqual((await count(f)).state.requests, []);
+    });
+
+    it("keeps a count's write to a time and an id, and a take-back to an id", async () => {
+      const f = fixture();
+      await f.request(payload, { ip });
+
+      for (const { payload: counted } of f.of("request"))
+        assert.deepEqual(Object.keys(counted), ["requested", "requestId"]);
+      for (const { payload: released } of f.of("release-request"))
+        assert.deepEqual(Object.keys(released), ["requestId"]);
+      assert(!f.stored().includes(password));
+      assert(!f.stored().includes(ip));
+    });
+  });
+
   describe("an account whose setup stopped partway", () => {
     it("is finished by the command that owns it before the proof is written", async () => {
       const f = fixture({ registered: "unfinished" });
@@ -657,10 +818,10 @@ describe("Password sign-in through the command runtime", () => {
       assert.equal(reply.status, 202);
       assert.deepEqual(reply.body.receipt, { account });
       assert.equal(reply.body._tokens[0].value, "signed-token-2");
-      // The pickup, and the two counts of the try.
+      // The pickup, the two counts of the try, and the caller's taken back.
       assert.deepEqual(await f.counts(), {
         ...before,
-        "core.challenge": before["core.challenge"] + 3,
+        "core.challenge": before["core.challenge"] + 4,
       });
       const [pickup] = f.of("pickup");
       assert.deepEqual(Object.keys(pickup.payload), ["attemptId"]);

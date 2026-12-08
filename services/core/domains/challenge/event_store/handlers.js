@@ -4,16 +4,33 @@
 const KEPT_REQUESTS = 20;
 
 export default {
-  // A count of challenge requests or of passwords tried. Its aggregate is
-  // keyed by the email, the identity a recovery was asked for or the
-  // username's account, alone or with the caller's address, not by a
-  // challenge.
+  // A count of challenge requests, of passwords tried or of second proofs
+  // asked for. Its aggregate is keyed by the email, the identity a recovery
+  // was asked for or the username's account, alone or with the caller's
+  // address, not by a challenge. Each time is kept beside the id of its
+  // request, in the same place of the two lists, so that one request can be
+  // taken back.
   request: (state, payload) => {
     return {
       ...state,
       requests: [...(state.requests || []), payload.requested].slice(
         -KEPT_REQUESTS
       ),
+      requestIds: [...(state.requestIds || []), payload.requestId].slice(
+        -KEPT_REQUESTS
+      ),
+    };
+  },
+  // One counted request taken back, by its id: a password that was then
+  // found right, or a second proof that was then answered right. Every other
+  // request stays counted, and an id the count does not hold takes nothing
+  // back.
+  "release-request": (state, payload) => {
+    const kept = (_, index) => state.requestIds[index] != payload.requestId;
+    return {
+      ...state,
+      requests: state.requests.filter(kept),
+      requestIds: state.requestIds.filter(kept),
     };
   },
   issue: (state, payload) => {
