@@ -268,10 +268,11 @@ testing:
           root: some-other-session-root
           service: some-session-service
           network: some.session-network
+        # The network the build's test runs as, where the principal is read.
         principal:
           root: some-used-principal-root
           service: core
-          network: some.network
+          network: local.network
       claims:
         iss: some-iss
         aud: some-aud
@@ -302,10 +303,11 @@ testing:
           root: some-other-session-root
           service: some-session-service
           network: some.session-network
+        # The network the build's test runs as, where the principal is read.
         principal:
           root: some-principal-root
           service: core
-          network: some.network
+          network: local.network
       claims:
         iss: some-iss
         aud: some-aud
@@ -319,7 +321,7 @@ testing:
           principal:
             root: some-principal-root
             service: core
-            network: some.network
+            network: local.network
         context:
       tokens:
         - network:
