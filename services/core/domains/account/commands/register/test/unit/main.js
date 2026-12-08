@@ -52,37 +52,43 @@ describe("Command handler unit tests", () => {
     const principalRoot = "some-principal-root";
     replace(deps, "uuid", fake.returns(principalRoot));
 
+    const logEventsFn = fake.resolves();
+
     const { thenFn, ...result } = await main({
       payload,
       context,
       aggregateFn: async () => undefined,
+      logEventsFn,
     });
 
-    const [{ payload: { password: hash, initiator } }] = result.events;
+    const [written] = logEventsFn.firstCall.args;
+    const [{ payload: { password: hash, initiator } }] = written;
     expect(thenFn).to.be.a("function");
-    expect(result).to.deep.equal({
-      events: [
-        {
-          action: "register-username",
-          root,
-          payload: {
-            username,
-            password: hash,
-            account,
-            principal: { root: principalRoot, service, network },
-            initiator,
-          },
-          correctNumber: 0,
+    expect(logEventsFn).to.have.been.calledOnceWith([
+      {
+        action: "register-username",
+        root,
+        payload: {
+          username,
+          password: hash,
+          account,
+          principal: { root: principalRoot, service, network },
+          initiator,
         },
-      ],
-      afterCommit: { rule, event: 0 },
+        correctNumber: 0,
+      },
+    ]);
+    // The work for the stored event is run before the answer.
+    expect(result).to.deep.equal({
+      afterCommit: { rule, event: { root, number: 0 } },
+      statusCode: 202,
     });
     expect(await compare(password, hash)).to.be.true;
-    expect(JSON.stringify(result)).to.not.include(password);
+    expect(JSON.stringify(written)).to.not.include(password);
     // A hash, which holds nothing of the session it was made from.
     expect(initiator).to.match(/^[0-9a-f]{64}$/);
     for (const part of Object.values(session))
-      expect(JSON.stringify(result)).to.not.include(part);
+      expect(JSON.stringify(written)).to.not.include(part);
   });
   it("should give a username the same account root every time, shaped as a v4 uuid", async () => {
     replace(deps, "hash", fake.resolves("some-hash"));
@@ -92,8 +98,9 @@ describe("Command handler unit tests", () => {
           payload: { username: sent, password },
           context: sentContext,
           aggregateFn: async () => undefined,
+          logEventsFn: async () => {},
         })
-      ).events[0].root;
+      ).afterCommit.event.root;
 
     expect(await accountRoot(username)).to.equal(root);
     expect(root).to.match(
@@ -114,11 +121,13 @@ describe("Command handler unit tests", () => {
   });
   it("should take a username of 5 to 30 letters, digits, - and _ that starts with a letter or digit", async () => {
     replace(deps, "hash", fake.resolves("some-hash"));
+    const logEventsFn = fake.resolves();
     const register = (sent) =>
       main({
         payload: { username: sent, password },
         context,
         aggregateFn: async () => undefined,
+        logEventsFn,
       });
 
     for (const ok of [
@@ -131,8 +140,10 @@ describe("Command handler unit tests", () => {
       // Reserved names are refused whole, and only whole.
       "admin1",
       "systems",
-    ])
-      expect((await register(ok)).events[0].payload.username).to.equal(ok);
+    ]) {
+      await register(ok);
+      expect(logEventsFn.lastCall.args[0][0].payload.username).to.equal(ok);
+    }
 
     for (const bad of [
       "",
@@ -185,11 +196,13 @@ describe("Command handler unit tests", () => {
     const hashFake = fake.resolves("some-hash");
     replace(deps, "hash", hashFake);
     const aggregateFake = fake();
+    const logEventsFn = fake.resolves();
     const register = (sent) =>
       main({
         payload: { username, password: sent },
         context,
         aggregateFn: aggregateFake,
+        logEventsFn,
       });
 
     for (const ok of [
@@ -201,12 +214,14 @@ describe("Command handler unit tests", () => {
       "😀".repeat(18),
       " ".repeat(10),
     ])
-      expect((await register(ok)).events).to.have.lengthOf(1);
+      await register(ok);
+    expect(logEventsFn).to.have.callCount(5);
     // Hashed as it was sent.
     expect(hashFake.lastCall.args).to.deep.equal([" ".repeat(10)]);
 
     aggregateFake.resetHistory();
     hashFake.resetHistory();
+    logEventsFn.resetHistory();
     for (const bad of [
       "",
       "a".repeat(9),
@@ -223,9 +238,26 @@ describe("Command handler unit tests", () => {
       expect(error.toJSON().info.reason).to.equal("password_length");
       if (bad) expect(error.message).to.not.include(bad);
     }
-    // Refused before anything is read or hashed.
+    // Refused before anything is read, hashed or written.
     expect(aggregateFake).to.not.have.been.called;
     expect(hashFake).to.not.have.been.called;
+    expect(logEventsFn).to.not.have.been.called;
+  });
+  it("should pass on a refused number when no account is there, and any other failure", async () => {
+    replace(deps, "hash", fake.resolves("some-hash"));
+    for (const statusCode of [412, 500]) {
+      const failure = Object.assign(new Error("some-error"), { statusCode });
+      expect(
+        await thrownBy(() =>
+          main({
+            payload,
+            context,
+            aggregateFn: async () => undefined,
+            logEventsFn: fake.rejects(failure),
+          })
+        )
+      ).to.equal(failure);
+    }
   });
 
   // The command as the runtime runs it: @blossm/command-post for a request,
@@ -350,11 +382,14 @@ describe("Command handler unit tests", () => {
         // The account's own store, written directly by a request.
         addFn: async ({ domain, service, eventData }) => {
           const stored = write(`${service}.${domain}`, eventData);
-          order.push("register-username");
+          const source = stored.find(
+            (e) => e.headers.action == "register-username"
+          );
+          if (source) order.push("register-username");
           // The store publishes the saved event, and its notice reaches the
           // command while the request is still at work.
-          if (push) pushed = runEvent({ rule, event: stored[0] });
-          return { body: { outcomes: ["committed"], events: stored } };
+          if (source && push) pushed = runEvent({ rule, event: source });
+          return { body: { outcomes: stored.map(() => "committed") } };
         },
         eventFn: async ({ root, number }) =>
           events("core.account").find(
@@ -385,7 +420,12 @@ describe("Command handler unit tests", () => {
         );
         return reply;
       };
-      const register = () => events("core.account")[0];
+      const register = () =>
+        events("core.account").find(
+          (e) => e.headers.action == "register-username"
+        );
+      const accounts = () =>
+        events("core.account").filter((e) => e.headers.root == root);
       const counts = async () =>
         Object.fromEntries([
           ...[...stores].map(([store, written]) => [store, written.length]),
@@ -403,6 +443,7 @@ describe("Command handler unit tests", () => {
         kept,
         upgrades,
         register,
+        accounts,
         counts,
         pushed: () => pushed,
       };
@@ -454,7 +495,7 @@ describe("Command handler unit tests", () => {
       expect(complete.headers.number).to.equal(1);
       expect(complete.payload).to.deep.equal({
         source: register.hash,
-        outcome: "completed",
+        outcome: "registered",
         account,
         principal,
       });
@@ -537,7 +578,7 @@ describe("Command handler unit tests", () => {
           "access",
           "answered",
         ]);
-        expect(r.events("core.account")).to.have.lengthOf(2);
+        expect(r.accounts()).to.have.lengthOf(2);
         expect(r.upgrades.size).to.equal(1);
         expect(reply.status).to.equal(202);
         expect(reply.body.receipt).to.deep.equal({ account, principal });
@@ -586,7 +627,20 @@ describe("Command handler unit tests", () => {
       expect(await r.counts()).to.deep.equal(before);
       expect(r.signed).to.have.lengthOf(1);
     });
-    it("registers one of two sessions that ask for a username at the same moment, and the other is then told it is taken", async () => {
+    it("registers one of two from one session at the same moment, and answers both with it", async () => {
+      const r = runtime();
+
+      const replies = await Promise.all([r.request(), r.request()]);
+
+      expect(replies.map((reply) => reply.status)).to.deep.equal([202, 202]);
+      expect(replies[1].body.receipt).to.deep.equal(replies[0].body.receipt);
+      expect(r.accounts().map((e) => e.headers.action)).to.deep.equal([
+        "register-username",
+        "complete",
+      ]);
+      expect(r.order.filter((entry) => steps.includes(entry))).to.deep.equal(steps);
+    });
+    it("registers one of two sessions that ask for a username at the same moment, and tells the other it is taken", async () => {
       const r = runtime();
 
       const results = await Promise.allSettled([r.request(), r.request(other)]);
@@ -595,22 +649,13 @@ describe("Command handler unit tests", () => {
         "fulfilled",
         "rejected",
       ]);
-      expect(
-        results.find((result) => result.status == "rejected").reason.statusCode
-      ).to.equal(412);
-      expect(
-        r
-          .events("core.account")
-          .filter((e) => e.headers.action == "register-username")
-      ).to.have.lengthOf(1);
-      expect(r.order.filter((entry) => steps.includes(entry))).to.deep.equal(steps);
-
-      // Asking again is answered for good: the token for one, a refusal for
-      // the other.
-      const loser = results[0].status == "rejected" ? context : other;
-      const winner = loser == context ? other : context;
-      expect((await thrownBy(() => r.request(loser))).statusCode).to.equal(409);
-      expect((await r.request(winner)).status).to.equal(202);
+      const { reason } = results.find((result) => result.status == "rejected");
+      expect(reason.statusCode).to.equal(409);
+      expect(reason.toJSON().info.reason).to.equal("username-unavailable");
+      expect(r.accounts().map((e) => e.headers.action)).to.deep.equal([
+        "register-username",
+        "complete",
+      ]);
     });
     it("finishes a pushed registration without signing, and the session then gets its token", async () => {
       const r = runtime();
@@ -651,7 +696,7 @@ describe("Command handler unit tests", () => {
       // Only the request signed.
       expect(r.signed).to.have.lengthOf(1);
     });
-    it("finishes the account of a session that ended before its upgrade, on every run", async () => {
+    it("finishes the account of a session that ended before its upgrade, as it does any other", async () => {
       const r = runtime();
       r.fail.step = "principal-setup";
       r.fail.error = new Error("the store was not reached");

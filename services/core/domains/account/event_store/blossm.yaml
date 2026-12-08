@@ -124,7 +124,7 @@ testing:
     - action: complete
       payload:
         source: some-event-hash
-        outcome: completed
+        outcome: registered
         account:
           root: some-account
           service: some-account-service
@@ -263,7 +263,7 @@ testing:
             initiator: some-session-hash
           payload:
             source: some-event-hash
-            outcome: completed
+            outcome: registered
             account:
               root: some-account-root
               service: some-account-service
@@ -285,7 +285,7 @@ testing:
               network: some.principal-network
             initiator: some-session-hash
             source: some-event-hash
-            outcome: completed
+            outcome: registered
     - action: claim-session
       examples:
         # A session's claim on an empty state: the state is the account it

@@ -81,10 +81,9 @@ const setUp = async ({ operation: { id, source }, commandFn, logEventsFn }) => {
   );
 
   // Writes the account and its principal to the session that registered. It
-  // signs nothing. A session that has ended since is refused with a 400 on
-  // every try, so the account is finished without it: left unfinished, its
-  // username could never be used by anyone.
-  let outcome = "completed";
+  // signs nothing. A session that ended before it was given them is refused
+  // with a 400 on every try, so the account is finished without it: left
+  // unfinished, its username could never be used by anyone.
   try {
     await commandFn({
       domain: "session",
@@ -94,7 +93,6 @@ const setUp = async ({ operation: { id, source }, commandFn, logEventsFn }) => {
     });
   } catch (error) {
     if (error.statusCode != 400) throw error;
-    outcome = "registered";
   }
 
   return {
@@ -103,8 +101,10 @@ const setUp = async ({ operation: { id, source }, commandFn, logEventsFn }) => {
         action: "complete",
         root: source.headers.root,
         correctNumber: source.headers.number + 1,
-        // References only.
-        payload: { source: id, outcome, account, principal },
+        // References only. The outcome says the account is registered, and
+        // not whether its session was given it: two runs at one moment can
+        // differ on that, and both have to write the same completion.
+        payload: { source: id, outcome: "registered", account, principal },
       },
     ],
   };
@@ -165,20 +165,26 @@ export default async ({
     };
   };
 
+  // What is answered once the account's `register-username` is stored,
+  // whoever stored it: the work above is finished for that event if it was
+  // not, and `thenFn` answers from its completion.
+  const registered = {
+    afterCommit: { rule, event: { root: accountRoot, number: 0 } },
+    statusCode: 202,
+    thenFn,
+  };
+
   // Registering again is answered with the account that is there, to the
   // session it was registered from, which may never have got the token that
   // names it. The password is not asked about: the session is the proof.
-  // Anyone else is told the username is taken. The work for the stored event
-  // is finished first if it was not.
+  // Anyone else is told the username is taken.
+  const pickUp = ({ state }) => {
+    if (state.initiator != initiator) throw unavailable();
+    return registered;
+  };
+
   const existing = await aggregateFn(accountRoot, { notFoundThrows: false });
-  if (existing) {
-    if (existing.state.initiator != initiator) throw unavailable();
-    return {
-      afterCommit: { rule, event: { root: accountRoot, number: 0 } },
-      statusCode: 202,
-      thenFn,
-    };
-  }
+  if (existing) return pickUp(existing);
 
   // A session that has a principal keeps it, as when it is saved to an email.
   // One that is already an account's can't become another's.
@@ -200,26 +206,38 @@ export default async ({
     network: process.env.NETWORK,
   });
 
-  return {
-    events: [
-      // The account, written before anything else. It is the claim on the
-      // username and names everything the work above needs. The password is
-      // kept only as its hash.
+  const hash = await deps.hash(password);
+
+  try {
+    // The account, written before anything else. It is the claim on the
+    // username and names everything the work above needs. The password is
+    // kept only as its hash. Written here and not handed back to be written,
+    // so that a refused number can be answered below.
+    await logEventsFn([
       {
         action: "register-username",
         root: accountRoot,
         payload: {
           username,
-          password: await deps.hash(password),
+          password: hash,
           account: reference(accountRoot),
           principal: context.principal || reference(deps.uuid()),
           initiator,
         },
         correctNumber: 0,
       },
-    ],
-    // The work above runs for the stored event before the request answers.
-    afterCommit: { rule, event: 0 },
-    thenFn,
-  };
+    ]);
+  } catch (error) {
+    if (error.statusCode != 412) throw error;
+    // Another registration of this username wrote the account between the
+    // read above and this write: the same session asking twice at one
+    // moment, or another. It made its own hash and principal, and those are
+    // the account's. This caller is answered as it would be had it asked a
+    // moment later.
+    const winner = await aggregateFn(accountRoot, { notFoundThrows: false });
+    if (!winner) throw error;
+    return pickUp(winner);
+  }
+
+  return registered;
 };
