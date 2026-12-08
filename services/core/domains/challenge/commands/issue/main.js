@@ -45,15 +45,14 @@ const caller = (ip) => {
 //
 // The tight limit is on the caller together with the email, so one caller
 // can't use up an email's allowance and lock its owner out. The email alone
-// has a looser limit that bounds codes sent and passwords tried from many
-// callers at once. A request with no usable address is held to the tight
-// limit on the email.
+// has a looser limit that bounds codes sent from many callers at once. A
+// request with no usable address is held to the tight limit on the email.
 //
 // Each count is an aggregate of its own in the challenge store. Every limit is
 // checked before anything is written, and the counts are then written
 // together, numbered, before anything else happens. So a refused request
 // counts nowhere, and requests sent at once compete for one slot: the rest
-// fail without a code being sent or a password being checked.
+// fail without a code being sent.
 const countRequest = async ({
   hmacEmail,
   ip,
@@ -182,18 +181,6 @@ export default async ({
       },
     ],
   });
-
-  // If the account has a password, make sure it matches the password passed in
-  // the payload. This is the one place an account's password is checked, so
-  // every check is counted above, whoever supplies the upgrade.
-  if (
-    account &&
-    account.state.password &&
-    // A missing password is a wrong password, not an error in the comparison.
-    (!payload.password ||
-      !(await deps.compare(payload.password, account.state.password)))
-  )
-    throw deps.badRequestError.message("This password is incorrect.");
 
   // If a context upgrade object isn't provided, determine what it should be.
   upgrade = upgrade || determineUpgrade(account, payload, context);

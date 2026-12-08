@@ -2,12 +2,9 @@ name: issue
 domain: challenge
 service: core
 
-# For now, challenges can only be issued by email.
+# A challenge is a code mailed to an address, and nothing else is asked for.
 payload:
   email: email
-  password: 
-    type: string
-    optional: true
 
 dependencies:
   "@blossm/jwt": "*"
@@ -34,29 +31,20 @@ testing:
   validate:
     # Each of these must pass validation.
     ok:
-      # An email and a password.
+      # An email.
       - email: some@email.com
-        password: some-password
     # Each of these is laid over the first good payload and must then fail
     # validation with 409. The first is also posted to the running command,
     # which must answer 409.
     bad:
       # An email that is not an email address.
       - email: bad
-      # A password that is a number.
-      - password: 919
 
   # Each `payload`, with a made-up extra field added, goes through normalize.js
   # and must come out as `normalized`.
   normalize:
-    # The email is lowercased and the password kept as it is.
-    - payload:
-        email: Some@email.com
-        password: some-password
-      normalized:
-        email: some@email.com
-        password: some-password
-    # With no password, none is added.
+    # The email is lowercased, and a field that is not in `payload` is
+    # dropped.
     - payload:
         email: Some@email.com
       normalized:
@@ -88,7 +76,6 @@ testing:
     # 0. Should return 409 if the email isn't found.
     - payload:
         email: some@email.com
-        password: some-password
       code: 409
     # 1. Should return successfully if upgrading a principal.
     - options:
@@ -99,7 +86,6 @@ testing:
             network: some.principal-network
       payload:
         email: some@email.com
-        password: some-password
       context:
         principal:
           root: some-principal-root
@@ -119,8 +105,7 @@ testing:
     # 2. Should return 400 if the context principal is
     # different from the principal in the account.
     - pre:
-        # An account for some@email.com, with a password, whose principal is not
-        # the caller's.
+        # An account for some@email.com whose principal is not the caller's.
         - domain: account
           service: core
           root: some-account-root
@@ -130,21 +115,19 @@ testing:
               type: hmac 
               secretKey: email-hmac-key
               message: some@email.com
-            password: "#some-password" 
             principal:
               root: some-principal
               service: some-service
               network: some.network
       payload:
         email: some@email.com
-        password: some-password
       context:
         principal:
           root: some-context-principal-root
       code: 400
-    # 3. Should return successfully if challenging an existing account correctly, without a password.
+    # 3. Should return successfully if challenging an existing account.
     - pre:
-        # An account for some@otheremail.com with no password.
+        # An account for some@otheremail.com.
         - domain: account
           service: core
           root: some-other-account-root
@@ -160,7 +143,6 @@ testing:
               network: some.network
       context: {}
       payload:
-        # password: "some-password"
         email: some@otheremail.com
       response:
         receipt:
@@ -173,105 +155,32 @@ testing:
           type: challenge
           value:
       code: 202
-    # 4. Should return successfully if challenging an existing account correctly, with a password.
-    - pre:
-        # The same account registered again, now with a password.
-        - domain: account
-          service: core
-          root: some-other-account-root
-          action: register
-          payload:
-            emailHmac: 
-              type: hmac 
-              secretKey: email-hmac-key
-              message: some@otheremail.com
-            password: "#some-password"
-            principal:
-              root: some-principal
-              service: some-service
-              network: some.network
-      context: {}
-      payload:
-        password: "some-password"
-        email: some@otheremail.com
-      response:
-        receipt:
-          challenge:
-            root:
-            service:
-            network:
-      tokens:
-        - network:
-          type: challenge
-          value:
-      code: 202
-    # 5. Should return 400 if the password is not correct.
-    - pre:
-        # An account for yet@anotheremail.com whose password is some-password.
-        - domain: account
-          service: core
-          root: yet-another-account-root
-          action: register
-          payload:
-            emailHmac: 
-              type: hmac 
-              secretKey: email-hmac-key
-              message: yet@anotheremail.com
-            password: "#some-password"
-            principal:
-              root: yet-another-principal
-              service: some-service
-              network: some.network
-      payload:
-        email: yet@anotheremail.com
-        password: some-bogus
-      code: 400
-    # 6 to 8. The same email can request a challenge five times in fifteen minutes.
-    # Steps 3 and 4 were its first two.
+    # 4 to 7. The same email can request a challenge five times in fifteen
+    # minutes. Step 3 was its first.
     - context: {}
       payload:
-        password: "some-password"
         email: some@otheremail.com
       code: 202
-    # 7. Its fourth request.
+    # 5. Its third request.
     - context: {}
       payload:
-        password: "some-password"
         email: some@otheremail.com
       code: 202
-    # 8. Its fifth request, the last one let through.
+    # 6. Its fourth request.
     - context: {}
       payload:
-        password: "some-password"
         email: some@otheremail.com
       code: 202
-    # 9. Its sixth request is refused.
+    # 7. Its fifth request, the last one let through.
     - context: {}
       payload:
-        password: "some-password"
+        email: some@otheremail.com
+      code: 202
+    # 8. Its sixth request is refused.
+    - context: {}
+      payload:
         email: some@otheremail.com
       code: 409
-    # 10. Should return 400, not 500, if the account has a password and none is sent.
-    - pre:
-        # An account for passworded@email.com that has a password.
-        - domain: account
-          service: core
-          root: a-passworded-account-root
-          action: register
-          payload:
-            emailHmac:
-              type: hmac
-              secretKey: email-hmac-key
-              message: passworded@email.com
-            password: "#some-password"
-            principal:
-              root: a-passworded-principal
-              service: some-service
-              network: some.network
-      context: {}
-      payload:
-        email: passworded@email.com
-      code: 400
 
 #don't change
 procedure: command
