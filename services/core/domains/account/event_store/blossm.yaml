@@ -16,6 +16,11 @@ actions:
   # The one username a session registered, kept on a root worked out from the
   # session's hash and written together with `register-username`.
   - claim-session
+  # An email's claim, on a root worked out from the address's HMAC, and the
+  # address a username account then has. `challenge.answer` writes the two
+  # together, numbered, once the address's code is answered.
+  - claim-email
+  - set-email
   # A count of registrations asked for from one address, on a root worked out
   # from the address. Counts are never removed: every counted request stays
   # as an event.
@@ -32,11 +37,18 @@ schema:
     service: String
     network: String
   # A username account's name, lowercase and readable. It has no email fields
-  # until an email is added.
+  # until an email is added, and then `emailEncrypted` and `emailClaim` only:
+  # the HMAC is on the claim.
   username: String
-  # The account's own reference, as `register-username` and `complete` name it,
-  # and on a session's claim the account the session made.
+  # The account's own reference, as `register`, `register-username` and
+  # `complete` name it, on a session's claim the account the session made, and
+  # on an email's claim the account that has the address.
   account:
+    root: String
+    service: String
+    network: String
+  # On a username account that has an address: its claim on that address.
+  emailClaim:
     root: String
     service: String
     network: String
@@ -94,13 +106,18 @@ testing:
           service: some-other-principal-service
           network: some.other-principal-network
         password: some-other-password
-    # A registration with no password, third in order: the state must hold its
-    # email and principal. The password of the registration before it stays,
-    # which is not checked.
+    # A registration with no password, third in order, as a sign-up with an
+    # email writes it: the state must hold its email, its own reference and
+    # its principal. The password of the registration before it stays, which
+    # is not checked.
     - action: register
       payload:
         emailHmac: yet-another-email-hmac
         emailEncrypted: yet-another-encrypted-email
+        account:
+          root: yet-another-account
+          service: yet-other-account-service
+          network: yet.other-account-network
         principal:
           root: yet-other-principal
           service: yet-other-principal-service
@@ -142,7 +159,25 @@ testing:
           root: some-claimed-account
           service: some-account-service
           network: some.account-network
-    # A registration counted, seventh in order. The handler keeps the time in a
+    # An email's claim, seventh in order: the state must hold the HMAC and
+    # the account that has the address.
+    - action: claim-email
+      payload:
+        emailHmac: some-claimed-email-hmac
+        account:
+          root: some-claiming-account
+          service: some-account-service
+          network: some.account-network
+    # The address a username account has, eighth in order: the state must
+    # hold it encrypted, and the claim.
+    - action: set-email
+      payload:
+        emailEncrypted: some-claimed-encrypted-email
+        emailClaim:
+          root: some-email-claim
+          service: some-account-service
+          network: some.account-network
+    # A registration counted, ninth in order. The handler keeps the time in a
     # list, so `result` gives the state to expect.
     - action: request
       payload:
@@ -294,6 +329,38 @@ testing:
         - payload:
             account:
               root: some-account-root
+              service: some-account-service
+              network: some.account-network
+    - action: claim-email
+      examples:
+        # An email's claim on an empty state: the state is the payload.
+        - payload:
+            emailHmac: some-email-hmac
+            account:
+              root: some-account-root
+              service: some-account-service
+              network: some.account-network
+    - action: set-email
+      examples:
+        # An address set on a username account: it is added, with its claim,
+        # and the rest is kept.
+        - state:
+            username: some-username
+            password: some-password-hash
+            outcome: registered
+          payload:
+            emailEncrypted: some-encrypted-email
+            emailClaim:
+              root: some-email-claim-root
+              service: some-account-service
+              network: some.account-network
+          result:
+            username: some-username
+            password: some-password-hash
+            outcome: registered
+            emailEncrypted: some-encrypted-email
+            emailClaim:
+              root: some-email-claim-root
               service: some-account-service
               network: some.account-network
     - action: request
