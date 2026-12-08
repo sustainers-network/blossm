@@ -19,6 +19,7 @@ dependencies:
   "@blossm/crypt": "*"
   "@blossm/hmac": "*"
   "@blossm/gcp-secret": "*"
+  "@blossm/validator": "*"
 
 devDependencies:
   "mocha": "^11.6.0"

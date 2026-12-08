@@ -41,7 +41,7 @@ const domain = "some-domain";
 const contextAccount = "some-context-account";
 const context = { a: 1, account: contextAccount };
 const service = "some-service";
-const network = "some-network";
+const network = "some.network";
 const token = "some-token";
 const code = 123;
 const hashedCode = "some-hashed-code";
@@ -49,19 +49,26 @@ const project = "some-projectl";
 const region = "some-region";
 const delivery = "some-encrypted-delivery";
 // What the email command is to send, as it is encrypted into the challenge.
-const envelope = {
-  message: JSON.stringify({
-    from: "authenticator",
-    to: email,
-    subject: "Auth code",
-    message: `${code} is your verification code.`,
-  }),
+const mail = ({ subject, message }) => ({
+  message: JSON.stringify({ from: "authenticator", to: email, subject, message }),
   key: "address",
   ring: "email",
   location: "global",
   project,
   format: "base64",
-};
+});
+// The mail for this service's own network.
+const envelope = mail({
+  subject: "Your sign-in code for some.network",
+  message:
+    "123 is your code to sign in to some.network.\n\nIf you didn't ask for this code, ignore this email and don't share the code.",
+});
+// The mail for a session that came through another network.
+const otherNetworkEnvelope = mail({
+  subject: "Your sign-in code for some.context.network",
+  message:
+    "123 is your code to sign in to some.context.network.\n\nsome.context.network uses Blossm for sign-in.\n\nIf you didn't ask for this code, ignore this email and don't share the code.",
+});
 const claims = {
   iss: "some-iss",
 };
@@ -240,7 +247,7 @@ describe("Command handler unit tests", () => {
     const hmacCreateFake = fake.returns(hmacEmail);
     replace(deps, "hmacCreate", hmacCreateFake);
 
-    const contextNetwork = "some-context-network";
+    const contextNetwork = "some.context.network";
     const context = {
       principal: { root: principalRoot },
       network: contextNetwork,
@@ -330,7 +337,7 @@ describe("Command handler unit tests", () => {
       message: email
     });
     
-    expect(encryptFake).to.have.been.calledOnceWith(envelope);
+    expect(encryptFake).to.have.been.calledOnceWith(otherNetworkEnvelope);
   });
   it("should return successfully without account or principal in context, with events in options", async () => {
     const encryptFake = fake.resolves(delivery);
@@ -719,8 +726,75 @@ describe("Command handler unit tests", () => {
     // What is saved and answered holds neither the address nor the code.
     const stored = JSON.stringify(result);
     expect(stored).to.not.include(email);
-    expect(stored).to.not.include("is your verification code");
+    expect(stored).to.not.include("is your code");
+    expect(stored).to.not.include("Your sign-in code");
     expect(result.events[0].payload.delivery).to.equal(delivery);
+  });
+  // What `main` mails and answers for a payload and context, or its error.
+  const issue = async (given) => {
+    replace(deps, "compare", fake.returns(true));
+    replace(deps, "signer", fake.resolves({}));
+    replace(deps, "createJwt", fake.returns(token));
+    replace(deps, "randomIntOfLength", fake.returns(code));
+    replace(deps, "hash", fake.returns(hashedCode));
+    replace(deps, "secret", fake.returns(hmacSecret));
+    replace(deps, "hmacCreate", fake.returns(hmacEmail));
+    const encryptFake = fake.resolves(delivery);
+    replace(deps, "encrypt", encryptFake);
+    const logEventsFn = fake();
+    try {
+      const result = await main({
+        ...noRequestsYet,
+        logEventsFn,
+        payload,
+        queryAggregatesFn: fake.returns([account]),
+        ...given,
+      });
+      return { result, encryptFake };
+    } catch (error) {
+      return { error, encryptFake, logEventsFn };
+    }
+  };
+  it("names the context's network in the mail, never one sent in the payload", async () => {
+    const { result, encryptFake } = await issue({
+      payload: { ...payload, network: "some.payload.network" },
+      context: {
+        principal: { root: principalRoot },
+        network: "some.context.network",
+      },
+    });
+
+    expect(encryptFake).to.have.been.calledOnceWith(otherNetworkEnvelope);
+    expect(result.tokens[0].network).to.equal("some.context.network");
+  });
+  it("names its own network when the payload sends another and the context has none", async () => {
+    const { encryptFake } = await issue({
+      payload: { ...payload, network: "some.payload.network" },
+      context,
+    });
+
+    expect(encryptFake).to.have.been.calledOnceWith(envelope);
+  });
+  it("issues nothing for a context network that isn't a plain domain, and doesn't repeat it", async () => {
+    for (const bad of [
+      // Would make the mail say it is from someone else.
+      'some.network" <some@other.address>, "a',
+      "some.network\r\nBcc: some@other.address",
+      "Some.Network",
+      "some-network",
+    ]) {
+      const { error, encryptFake, logEventsFn } = await issue({
+        context: { network: bad },
+      });
+
+      expect(error.statusCode, bad).to.equal(400);
+      expect(error.message).to.equal("The session's network has to be a domain.");
+      expect(JSON.stringify(error)).to.not.include("other.address");
+      // Refused before the request is counted or anything is encrypted.
+      expect(logEventsFn).to.not.have.been.called;
+      expect(encryptFake).to.not.have.been.called;
+      restore();
+    }
   });
   it("doesn't put the address in the error for an unknown email", async () => {
     replace(deps, "secret", fake.returns(hmacSecret));

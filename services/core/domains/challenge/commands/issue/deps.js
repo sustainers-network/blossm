@@ -6,6 +6,7 @@ import { compare } from "@blossm/crypt";
 import { hash } from "@blossm/crypt";
 import hmac from "@blossm/hmac";
 import gcpSecret from "@blossm/gcp-secret";
+import validator from "@blossm/validator";
 import { moment, string as stringDate } from "@blossm/datetime";
 
 export default {
@@ -21,4 +22,5 @@ export default {
   badRequestError: badRequest,
   secret: gcpSecret.get,
   compare,
+  domain: validator.domain,
 };
