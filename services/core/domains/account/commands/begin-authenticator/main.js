@@ -55,6 +55,9 @@ export default async ({ context, aggregateFn }) => {
         // is written over an account that changed since it was read.
         correctNumber: account.lastEventNumber + 1,
         payload: {
+          // What this setting up of an app is known by, new each time: a
+          // code is proof for the app it was checked against and no other.
+          authenticatorId: deps.randomBytes(16).toString("hex"),
           // The secret is kept encrypted with a key of its own, and is in
           // no event, step, notice, log or error as it is.
           authenticatorPending: await deps.encrypt({

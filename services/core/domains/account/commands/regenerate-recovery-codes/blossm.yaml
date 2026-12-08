@@ -115,6 +115,7 @@ testing:
             twoFactor:
               method: app
               enabled: true
+            authenticatorId: some-authenticator-id
             authenticatorSecret: some-encrypted-secret
             totpStep: 58000000
             recoveryCodes:

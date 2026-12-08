@@ -144,10 +144,16 @@ const asked = async ({ state, aggregateFn }) => {
 // Whether the code whose use `factor` records can no longer be used for the
 // account as it is now: its step is not later than the last one accepted,
 // its recovery code is no longer one the account keeps, or the account's
-// second proof is no longer an app.
-const used = ({ action, payload }, { twoFactor, totpStep, recoveryCodes }) =>
+// second proof is no longer the app the code was checked against: it is
+// off, or another app was set up since, which the code was never checked
+// against.
+const used = (
+  { action, payload },
+  { twoFactor, authenticatorId, totpStep, recoveryCodes }
+) =>
   !twoFactor.enabled ||
   twoFactor.method != "app" ||
+  payload.authenticatorId != authenticatorId ||
   (action == "use-recovery-code"
     ? !recoveryCodes.includes(payload.recoveryCode)
     : payload.totpStep <= totpStep);

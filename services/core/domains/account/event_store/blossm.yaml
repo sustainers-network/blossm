@@ -84,6 +84,10 @@ schema:
   # codes of. A secret is never kept plain.
   authenticatorPending: String
   authenticatorSecret: String
+  # What one setting up of an app is known by: random, made with its secret
+  # and kept until the app is turned off. The use of a code names the one it
+  # was checked against.
+  authenticatorId: String
   # The time step of the last code accepted, in 30 seconds since 1970. A
   # code of that step or an earlier one is refused.
   totpStep: Number
@@ -237,6 +241,7 @@ testing:
     # order: the state must hold it.
     - action: begin-authenticator
       payload:
+        authenticatorId: some-authenticator-id
         authenticatorPending: some-encrypted-pending-secret
     # The app confirmed, twelfth in order: the state must hold the secret,
     # the step of the code that confirmed it, the recovery codes and that
@@ -255,6 +260,7 @@ testing:
     - action: record-totp-step
       payload:
         totpStep: 58000001
+        authenticatorId: some-authenticator-id
         factorChallenge: some-challenge-root
     # A recovery code used, fourteenth in order. The handler takes it off
     # the list, so `result` gives the state to expect.
@@ -494,13 +500,14 @@ testing:
             password: some-password-hash
             twoFactor:
               enabled: false
-        # An authenticator app turned off: its secret, the step of its last
-        # code and its recovery codes go with it.
+        # An authenticator app turned off: what it was known by, its secret,
+        # the step of its last code and its recovery codes go with it.
         - state:
             username: some-username
             twoFactor:
               method: app
               enabled: true
+            authenticatorId: some-authenticator-id
             authenticatorSecret: some-encrypted-secret
             totpStep: 58000000
             recoveryCodes:

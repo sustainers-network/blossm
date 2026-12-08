@@ -38,6 +38,7 @@ const account = (state) => ({
   state: {
     username: "some-username",
     twoFactor: { method: "app", enabled: true },
+    authenticatorId: "some-authenticator-id",
     authenticatorSecret: sealed,
     totpStep: step - 10,
     recoveryCodes: [kept(recoveryCode, "some-salt"), kept(otherCode, "some-other-salt")],
@@ -99,7 +100,11 @@ describe("Command handler unit tests", () => {
     expect(result).to.deep.equal({
       response: {
         number: 7,
-        proof: { action: "record-totp-step", payload: { totpStep: step } },
+        // The use names the app the code was checked against.
+        proof: {
+          action: "record-totp-step",
+          payload: { totpStep: step, authenticatorId: "some-authenticator-id" },
+        },
       },
     });
     expect(logEventsFn).to.not.have.been.called;
@@ -114,9 +119,9 @@ describe("Command handler unit tests", () => {
 
   it("takes the code of the step before and of the step after, for a clock that is off, and of no step further", async () => {
     for (const off of [-1, 1])
-      expect((await run(appCode(step + off))).response.proof.payload).to.deep.equal({
-        totpStep: step + off,
-      });
+      expect((await run(appCode(step + off))).response.proof.payload.totpStep).to.equal(
+        step + off
+      );
     for (const off of [-2, 2]) isWrong(await thrownBy(appCode(step + off)));
   });
 
@@ -141,8 +146,8 @@ describe("Command handler unit tests", () => {
     isWrong(await thrownBy(appCode(step), { aggregateFn }));
     isWrong(await thrownBy(appCode(step - 1), { aggregateFn }));
     expect(
-      (await run(appCode(step + 1), { aggregateFn })).response.proof.payload
-    ).to.deep.equal({ totpStep: step + 1 });
+      (await run(appCode(step + 1), { aggregateFn })).response.proof.payload.totpStep
+    ).to.equal(step + 1);
   });
 
   it("refuses a wrong code, a code of another secret and anything that is no code, the last before the secret is read", async () => {
@@ -170,7 +175,10 @@ describe("Command handler unit tests", () => {
         number: 7,
         proof: {
           action: "use-recovery-code",
-          payload: { recoveryCode: kept(recoveryCode, "some-salt") },
+          payload: {
+            recoveryCode: kept(recoveryCode, "some-salt"),
+            authenticatorId: "some-authenticator-id",
+          },
         },
       },
     });

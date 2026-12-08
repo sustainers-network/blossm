@@ -731,7 +731,10 @@ describe("Command handler unit tests", () => {
 
   describe("an authenticator app's code", () => {
     const factorAccount = { root: "some-account-root", service: "core", network };
-    const proof = { action: "record-totp-step", payload: { totpStep: 7 } };
+    const proof = {
+      action: "record-totp-step",
+      payload: { totpStep: 7, authenticatorId: "some-authenticator-id" },
+    };
     // The use as the answer keeps it: with the challenge it answered.
     const factor = {
       domain: "account",
@@ -739,7 +742,11 @@ describe("Command handler unit tests", () => {
       root: "some-account-root",
       correctNumber: 4,
       action: proof.action,
-      payload: { totpStep: 7, factorChallenge: contextChallenge },
+      payload: {
+        totpStep: 7,
+        authenticatorId: "some-authenticator-id",
+        factorChallenge: contextChallenge,
+      },
     };
     const appOn = { method: "app", enabled: true };
     const taken = () => Object.assign(new Error("Taken."), { statusCode: 412 });
@@ -754,7 +761,10 @@ describe("Command handler unit tests", () => {
           },
         },
         context,
-        aggregateFn: fake.resolves({ lastEventNumber: 6, state }),
+        aggregateFn: fake.resolves({
+          lastEventNumber: 6,
+          state: { authenticatorId: "some-authenticator-id", ...state },
+        }),
         commandFn,
         logEventsFn,
       });
@@ -923,7 +933,11 @@ describe("Command handler unit tests", () => {
       const recovery = {
         ...factor,
         action: "use-recovery-code",
-        payload: { recoveryCode: "some-salt:some-digest", factorChallenge: contextChallenge },
+        payload: {
+          recoveryCode: "some-salt:some-digest",
+          authenticatorId: "some-authenticator-id",
+          factorChallenge: contextChallenge,
+        },
       };
       for (const [use, state] of [
         // The step of the code, or a later one, was accepted elsewhere.
@@ -932,7 +946,19 @@ describe("Command handler unit tests", () => {
         // The recovery code is no longer one the account keeps.
         [recovery, { twoFactor: appOn, totpStep: 1, recoveryCodes: ["some-other-salt:some-other-digest"] }],
         // The app was turned off.
-        [factor, { twoFactor: { enabled: false } }],
+        [factor, { twoFactor: { enabled: false }, authenticatorId: undefined }],
+        // Another app was set up since: the code was never checked against
+        // it, whatever its step and whatever that app keeps.
+        [factor, { twoFactor: appOn, totpStep: 6, authenticatorId: "some-other-authenticator-id" }],
+        [
+          recovery,
+          {
+            twoFactor: appOn,
+            totpStep: 1,
+            recoveryCodes: ["some-salt:some-digest"],
+            authenticatorId: "some-other-authenticator-id",
+          },
+        ],
       ]) {
         const logEventsFn = fake.rejects(taken());
         const commandFn = fake();
@@ -974,7 +1000,11 @@ describe("Command handler unit tests", () => {
       const recovery = {
         ...factor,
         action: "use-recovery-code",
-        payload: { recoveryCode: "some-salt:some-digest", factorChallenge: contextChallenge },
+        payload: {
+          recoveryCode: "some-salt:some-digest",
+          authenticatorId: "some-authenticator-id",
+          factorChallenge: contextChallenge,
+        },
       };
       for (const [use, state] of [
         [factor, { twoFactor: appOn, totpStep: 6 }],

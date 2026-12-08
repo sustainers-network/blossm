@@ -22,6 +22,7 @@ const account = (state) => ({
 // 20 bytes whose base32 is known (RFC 4648's "12345678901234567890").
 const bytes = Buffer.from("12345678901234567890");
 const text = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+const id = Buffer.from("some-id-of-an-app").toString("hex");
 
 process.env.SERVICE = service;
 process.env.NETWORK = network;
@@ -41,7 +42,12 @@ describe("Command handler unit tests", () => {
   beforeEach(() => {
     encrypt = fake.resolves("some-encrypted-secret");
     replace(deps, "encrypt", encrypt);
-    replace(deps, "randomBytes", fake.returns(bytes));
+    // The secret, and what this setting up is known by.
+    replace(
+      deps,
+      "randomBytes",
+      fake((length) => (length == 20 ? bytes : Buffer.from("some-id-of-an-app")))
+    );
   });
   afterEach(() => {
     restore();
@@ -50,7 +56,7 @@ describe("Command handler unit tests", () => {
   it("makes a secret, answers it once as an app reads it, and keeps it encrypted as waiting, on the account's next number", async () => {
     const result = await main({ context, aggregateFn: fake.resolves(account()) });
 
-    expect(deps.randomBytes).to.have.been.calledOnceWith(20);
+    expect(deps.randomBytes.args).to.deep.equal([[20], [16]]);
     expect(encrypt).to.have.been.calledOnceWith({
       message: bytes.toString("hex"),
       key: "secret",
@@ -65,7 +71,10 @@ describe("Command handler unit tests", () => {
           action: "begin-authenticator",
           root: accountRoot,
           correctNumber: 3,
-          payload: { authenticatorPending: "some-encrypted-secret" },
+          payload: {
+            authenticatorId: id,
+            authenticatorPending: "some-encrypted-secret",
+          },
         },
       ],
       response: {
@@ -99,6 +108,7 @@ describe("Command handler unit tests", () => {
       ),
     });
     expect(result.events[0].payload).to.deep.equal({
+      authenticatorId: id,
       authenticatorPending: "some-encrypted-secret",
     });
   });

@@ -2364,6 +2364,7 @@ const withApp = async (r, { email = false } = {}) => {
       action: "enable-authenticator",
       payload: {
         twoFactor: appOn,
+        authenticatorId: "some-authenticator-id",
         authenticatorSecret: await keys.encrypt({
           message: appSecret.toString("hex"),
         }),
@@ -2956,6 +2957,7 @@ test("an app turned off leaves nothing to confirm: its secret, step and recovery
   assert.deepEqual(state.twoFactor, { enabled: false });
   for (const field of [
     "authenticatorPending",
+    "authenticatorId",
     "authenticatorSecret",
     "totpStep",
     "recoveryCodes",
@@ -2965,4 +2967,44 @@ test("an app turned off leaves nothing to confirm: its secret, step and recovery
   assert.equal(again.statusCode, 409);
   assert.deepEqual(again.error.toJSON().info, { reason: "no-authenticator" });
   assert.deepEqual(await twoFactorOf(r), { enabled: false });
+});
+
+test("an app replaced by another as its code is answered: the code was checked against the first, so its use is not written to the second, the answer ends as replayed and the session is given nothing", async () => {
+  const r = await start();
+  await withApp(r);
+  const first = await passwordFrom(r, context);
+  await r.settled();
+  owes(first, "app");
+  // The code is found right against the first app. Before its answer is
+  // written that app is turned off and another set up, with a code of an
+  // earlier step than the one being answered.
+  let second;
+  r.store("core.challenge").before.transaction = async () => {
+    if (second) return;
+    second = true;
+    const from = { ...mine, session: other };
+    assert.equal((await disableWith(r, recoveryCodes[0], from)).statusCode, 202);
+    const made = base32Bytes((await begin(r, from)).body.secret);
+    assert.equal((await confirm(r, appCode(made, -1), from)).statusCode, 202);
+    second = made;
+  };
+
+  // A code of the step after this one, which the first app's secret makes.
+  const reply = await answerTo(r, first, context, appCode(appSecret, 1));
+  done(await r.settled());
+
+  assert.equal(reply.statusCode, 409);
+  assert.deepEqual(reply.error.toJSON().info, { reason: "factor-replayed" });
+  assert.deepEqual(outcomes(r).slice(-1), ["factor-replayed"]);
+  assert.deepEqual(await held(r), { account: undefined, upgrades: 0 });
+  assert.deepEqual(accountEvents(r, "record-totp-step"), []);
+  // The second app is as it was confirmed: on, with its own step.
+  const state = await accountState(r);
+  assert.deepEqual(state.twoFactor, appOn);
+  assert.notEqual(state.authenticatorId, "some-authenticator-id");
+  assert.equal(state.totpStep, Math.floor(Date.now() / 30000) - 1);
+  assert.equal(
+    await keys.decrypt({ message: state.authenticatorSecret }),
+    second.toString("hex")
+  );
 });

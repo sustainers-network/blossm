@@ -346,7 +346,12 @@ it is closed.
   by reading the account again.** A password replaced at that moment does
   not end the sign-in: the use is written at the next number. An answer
   ends as `factor-replayed` only when the account then refuses the code:
-  it was used elsewhere, or the app was turned off. That the other run of
+  it was used elsewhere, the app was turned off, or another app was set
+  up in its place. The use names the app it was checked against
+  (`authenticatorId`, random at each setting up), for an app's code and a
+  recovery code alike, so a code proven against one app is never written
+  to another. A recovery code's digest could not match another app's
+  anyway, short of two 128-bit codes and salts coming out the same. That the other run of
   the same answer wrote the use is read from `factorChallenge`, which
   holds only the last challenge to use a code: if a third sign-in used a
   later code between one run's write and the other's reading, the second

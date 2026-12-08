@@ -159,6 +159,10 @@ export default async ({
   const code = `${payload.code}`.replace(/[\s-]/g, "").toLowerCase();
 
   const number = account.lastEventNumber + 1;
+  // Which setting up of an app the code is checked against, named in the
+  // event of its use: `challenge.answer` writes that use only to an account
+  // that still has that app.
+  const { authenticatorId } = state;
 
   // A recovery code is used once: the event names what the account keeps of
   // it, and the account's store then keeps it no longer.
@@ -172,7 +176,7 @@ export default async ({
         number,
         proof: {
           action: "use-recovery-code",
-          payload: { recoveryCode: used },
+          payload: { recoveryCode: used, authenticatorId },
         },
       },
     };
@@ -233,7 +237,10 @@ export default async ({
               action: "regenerate-recovery-codes",
               payload: { totpStep: step, ...fresh },
             }
-          : { action: "record-totp-step", payload: { totpStep: step } },
+          : {
+              action: "record-totp-step",
+              payload: { totpStep: step, authenticatorId },
+            },
       ...(recoveryCodes && { recoveryCodes }),
     },
   };

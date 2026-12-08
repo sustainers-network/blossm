@@ -568,7 +568,9 @@ the caller sees for such an error is unknown.
   number. When the number is taken (412) the account is read again: if it
   names this challenge the other run of this answer wrote the use; if the
   code can no longer be used (its step is not later than the last one
-  accepted, the recovery code is no longer kept, or the app is off) the
+  accepted, the recovery code is no longer kept, the app is off, or the
+  account's `authenticatorId` is not the one the use names: another app
+  was set up since, which the code was never checked against) the
   answer ends as `factor-replayed` with no other step; otherwise the use
   is written at the account's next number, in a step named after it, as
   often as it takes. `carried:<service>.<domain>`
@@ -1284,7 +1286,8 @@ the caller sees for such an error is unknown.
   `recoveryCodes`: ten new codes, 16 random bytes each as 32 hexadecimal
   characters, plain, here only. The proof is `record-totp-step` with the
   step; `use-recovery-code` with what the account keeps of the code, which
-  its store then takes off the list;
+  its store then takes off the list; each with the account's
+  `authenticatorId`, so that the use is of the app it was checked against;
   `enable-authenticator` with `twoFactor` (`method: app`,
   `enabled: true`), the waiting ciphertext as `authenticatorSecret`, the
   step and the ten digests; or `regenerate-recovery-codes` with the step
@@ -1332,8 +1335,9 @@ the caller sees for such an error is unknown.
   with `algorithm=SHA1`, `digits=6` and `period=30`. Answered here once and
   never again. Nothing is on yet.
 - Events: `begin-authenticator` on the account's root, numbered as its
-  next event from when it was read, with `authenticatorPending`: the
-  secret encrypted with the `authenticator/secret` key. The secret is in
+  next event from when it was read, with `authenticatorPending`, the
+  secret encrypted with the `authenticator/secret` key, and
+  `authenticatorId`, 16 random bytes that this setting up is known by. The secret is in
   no event, step, notice, log or error as plain text.
 - Timing: the event is written by the framework before the answer.
 - Idempotency: none. Each call makes another secret, which replaces the
@@ -1439,7 +1443,9 @@ the caller sees for such an error is unknown.
   `regenerate-recovery-codes` and `request`. An account that
   asks for a second proof holds `twoFactor` (`method: email` or `app`,
   `enabled: true`), and one that turned it off `enabled: false`. An
-  account setting up an authenticator app holds `authenticatorPending`,
+  account setting up an authenticator app holds `authenticatorId`, random
+  and new with each secret, kept until the app is turned off, and
+  `authenticatorPending`,
   the secret encrypted with the `authenticator/secret` key; once a code
   confirmed it, `authenticatorSecret` (the same ciphertext), `totpStep`
   (the last 30 second step a code was accepted for) and `recoveryCodes`
@@ -1475,7 +1481,8 @@ the caller sees for such an error is unknown.
   `use-recovery-code`, which takes the code it names (`recoveryCode`) off
   `recoveryCodes`; `enable-authenticator`, which also drops
   `authenticatorPending`; and `disable-two-factor`, which also drops
-  `authenticatorSecret`, `totpStep` and `recoveryCodes`.
+  `authenticatorId`, `authenticatorSecret`, `totpStep` and
+  `recoveryCodes`.
 - Failure: a number already taken is 412, which is what keeps a username to
   one account, a session to one username registration and an email to one
   account: `register` and `claim-email` are both numbered 0 on the email's

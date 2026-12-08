@@ -40,10 +40,10 @@ export default {
     ...state,
     ...payload,
   }),
-  // Turning it off also drops what an authenticator app left: its secret,
-  // the step of its last code and its recovery codes.
+  // Turning it off also drops what an authenticator app left: what it was
+  // known by, its secret, the step of its last code and its recovery codes.
   // eslint-disable-next-line no-unused-vars
-  "disable-two-factor": ({ authenticatorSecret, totpStep, recoveryCodes, ...state }, payload) => ({
+  "disable-two-factor": ({ authenticatorId, authenticatorSecret, totpStep, recoveryCodes, ...state }, payload) => ({
     ...state,
     ...payload,
   }),
