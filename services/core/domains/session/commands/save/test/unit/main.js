@@ -988,6 +988,60 @@ describe("Command handler unit tests", () => {
       ]
     );
   });
+  it("asks for the account's password after the code when the account asks for a second proof, and answers as for any address", async () => {
+    replace(deps, "secret", fake.returns(hmacSecret));
+    replace(deps, "hmacCreate", fake.returns(hmacEmail));
+    const issued = async (twoFactor) => {
+      const usernameAccount = {
+        root: "some-username-account-root",
+        state: {
+          username: "some-username",
+          account: { root: "some-username-account-root", service, network },
+          principal: account.state.principal,
+          emailEncrypted,
+          emailClaim: { root: emailRoot, service, network },
+          ...(twoFactor && { twoFactor }),
+        },
+      };
+      const commandFn = fake.returns({
+        body: { _tokens, receipt: { challenge } },
+        statusCode,
+      });
+      const result = await main({
+        payload,
+        context,
+        commandFn,
+        aggregateFn: fake(async (root, { domain }) =>
+          domain == "account"
+            ? usernameAccount
+            : root == contextPrincipalRoot
+            ? sessionPrincipalAggregate
+            : principalAggregate
+        ),
+        queryAggregatesFn: fake.returns([
+          {
+            root: emailRoot,
+            state: { emailHmac: hmacEmail, account: usernameAccount.state.account },
+          },
+        ]),
+      });
+      return { result, options: commandFn.firstCall.args[0].options };
+    };
+
+    const on = await issued({ method: "email", enabled: true });
+    assert.deepEqual(on.options.required, { method: "password" });
+    // What it is to write and give is passed on as before, for the second
+    // challenge to carry.
+    assert.equal(on.options.events.length, 2);
+    assert.equal(on.options.upgrade.account.root, "some-username-account-root");
+
+    // An account that turned it off, or never turned it on, is asked for none.
+    const off = await issued({ enabled: false });
+    const never = await issued();
+    assert.equal("required" in off.options, false);
+    assert.equal("required" in never.options, false);
+    expect(on.result).to.deep.equal(never.result);
+  });
   it("should throw correctly", async () => {
     const errorMessage = "some-error";
 
@@ -1181,6 +1235,27 @@ describe("Command handler unit tests", () => {
             payload: { username, password: "some-password" },
           });
         });
+    });
+
+    it("passes on a second proof the password command asks for, with its challenge and token and no context", async () => {
+      const receipt = { challenge: { root: "some-factor-challenge-root" } };
+      const required = { method: "email" };
+      const tokens = [{ type: "challenge", value: "some-challenge-token" }];
+
+      const result = await main({
+        payload: { username, password: "some-password" },
+        context: {},
+        commandFn: fake.resolves({
+          body: { _tokens: tokens, receipt, required },
+          statusCode: 202,
+        }),
+      });
+
+      expect(result).to.deep.equal({
+        response: { receipt, required },
+        statusCode: 202,
+        tokens,
+      });
     });
 
     it("passes the password command's refusal on as it is", async () => {

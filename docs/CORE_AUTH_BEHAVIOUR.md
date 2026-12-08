@@ -175,7 +175,12 @@ the caller sees for such an error is unknown.
   answered the same 202 for every address, and no address is looked up: the
   answered code gives it the account it has, see Risks. For a username, whatever `challenge.password`
   answers, passed on: 202 with `receipt.account`, the new `context` and
-  cookie `access`, and no challenge.
+  cookie `access`, and no challenge. For a username whose account asks for
+  a second proof, what `challenge.password` answers then: 202 with
+  `receipt.challenge`, `required.method: email`, cookie `challenge`, and no
+  `context` or access token. An email whose account asks for one is
+  answered as any other email here: the answered code is what says a
+  password is needed, see `challenge.answer`.
 - Events: none of its own. It works out the events the challenge, or the
   password's proof, will carry. For a session whose principal is an
   account's: none, and an upgrade to that account, whatever the address.
@@ -194,7 +199,10 @@ the caller sees for such an error is unknown.
   the same events as for a known email, worked out by the same function and
   passed to `challenge.password`. The account is read on the root worked out
   from the username, before the password is compared, and nothing is
-  written. None when the username has no account, when the account's setup
+  written. For an email whose account has `twoFactor.enabled`, the
+  challenge is also passed `required.method: password`: its answered code
+  then signs nobody in, and what it carries goes on to the second
+  challenge. None when the username has no account, when the account's setup
   has not finished, or when the session's principal is the account's
   already.
 - Timing: calls `challenge.issue`, or `challenge.password`, and waits for it.
@@ -211,6 +219,8 @@ the caller sees for such an error is unknown.
   once, so one account is registered, and the other answer ends as
   `identity-taken`, 409 with `reason: email-unavailable`, with nothing of
   its own written. Asking again signs that session in to the one account.
+  Whether an email's account asks for a second proof is read when the code
+  is issued, not when it is answered, see Risks.
   All run at one moment in
   `tools/test/concurrent_runs.test.mjs`.
 - Failure: a failure reading the secret, the account or KMS is thrown before
@@ -387,7 +397,8 @@ the caller sees for such an error is unknown.
 
 - Procedure: `services/core/domains/challenge/commands/issue`
 - Caller: internal only, no gateway route. Called by `session.save`,
-  `account.add-email` and `account.recover-password`, each of which
+  `account.add-email`, `account.recover-password`,
+  `account.enable-email-factor` and `challenge.issue-factor`, each of which
   passes the events and the upgrade the challenge is to carry. It reads no
   account and works neither out.
 - Input: `email` (an email, lowercased), or none: a challenge with no
@@ -397,8 +408,16 @@ the caller sees for such an error is unknown.
   what the request is counted against in place of the email, for a caller
   that has to answer alike whether or not there is an address.
   `options.purpose` names what the code is for, which the mail says:
-  `sign-in` when none is named, `recover-password` or `add-email`. Any
-  other is 400 before anything is counted. Options come only from the
+  `sign-in` when none is named, `recover-password`, `add-email` or
+  `email-factor`. Any
+  other is 400 before anything is counted. `options.required` is a second
+  proof the answer is to ask for, stored with the challenge.
+  `options.method` is how the challenge is answered: `email`, with the
+  mailed code, when none is named, or `password`, for which nothing is
+  counted, no code is made and nobody is mailed. `options.root` is a root
+  the caller worked out, for a challenge that is the same one however
+  often it is asked for; only `challenge.issue-factor` passes the last
+  two. Options come only from the
   command that calls this one, never from a payload.
 - Preconditions: in this order. The network of the caller's signed context,
   or this service's own when the context has none, is a domain in its
@@ -411,10 +430,12 @@ the caller sees for such an error is unknown.
 - Result: 202. Body: `receipt.challenge`. Cookie `challenge`: a token good for
   one hour, signed with `jwt/challenge`, that carries the session's context.
   The code is six digits, kept as a hash, and expires after three minutes.
+  With `options.root` of a challenge that is there already: 202 with the
+  same receipt and a newly signed token for it, and nothing else done.
 - Events: `request` on the count for the email, or the identity, and on the
   count for it and the address, numbered, written first. `issue` on a new challenge root,
-  numbered 0, with the hashed code, the upgrade, the caller's claims, the
-  carried events, and, when there is an email, `delivery`: the sender, recipient, subject and message
+  numbered 0, with `method`, the hashed code, the upgrade, the caller's claims, the
+  carried events, `required` when a second proof is asked for, and, when there is an email, `delivery`: the sender, recipient, subject and message
   with the code, as one text encrypted with the `email/address` key. The
   subject is "Your sign-in code for <network>". The message is plain text:
   "<code> is your code to sign in to <network>.", then, only when the network
@@ -426,7 +447,11 @@ the caller sees for such an error is unknown.
   password of your account on <network>." For `add-email` the subject is
   "Your code to add this email to an account on <network>" and the first
   line "<code> is your code to make this email address the recovery and
-  sign-in address of an account on <network>." The other lines are the
+  sign-in address of an account on <network>." For `email-factor` the
+  subject is "Your code to turn on two-step sign-in for <network>" and the
+  first line "<code> is your code to turn on two-step sign-in for your
+  account on <network>: a password and a code sent to this email
+  address." The other lines are the
   same. No mail names a username, an account or an address. The network is the one checked above,
   never a payload field. All in core.challenge.
 - Timing: the counts are written before anything else. The `issue` event is
@@ -435,8 +460,12 @@ the caller sees for such an error is unknown.
   saved, so the answer does not wait for the mail and does not say it was
   sent.
 - Idempotency: none. Every call counts, makes a new root and a new code.
+  With `options.root`, the first call does and every later one finds the
+  challenge: one count, one code, one mail.
 - Concurrency: requests at once compete for one count: the rest are answered
-  412, with no code made.
+  412, with no code made. Two for one `options.root` that both found
+  nothing compete for its number 0 as well: one writes the challenge and
+  the other is answered 412.
 - Failure: a refused request counts nowhere. A failure after the counts are
   written leaves them counted. If the `issue` event is not written, no mail
   is sent. If its notice is not published, the store publishes it later.
@@ -454,7 +483,12 @@ the caller sees for such an error is unknown.
 - Route: `services/core/domains/challenge/command_gateway#answer`
 - Caller: whoever holds the challenge token. `strict`, `privileges: none`,
   `key: challenge`, needs `challenge` in the token.
-- Input: `code` (string).
+- Input: `code` (string) or `password` (string), each optional to the
+  framework's validation. A challenge is answered with its code, unless it
+  is the second challenge of a sign-in that began with a code
+  (`method: password`), which is answered with the password of the account
+  it signs in to, compared with the account's hash and wrong when over 72
+  bytes. An answer of the other kind, or none, is a wrong one.
 - Preconditions: for a challenge not yet answered, in this order, each refused
   with 409 and a `reason`. Not past its expiry (`expired`). Fewer than five
   wrong codes so far (`attempts`). The code matches (`wrong`). For a challenge
@@ -462,7 +496,9 @@ the caller sees for such an error is unknown.
   so far (`pickup-attempts`, "This sign-in could not be recovered. Ask for a
   new code."), then the code matches (`wrong`). Its expiry and its count of
   wrong codes before the answer no longer matter, and the challenge token
-  still has to be valid.
+  still has to be valid. For a challenge answered with a password the
+  reasons are the same and the words say password or sign-in in place of
+  code.
 - Result: 202, for the first right code and for the same code sent again.
   The `challenge` cookie is cleared. When the challenge carries an upgrade:
   body `context`, and cookie `access` from `session.access`, for the session
@@ -482,11 +518,21 @@ the caller sees for such an error is unknown.
   ("This account changed after the code was sent. Ask for a new code.")
   when the account it was to change has changed since. A challenge that
   carries no upgrade, an added email's from the account's own session
-  say, is answered 202 with no `context` and no token.
+  say, is answered 202 with no `context` and no token. A challenge that
+  asks for a second proof (`required`) signs nobody in: its right code is
+  answered 202 with `receipt.challenge` (the second challenge),
+  `required.method`, and cookie `challenge` replaced by a token for that
+  second challenge. No `context`, no access token, and nothing the
+  challenge carried is written. The same code sent again is answered with
+  the same second challenge. Once that one can no longer sign anyone in
+  (expired, five wrong answers, or ended in a refusal) the first is
+  answered 409 with `reason: factor-spent` ("This sign-in ran out. Start
+  it again.").
 - Events: `answer` on the challenge root, numbered, in core.challenge, with
-  the time, its own number, the events the challenge carries, the upgrade and
+  the time, its own number, the events the challenge carries, the upgrade,
+  `required` when it asks for a second proof, and
   the claims kept from the token the challenge was issued for. Never the
-  code. A wrong code for an unanswered challenge writes a numbered `fail`
+  code or a password. A wrong code for an unanswered challenge writes a numbered `fail`
   there before it is refused. Every request for a challenge already answered
   writes a numbered `pickup` there, with only a random `attemptId`, before
   its code is compared. Then, as steps: `carried:<service>.<domain>`
@@ -496,16 +542,20 @@ the caller sees for such an error is unknown.
   `session-upgrade`, a call to `session.upgrade`. Last `complete` on the
   challenge root, not numbered so that a pickup cannot take its place and
   kept once by its step, with `source` (the hash of
-  the `answer` event), `outcome` (`completed`, `stale-merge`,
+  the `answer` event), `outcome` (`completed`, `next-factor`, `stale-merge`,
   `identity-taken`, `stale-account`,
   `session-has-account` or `session-terminated`), the
-  `session`, and the `principal` and `account` it was given. No code, token
-  or address is in any event or step.
+  `session`, and the `principal` and `account` it was given. An answer
+  that asks for a second proof writes no carried step and no
+  `session-upgrade`: only `complete` with `outcome: next-factor`. No code, token,
+  password or address is in any event or step.
 - Timing: `answer` is written first. The command is then run for that stored
   event, see "A command that runs on an event": by the request, which waits
   for it, and by the event's notice from Pub/Sub. Whichever is second finds
   the work done. Only after `complete` is stored does the request call
-  `session.access` and answer. A notice signs nothing.
+  `session.access` and answer, or, for `next-factor`, call
+  `challenge.issue-factor` and answer with what it gives. A notice signs
+  nothing and makes no second challenge.
 - Idempotency: the same code sent again writes no second answer: it uses
   one pickup, finds the stored answer by its number, finishes whatever work
   is left, and is answered with a newly signed token for the same session
@@ -548,7 +598,8 @@ the caller sees for such an error is unknown.
 - Tests: `services/core/domains/challenge/commands/answer/test/unit/consumption.js`,
   `services/core/domains/challenge/commands/answer/test/unit/main.js`,
   `services/core/domains/challenge/commands/answer/blossm.yaml`,
-  `tools/e2e/scenarios/1_visitor.mjs`, `tools/e2e/scenarios/2_member.mjs`
+  `tools/e2e/scenarios/1_visitor.mjs`, `tools/e2e/scenarios/2_member.mjs`,
+  `tools/e2e/scenarios/10_username.mjs`
 - Assumed: Pub/Sub delivering the notice to the deployed command, and a
   notice that ends in the dead letters. The request and the notice at one
   moment against real stores (the unit test runs them over a model). Expiry
@@ -592,7 +643,14 @@ the caller sees for such an error is unknown.
   the meantime is answered 409 with `reason: session-has-account`, and one
   that ended 400 with `reason: session-terminated`, each time it asks. A
   merge that had gone stale is answered 409 with `reason: stale-merge`, and
-  the same username and password sent again are proved again.
+  the same username and password sent again are proved again. For an
+  account with `twoFactor.enabled`, read when the password is found right:
+  202 with `receipt.challenge`, `required.method: email` and cookie
+  `challenge`, from `challenge.issue-factor`, which mails the account's
+  address a code. No `receipt.account`, no `context`, no access token, and
+  nothing is written or given until that code is answered by
+  `challenge.answer`. The same username and password sent again are
+  answered with the same challenge and no new mail.
 - Events: first `request` on the count for the username and the caller's
   address, numbered, and `request` on the count of everyone's tries at the
   username, not numbered, written together, each with a time and an id and
@@ -603,10 +661,17 @@ the caller sees for such an error is unknown.
   root worked out from the session's root (SHA-256 of `password-auth` and
   the root, shaped as a uuid), numbered 0, with the time, its number,
   `method: password`, the upgrade (the account and its principal), the
-  events it was passed and the claims of the caller's token. Never the
+  events it was passed, `required.method: email` when the account asks for
+  a second proof, and the claims of the caller's token. Never the
   username or the password. After a proof that ended as `stale-merge`, the
   right password writes another `authenticate` at the root's next number,
-  after its pickup, with the events it is passed then. Then, as steps:
+  after its pickup, with the events it is passed then. So it does after a
+  proof that ended as `next-factor` whose second challenge can no longer
+  sign anyone in, or whose account has stopped asking for a second proof
+  since: the new proof asks for what the account asks for then. A proof
+  that asks for a second one writes no carried step and no
+  `session-upgrade`, only `complete` with `outcome: next-factor`.
+  Otherwise, as steps:
   `carried:<service>.<domain>` for each store the proof carries events for
   (core.principal first, where the session principal's `remove-roles` is
   numbered, then core.group), all of one store's events written together,
@@ -614,7 +679,7 @@ the caller sees for such an error is unknown.
   `session.upgrade`. Last `complete`
   on the proof's root, not numbered so that a pickup cannot take its place
   and kept once by its step, with `source` (the hash of the `authenticate`
-  event), `outcome` (`completed`, `stale-merge`, `session-has-account` or
+  event), `outcome` (`completed`, `next-factor`, `stale-merge`, `session-has-account` or
   `session-terminated`), and when completed the `session`, `account` and
   `principal`. All in core.challenge. No password, token or address is in
   any event, step, notice, log or error.
@@ -629,7 +694,8 @@ the caller sees for such an error is unknown.
 - Idempotency: a session proves one password, on one root. The same
   username and password sent again writes no second proof: it is counted,
   uses one pickup, finishes whatever work is left for the stored proof and
-  is answered as the first time. After a stale merge it writes one more
+  is answered as the first time. After a stale merge, or a second
+  challenge that ran out, it writes one more
   proof, see Events. After five pickups, right or wrong, the
   session cannot be signed in and a new session is needed. Each step is kept
   once by its store.
@@ -677,6 +743,54 @@ the caller sees for such an error is unknown.
   run against a deployment.
 - Risks: `services/core/RISKS.md` (Session, Challenge, Account)
 
+### C.core.challenge.issue-factor
+
+- Procedure: `services/core/domains/challenge/commands/issue-factor`
+- Caller: internal only, no gateway route. Called by `challenge.answer` and
+  `challenge.password` once a first proof is stored that asks for a second
+  one. Needs `session` in the context, or 403.
+- Input: no payload. `options.proof`, the root of the first proof in
+  core.challenge, from the command that calls it.
+- Preconditions: the proof is there, was answered or authenticated, and
+  holds `required`, or 400. The second challenge, if it is there already,
+  can still sign someone in, or 409 with `reason: factor-spent` ("This
+  sign-in ran out. Start it again."): it ended in a refusal, or was never
+  answered and has expired or had five wrong answers. Then those of
+  `challenge.issue` for a mailed code.
+- Result: 202. Body: `receipt.challenge` and `required.method`. Cookie
+  `challenge`, a token for the second challenge signed by
+  `challenge.issue` with the first proof's claims. The same for every call
+  for one proof.
+- Events: none of its own. It has `challenge.issue` write the second
+  challenge on a root worked out from the session's root, the proof's
+  root, the number of the proof's event and the method (SHA-256, shaped
+  as a uuid), with the proof's upgrade, events and claims and with
+  `method`. For `method: email` the account's address is decrypted with
+  the `email/address` key and handed to `challenge.issue`, which counts
+  and mails as for a sign-in. For `method: password` nothing is counted
+  or mailed and there is no code. The address is in no event, step,
+  notice, log or error.
+- Timing: calls `challenge.issue` and waits for it. See that row.
+- Idempotency: by the root. A second call for one proof finds the
+  challenge, writes and mails nothing, and is answered a new token for it.
+- Concurrency: two calls for one proof at one moment both find nothing and
+  compete for a count's number or the challenge's: the one refused with
+  412 asks again until it is answered. Once the challenge is there
+  nothing is written, and each count taken is one more counted, so the
+  limit on codes ends the tries. Run at one moment in
+  `tools/test/concurrent_runs.test.mjs`.
+- Failure: a failure reading the proof, the account or KMS is thrown before
+  any challenge. Whatever else `challenge.issue` refuses is passed on, the
+  limit on codes for the address among it.
+- Tests: `services/core/domains/challenge/commands/issue-factor/test/unit/main.js`,
+  `services/core/domains/challenge/commands/issue-factor/blossm.yaml`
+- Assumed: the generated steps against real stores and commands, which only
+  a build runs. A mailed second challenge is not in a generated step: the
+  account's address would have to be encrypted by the build, which is
+  granted only the uses the command declares. It is in the unit suite and
+  the tools test.
+- Risks: `services/core/RISKS.md` (Challenge, Account)
+
 ### S.core.challenge
 
 - Procedure: `services/core/domains/challenge/event_store`
@@ -687,7 +801,9 @@ the caller sees for such an error is unknown.
   identity a caller of `challenge.issue` named, alone or with
   the caller's address, or the proof that a session's password was found
   right (worked out from the session's root, holding when, `method`, its
-  number, the upgrade and the events it carries, never a username or password), or a count of
+  number, the upgrade and the events it carries, never a username or password), or the
+  second challenge of a sign-in (worked out from the session's root, the
+  first proof's root, the number of its event and the method), or a count of
   passwords tried at a username, from one address or from everyone (worked
   out from the account's root).
 - Result: `issue`, `answer`, `authenticate` and `complete` merge their payload, so a
@@ -695,8 +811,8 @@ the caller sees for such an error is unknown.
   `answered` time and `answerNumber`, and after `complete` its `source` (the
   hash of the `answer` or `authenticate` event), `outcome`, `session`,
   `principal` and `account`. An `authenticate` saved over an earlier proof
-  drops that proof's `source`, `outcome`, `session`, `principal`, `account`
-  and `events` first, so the state holds how the current proof ended or
+  drops that proof's `source`, `outcome`, `session`, `principal`, `account`,
+  `required` and `events` first, so the state holds how the current proof ended or
   nothing. `fail` adds one to `attempts`, and `pickup` one to
   `pickupAttempts`. `request` keeps the last 20
   request times. Each saved `issue` is published to the topic
@@ -987,16 +1103,105 @@ the caller sees for such an error is unknown.
   saw. The e2e scenario has not been run against a deployment.
 - Risks: `services/core/RISKS.md` (Account, Challenge)
 
+### C.core.account.enable-email-factor
+
+- Procedure: `services/core/domains/account/commands/enable-email-factor`
+- Route: `services/core/domains/account/command_gateway#enable-email-factor`
+- Caller: a session signed in to an account. `strict`, `privileges: none`,
+  needs `account` in the token. The account is the token's.
+- Input: none.
+- Preconditions: in this order. The account has a username, or 400 with
+  `reason: no-username`. It has an email, given by `account.add-email`,
+  or 409 with `reason: no-email`. It does not ask for a second proof
+  already, or 409 with `reason: two-factor-enabled`. Then those of
+  `challenge.issue`, counted against the account's address.
+- Result: the status of `challenge.issue`, 202. Body: `receipt.challenge`
+  and nothing else. Cookie `challenge`. Nothing is turned on until the
+  code mailed to the account's address is answered: `challenge.answer`
+  then answers 202 with the `challenge` cookie cleared and no token. From
+  then on a sign-in with the username and password also needs a code
+  mailed to the address, and a sign-in with a mailed code also needs the
+  password.
+- Events: none of its own. It works out the event the challenge carries:
+  `enable-two-factor` on the account's root, numbered as its next event
+  from when it was read, with `twoFactor` (`method: email`,
+  `enabled: true`). The address is decrypted with the `email/address` key
+  and handed to `challenge.issue`; it is in no event, step, notice, log or
+  error as plain text.
+- Timing: calls `challenge.issue` with `purpose: email-factor` and waits
+  for it. See that row.
+- Idempotency: none before the code is answered: each call issues another
+  challenge and counts against the address's limits. After it, 409.
+- Concurrency: two codes answered for one account, or one answered after
+  the account changed: the account's number is taken once and the later
+  answer ends as `stale-account`. See `challenge.answer`. Run at one
+  moment in `tools/test/concurrent_runs.test.mjs`.
+- Failure: a failure reading the account or KMS is thrown before any
+  challenge. Whatever `challenge.issue` refuses is passed on.
+- Tests: `services/core/domains/account/commands/enable-email-factor/test/unit/main.js`,
+  `services/core/domains/account/commands/enable-email-factor/blossm.yaml`,
+  `tools/e2e/scenarios/10_username.mjs`
+- Assumed: the generated steps against real stores and commands, which only
+  a build runs. A mailed code is not in a generated step, as for
+  `account.recover-password`. The e2e scenario has not been run against a
+  deployment.
+- Risks: `services/core/RISKS.md` (Account, Challenge)
+
+### C.core.account.disable-two-factor
+
+- Procedure: `services/core/domains/account/commands/disable-two-factor`
+- Route: `services/core/domains/account/command_gateway#disable-two-factor`
+- Caller: a session signed in to an account. `strict`, `privileges: none`,
+  needs `account` in the token. The account is the token's.
+- Input: `password` (string).
+- Preconditions: for an account that asks for a second proof, in this
+  order. Fewer than 5 passwords tried here for this account in 15 minutes,
+  or 409 with `reason: requests` and nothing compared. The password
+  matches the account's hash and is no longer than 72 bytes, or 400 with
+  `reason: password`. No mail is asked for, so that someone who lost the
+  mailbox and is still signed in can turn it off.
+- Result: 204 with nothing compared or counted when the account asks for
+  no second proof. Otherwise 202 with `receipt.account`. The next sign-in
+  needs one proof.
+- Events: `request` on the count for the account, on a root worked out
+  from the account's, numbered, with a time and an id and nothing else,
+  before the password is compared. Then `disable-two-factor` on the
+  account's root, numbered as its next event from when it was read, with
+  `twoFactor.enabled: false`. All in core.account. The password is in no
+  event, step, notice, log or error.
+- Timing: the count is written before the comparison. The event is written
+  by the framework before the answer.
+- Idempotency: the same sent again finds it off: 204.
+- Concurrency: a count that loses its number is read and checked again
+  until it is written or the limit is seen. Of two right requests at one
+  moment one writes the event and the other is answered 412; sent again,
+  it is 204. Run at one moment in `tools/test/concurrent_runs.test.mjs`.
+- Failure: a refused try counts nowhere, and a try refused after it was
+  counted stays counted. If the count cannot be written nothing is
+  compared.
+- Tests: `services/core/domains/account/commands/disable-two-factor/test/unit/main.js`,
+  `services/core/domains/account/commands/disable-two-factor/blossm.yaml`,
+  `tools/e2e/scenarios/10_username.mjs`
+- Assumed: the generated steps against real stores, which only a build
+  runs. The e2e scenario has not been run against a deployment.
+- Risks: `services/core/RISKS.md` (Account)
+
 ### S.core.account
 
 - Procedure: `services/core/domains/account/event_store`
-- Caller: `session.save`, `challenge.answer`, `challenge.password`
+- Caller: `session.save`, `challenge.answer`, `challenge.password`,
+  `challenge.issue-factor`, `account.enable-email-factor`
   and `account.recover-password` (which
-  only read), `account.add-email` (which writes only counts), `account.register` and `account.set-password`, inside the
+  only read), `account.disable-two-factor`, `account.add-email` (which writes only counts), `account.register` and `account.set-password`, inside the
   deployment. On no
   gateway.
 - Input: actions `register`, `set-password`, `register-username`,
-  `complete`, `claim-session`, `claim-email`, `set-email` and `request`. A root is an account, an
+  `complete`, `claim-session`, `claim-email`, `set-email`,
+  `enable-two-factor`, `disable-two-factor` and `request`. An account that
+  asks for a second proof holds `twoFactor` (`method: email`,
+  `enabled: true`), and one that turned it off `enabled: false`. A count
+  of passwords tried at `account.disable-two-factor` is on a root worked
+  out from the account's. A root is an account, an
   email's claim (worked out from the email's HMAC, holding the HMAC and the
   reference of the username account the email was added to), a
   session's claim on the one username it registered (worked out from the

@@ -1,0 +1,153 @@
+name: enable-email-factor
+domain: account
+service: core
+
+# This command must be issued from an account context. It needs no permission:
+# it only acts on the account in the caller's own token.
+contexts:
+  - account
+
+# The command takes no payload fields: the code is mailed to the address the
+# account has.
+payload: {}
+
+dependencies:
+  "@blossm/errors": "*"
+  "@blossm/gcp-kms": "*"
+
+devDependencies:
+  "mocha": "^11.6.0"
+  "chai": "^5.2.0"
+  "sinon": "^21.0.0"
+  "sinon-chai": "^4.0.0"
+
+# What the build runs against this command before deploying it.
+testing:
+  # Payloads for the validation made from `payload` above.
+  validate:
+    # Each of these must pass validation.
+    ok:
+      # An empty payload. No `bad` list is given, so the build tries no payload
+      # that should fail.
+      - {}
+
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
+  dependencies:
+    # The account store, the command's own: the account is read from it.
+    # Nothing is written to it here.
+    - domain: account
+      procedure: event-store
+      service: core
+    # The real challenge issue command, called to mail the account's address
+    # a code and to store the event its answer writes.
+    - domain: challenge
+      name: issue
+      procedure: command
+      service: core
+
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores. A `pre` value
+  # that starts with `#` is stored as the hash of the rest. `code` is the
+  # status expected.
+  steps:
+    # An account that signs in with an email has no username, and so no
+    # password to be the other proof: 400.
+    - pre:
+        # An account registered to an email.
+        - domain: account
+          service: core
+          root: some-email-account-root
+          action: register
+          payload:
+            emailHmac: some-email-hmac
+            emailEncrypted: some-encrypted-email
+            principal:
+              root: some-principal
+              service: some-service
+              network: some.network
+      context:
+        account:
+          root: some-email-account-root
+          service: some-service
+          network: some.network
+      code: 400
+
+    # A username account with no email: 409. There is no address to mail the
+    # code to.
+    - pre:
+        # A username account.
+        - domain: account
+          service: core
+          root: some-account-root
+          action: register-username
+          payload:
+            username: some-username
+            password: "#some-password"
+            account:
+              root: some-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+        # Its setup, finished.
+        - domain: account
+          service: core
+          root: some-account-root
+          action: complete
+          payload:
+            source: some-register-event-hash
+            outcome: registered
+      context:
+        account:
+          root: some-account-root
+          service: some-service
+          network: some.network
+      code: 409
+
+    # An account that asks for a second proof already: 409.
+    - pre:
+        # The account above is given an address.
+        - domain: account
+          service: core
+          root: some-account-root
+          action: set-email
+          payload:
+            emailEncrypted: some-encrypted-email
+            emailClaim:
+              root: some-email-claim-root
+              service: core
+              network: local.network
+        # And its second proof is turned on.
+        - domain: account
+          service: core
+          root: some-account-root
+          action: enable-two-factor
+          payload:
+            twoFactor:
+              method: email
+              enabled: true
+      context:
+        account:
+          root: some-account-root
+          service: some-service
+          network: some.network
+      code: 409
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-account-enable-factor@blossm-network-development.iam.gserviceaccount.com
+
+# Granted to the runtime identity by the deployment.
+keys:
+  # The address an account has is kept encrypted. It is read here, for the
+  # one use of handing it to the command that mails the code.
+  - ring: email
+    name: address
+    use: decrypt

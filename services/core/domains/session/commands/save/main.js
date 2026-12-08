@@ -261,8 +261,11 @@ export default async ({
       context,
       aggregateFn,
     });
+    // An account that asks for a second proof is not signed in to yet: the
+    // answer then names a challenge and how it is answered, `required`, and
+    // has a token for answering it and no context.
     const {
-      body: { _tokens, receipt, context: signedIn },
+      body: { _tokens, receipt, required, context: signedIn },
       statusCode,
     } = await commandFn({
       name: "password",
@@ -271,7 +274,11 @@ export default async ({
       ...(events?.length && { options: { events } }),
     });
     return {
-      response: { receipt, context: signedIn },
+      response: {
+        receipt,
+        ...(required && { required }),
+        ...(signedIn && { context: signedIn }),
+      },
       statusCode,
       tokens: _tokens,
     };
@@ -349,6 +356,12 @@ export default async ({
     payload: { email },
     options: {
       events,
+      // The second proof an account asks for after the code: its password.
+      // The answered code then gives the session nothing, and what is said
+      // before it is answered is the same as for any address.
+      ...(account?.state.twoFactor?.enabled && {
+        required: { method: "password" },
+      }),
       upgrade: {
         account: {
           root: accountRoot,

@@ -1,7 +1,7 @@
 import deps from "./deps.js";
 
-// Wrong codes allowed before a challenge stops accepting answers. An accepted
-// answer can be asked for again as many times.
+// Wrong codes or passwords allowed before a challenge stops accepting
+// answers. An accepted answer can be asked for again as many times.
 const maxFailedAttempts = 5;
 
 const rule = "answer.challenge.core";
@@ -41,6 +41,40 @@ const refused = {
       info: { reason: "session-terminated" },
     }),
 };
+
+// Whether what was sent answers the challenge. Most are answered with the
+// code mailed for them. One made for the second proof of a sign-in that
+// began with a code is answered with the password of the account it signs
+// in to, read here. bcrypt reads only the first 72 bytes, so a longer
+// password that starts with the right one would compare as right: it is
+// compared all the same, for the time that takes, and is wrong. An answer of
+// the other kind, or none, is a wrong one.
+const answers = async ({ payload, state, aggregateFn }) => {
+  if (state.method != "password")
+    return (
+      typeof payload.code == "string" &&
+      typeof state.code == "string" &&
+      deps.compare(payload.code, state.code)
+    );
+
+  const { password } = payload;
+  const account = await aggregateFn(state.upgrade.account.root, {
+    domain: "account",
+  });
+  return (
+    typeof password == "string" &&
+    typeof account.state.password == "string" &&
+    (await deps.compare(password, account.state.password)) &&
+    Buffer.byteLength(password) <= 72
+  );
+};
+
+// What a wrong answer is told, by how the challenge is answered.
+const wrong = ({ method }) =>
+  deps.invalidArgumentError.message(
+    method == "password" ? "This password is wrong." : "This code is wrong.",
+    { info: { reason: "wrong" } }
+  );
 
 // A step with a numbered event is refused whole when that number is taken.
 const numbered = (events) =>
@@ -89,7 +123,7 @@ const complete = async ({
   commandFn,
   logEventsFn,
 }) => {
-  const { events = [], upgrade } = source.payload;
+  const { events = [], upgrade, required } = source.payload;
 
   const done = (outcome, given) => ({
     events: [
@@ -103,6 +137,12 @@ const complete = async ({
       },
     ],
   });
+
+  // The account asks for a second proof before anyone is signed in to it.
+  // Nothing the challenge carried is written and the session is given
+  // nothing: all of it goes to the second challenge, which the request makes
+  // once this is stored, and is written when that one is answered.
+  if (required) return done("next-factor");
 
   // The events the challenge carried, one step for each store they go to. A
   // store with a numbered event goes first: the session principal giving up
@@ -190,18 +230,33 @@ export default async ({
     // whoever did it, and `completion` is that stored `complete` event.
     const accepted = {
       statusCode: 202,
-      // Revoke the challenge token. Sent only with the answer, so a request
-      // that fails below keeps its cookie and can ask again.
-      revoke: [
-        { type: "challenge", network: context.network || process.env.NETWORK },
-      ],
       thenFn: async ({ completion }) => {
         const { outcome, principal, account } = completion.payload;
 
         if (Object.hasOwn(refused, outcome)) throw refused[outcome]();
 
+        // The second proof's challenge, made on a root worked out from this
+        // one, or picked up when this answer is asked for again. Its token
+        // takes the place of this challenge's, and no access token is signed.
+        if (outcome == "next-factor") {
+          const {
+            body: { _tokens, receipt, required },
+          } = await commandFn({
+            domain: "challenge",
+            name: "issue-factor",
+            options: { proof: root },
+          });
+          return { response: { receipt, required }, tokens: _tokens };
+        }
+
+        // Revoke the challenge token. Sent only with the answer, so a request
+        // that fails keeps its cookie and can ask again.
+        const revoke = [
+          { type: "challenge", network: context.network || process.env.NETWORK },
+        ];
+
         // If the context wasn't upgraded, no need to return a token.
-        if (!principal && !account) return;
+        if (!principal && !account) return { revoke };
 
         // Sign a token for the session as it is now stored. Nothing is written,
         // so asking again signs another for the same session and expiry.
@@ -221,14 +276,15 @@ export default async ({
         return {
           response: { context: newContext },
           tokens: _tokens,
+          revoke,
         };
       },
     };
 
     // An answer that was already accepted is picked up where it is: by a caller
-    // that never got its answer, or whose request failed partway. The code is
-    // compared again, and its expiry and the count of wrong codes before the
-    // answer no longer matter.
+    // that never got its answer, or whose request failed partway. The code or
+    // password is compared again, and its expiry and the count of wrong ones
+    // before the answer no longer matter.
     if (state.answered) {
       // This request's code was compared and found right, and another
       // request with the right code took the answer's number. The stored
@@ -266,10 +322,7 @@ export default async ({
         },
       ]);
 
-      if (!(await deps.compare(payload.code, state.code)))
-        throw deps.invalidArgumentError.message("This code is wrong.", {
-          info: { reason: "wrong" },
-        });
+      if (!(await answers({ payload, state, aggregateFn }))) throw wrong(state);
       return {
         afterCommit: { rule, event: { root, number: state.answerNumber } },
         ...accepted,
@@ -280,14 +333,19 @@ export default async ({
     // compared so an expired challenge says nothing about the code.
     const expiresAt = Date.parse(state.expires);
     if (Number.isNaN(expiresAt) || expiresAt <= Date.now())
-      throw deps.invalidArgumentError.message("This code expired.", {
-        info: { reason: "expired" },
-      });
+      throw deps.invalidArgumentError.message(
+        state.method == "password"
+          ? "This sign-in expired. Start it again."
+          : "This code expired.",
+        { info: { reason: "expired" } }
+      );
 
     // Make sure the code hasn't been guessed wrong too many times.
     if ((state.attempts || 0) >= maxFailedAttempts)
       throw deps.invalidArgumentError.message(
-        "This code has been tried too many times.",
+        state.method == "password"
+          ? "Too many passwords have been tried. Start the sign-in again."
+          : "This code has been tried too many times.",
         {
           info: { reason: "attempts" },
         }
@@ -296,7 +354,7 @@ export default async ({
     // Make sure the code is correct. A code found right is not compared
     // again when the answer's number was taken: the challenge's code does
     // not change.
-    if (!right && !(await deps.compare(payload.code, state.code))) {
+    if (!right && !(await answers({ payload, state, aggregateFn }))) {
       // Record the failed attempt before saying the code is wrong. The event is
       // numbered, so concurrent guesses compete for one slot and a guess that
       // isn't recorded fails on the event number without learning anything.
@@ -312,9 +370,7 @@ export default async ({
           },
         },
       ]);
-      throw deps.invalidArgumentError.message("This code is wrong.", {
-        info: { reason: "wrong" },
-      });
+      throw wrong(state);
     }
 
     right = true;
@@ -334,6 +390,7 @@ export default async ({
             answered: deps.stringDate(),
             answerNumber,
             ...(state.events && { events: state.events }),
+            ...(state.required && { required: state.required }),
             ...(state.upgrade && { upgrade: state.upgrade }),
             ...(state.claims && { claims: state.claims }),
           },

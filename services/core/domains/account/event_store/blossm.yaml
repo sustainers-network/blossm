@@ -21,6 +21,12 @@ actions:
   # together, numbered, once the address's code is answered.
   - claim-email
   - set-email
+  # The second proof a username account asks for at sign-in, turned on and
+  # off. `challenge.answer` writes the first once a code mailed to the
+  # account's address is answered, and `account.disable-two-factor` the
+  # second. Both numbered.
+  - enable-two-factor
+  - disable-two-factor
   # A count of registrations asked for from one address, on a root worked out
   # from the address. Counts are never removed: every counted request stays
   # as an event.
@@ -52,6 +58,12 @@ schema:
     root: String
     service: String
     network: String
+  # Whether a sign-in to the account asks for a second proof, and which:
+  # `email`, a code mailed to the account's address after its password, or
+  # its password after a code.
+  twoFactor:
+    method: String
+    enabled: Boolean
   # A hash of the session a username account was registered from.
   initiator: String
   # From `complete`: the hash of the `register-username` event, and how the
@@ -177,8 +189,19 @@ testing:
           root: some-email-claim
           service: some-account-service
           network: some.account-network
-    # A registration counted, ninth in order. The handler keeps the time in a
-    # list, so `result` gives the state to expect.
+    # A second proof turned on, ninth in order: the state must hold it.
+    - action: enable-two-factor
+      payload:
+        twoFactor:
+          method: email
+          enabled: true
+    # And turned off, tenth in order: the state must hold that it is off.
+    - action: disable-two-factor
+      payload:
+        twoFactor:
+          enabled: false
+    # A registration counted, eleventh in order. The handler keeps the time in
+    # a list, so `result` gives the state to expect.
     - action: request
       payload:
         requested: "2020-01-03T00:02:12.000Z"
@@ -363,6 +386,43 @@ testing:
               root: some-email-claim-root
               service: some-account-service
               network: some.account-network
+    - action: enable-two-factor
+      examples:
+        # A second proof turned on for a username account that has an
+        # address: it is added and the rest is kept.
+        - state:
+            username: some-username
+            password: some-password-hash
+            emailEncrypted: some-encrypted-email
+          payload:
+            twoFactor:
+              method: email
+              enabled: true
+          result:
+            username: some-username
+            password: some-password-hash
+            emailEncrypted: some-encrypted-email
+            twoFactor:
+              method: email
+              enabled: true
+    - action: disable-two-factor
+      examples:
+        # A second proof turned off: what the account asked for is replaced
+        # whole, so no method is left, and the rest is kept.
+        - state:
+            username: some-username
+            password: some-password-hash
+            twoFactor:
+              method: email
+              enabled: true
+          payload:
+            twoFactor:
+              enabled: false
+          result:
+            username: some-username
+            password: some-password-hash
+            twoFactor:
+              enabled: false
     - action: request
       examples:
         # A first registration: its time starts the list.

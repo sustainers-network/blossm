@@ -108,6 +108,13 @@ testing:
     - domain: group
       procedure: event-store
       service: core
+    # The real command that makes the challenge for a second proof, called
+    # once the proof of an account that asks for one is stored as ended. No
+    # generated step gets that far, see the behaviour document.
+    - domain: challenge
+      name: issue-factor
+      procedure: command
+      service: core
 
   # Posts the build sends to the running command, in order and against the same
   # stores. `pre` first writes the listed events to their stores. A `pre` value
@@ -663,6 +670,45 @@ testing:
         network: some.network
         session:
           root: some-ended-session-root
+          service: some-session-service
+          network: some.session-network
+      code: 204
+    # A saved `authenticate` of an account that asks for a second proof: 204.
+    # The session is given nothing and nothing the proof carried is written:
+    # it is stored as ended (`next-factor`), and a notice makes no challenge.
+    - pre:
+        # The session that proved the password.
+        - domain: session
+          service: core
+          root: some-factor-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+      event:
+        action: authenticate
+        domain: challenge
+        service: core
+      root: some-factor-proof-root
+      payload:
+        authenticated: "2020-01-03T00:02:13.000Z"
+        authenticationNumber: 0
+        method: password
+        required:
+          method: email
+        upgrade:
+          account:
+            root: some-factor-account-root
+            service: core
+            network: some.network
+          principal:
+            root: some-factor-principal-root
+            service: core
+            network: some.network
+      context:
+        network: some.network
+        session:
+          root: some-factor-session-root
           service: some-session-service
           network: some.session-network
       code: 204

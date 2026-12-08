@@ -168,7 +168,7 @@ const complete = async ({
   commandFn,
   logEventsFn,
 }) => {
-  const { events = [], upgrade } = source.payload;
+  const { events = [], upgrade, required } = source.payload;
 
   const done = (outcome, given) => ({
     events: [
@@ -182,6 +182,12 @@ const complete = async ({
       },
     ],
   });
+
+  // The account asks for a second proof before anyone is signed in to it.
+  // Nothing the proof carried is written and the session is given nothing:
+  // all of it goes to the second challenge, which the request makes once
+  // this is stored, and is written when that one is answered.
+  if (required) return done("next-factor");
 
   // The events the proof carried, one step for each store they go to, as
   // `challenge.answer` writes a challenge's: a copy, since a command's build
@@ -275,6 +281,24 @@ export default async ({
     (await deps.compare(password, account?.state.password || dummy)) &&
     Buffer.byteLength(password) <= 72;
 
+  // The challenge for the second proof, when the account asks for one: made
+  // by the command that owns it, on a root worked out from this session's
+  // proof, or picked up when it is there. Answered with where it is, how it
+  // is answered and a token for answering it, and with no access token.
+  const owed = async () => {
+    const {
+      body: { _tokens, receipt, required },
+    } = await commandFn({
+      domain: "challenge",
+      name: "issue-factor",
+      options: { proof: root },
+    });
+    return { response: { receipt, required }, tokens: _tokens };
+  };
+  // That answer, when a request that picks a proof up has asked for it
+  // already.
+  let pickedUp;
+
   // What a password found right is answered with, the first time and every
   // time it is asked again. `thenFn` runs once the work above is stored as
   // done, whoever did it, and `completion` is that stored `complete` event.
@@ -289,6 +313,7 @@ export default async ({
       statusCode: 202,
       thenFn: async ({ completion }) => {
         const { outcome, account, principal } = completion.payload;
+        if (outcome == "next-factor") return pickedUp ?? owed();
         if (outcome != "completed") throw refused[outcome]();
 
         // Sign a token for the session as it is now stored. Nothing is
@@ -324,6 +349,12 @@ export default async ({
         account: account.state.account,
         principal: account.state.principal,
       },
+      // The second proof an account asks for after its password: a code
+      // mailed to its address, the one there is. Read with the password, so
+      // an account that asks for one is never signed in to without it.
+      ...(account.state.twoFactor?.enabled && {
+        required: { method: "email" },
+      }),
       ...(events?.length && { events }),
       ...(claims && { claims }),
     },
@@ -357,16 +388,39 @@ export default async ({
 
     if (!(await right())) throw credentials();
 
-    // A proof whose merge went stale is ended, and the session is as it was.
+    // What the session proved is another account's than this username's:
+    // the same check `accepted` makes, before anything more is asked for or
+    // written.
+    if (proof.state.upgrade.account.root != accountRoot) throw credentials();
+
+    // A proof whose merge went stale is ended, and the session is as it was:
+    // the password is proved again.
+    let again = proof.state.outcome == "stale-merge";
+
+    // A proof that asked for a second one is answered with that challenge
+    // again. It is proved again instead when that challenge can no longer
+    // sign anyone in: its code expired or was answered wrong too many times,
+    // or its answer ended in a refusal. And when the account has stopped
+    // asking for a second proof since: the new proof then asks for none.
+    if (proof.state.outcome == "next-factor") {
+      if (!account.state.twoFactor?.enabled) again = true;
+      else
+        try {
+          pickedUp = await owed();
+        } catch (error) {
+          if (error.publicInfo?.reason != "factor-spent") throw error;
+          again = true;
+        }
+    }
+
     // The password is right again, so it is proved again, with the merge as
-    // `session.save` has just worked it out. Numbered, after the pickup, so
-    // it is written only if nothing else was since the proof was read. The
-    // store drops how the old proof ended when it saves the new one, so a
-    // request that reads the new proof before it is finished carries on
-    // from it and proves nothing a third time.
-    if (proof.state.outcome == "stale-merge") {
-      // The same check `accepted` makes, before anything is written.
-      if (proof.state.upgrade.account.root != accountRoot) throw credentials();
+    // `session.save` has just worked it out and with whatever second proof
+    // the account asks for now, on a new challenge. Numbered, after the
+    // pickup, so it is written only if nothing else was since the proof was
+    // read. The store drops how the old proof ended when it saves the new
+    // one, so a request that reads the new proof before it is finished
+    // carries on from it and proves nothing a third time.
+    if (again) {
       const number = proof.lastEventNumber + 2;
       await logEventsFn([prove(number)]);
       return accepted(proof, number);

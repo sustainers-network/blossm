@@ -34,6 +34,16 @@ export default {
     ...state,
     ...payload,
   }),
+  // The second proof an account asks for at sign-in, turned on and off. Each
+  // writes `twoFactor` whole.
+  "enable-two-factor": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
+  "disable-two-factor": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
   // A count of registrations asked for. Its aggregate is keyed by the caller's
   // address, not by an account.
   request: (state, payload) => ({

@@ -40,12 +40,21 @@ schema:
   # answer can find that event again.
   answerNumber: Number
   # From `authenticate`: when the password was found right, the number of that
-  # event on its root, and how the session proved itself (`password`).
+  # event on its root, and how the session proved itself (`password`). On a
+  # challenge, `method` is how it is answered: `email`, with the code mailed
+  # for it, or `password`, with the password of the account in its upgrade.
   authenticated: String
   authenticationNumber: Number
   method: String
+  # On a challenge or a password's proof whose account asks for a second
+  # proof: how that one is answered. Such a proof ends as `next-factor` and
+  # gives the session nothing. What it carried goes to the second challenge,
+  # which `challenge.issue-factor` makes on a root worked out from the proof.
+  required:
+    method: String
   # Set by `complete`: the hash of the `answer` or `authenticate` event it
-  # finished, how it ended (`completed`, `stale-merge` when the merge the
+  # finished, how it ended (`completed`, `next-factor` when a second proof
+  # is asked for first, `stale-merge` when the merge the
   # challenge carried was out of date, `identity-taken` when the email it
   # carried an account or a claim for had been given one, `stale-account`
   # when the account it was to change had changed, `session-has-account` when the session
@@ -105,6 +114,9 @@ testing:
     # A challenge issued. Stored, and the state must then hold every field.
     - action: issue
       payload:
+        method: email
+        required:
+          method: password
         delivery: some-encrypted-delivery
         issued: 2020-01-03T00:02:12.000Z
         upgrade:
@@ -217,14 +229,16 @@ testing:
             authenticationNumber: 0
             method: password
         # A password found right again after a proof whose merge went stale:
-        # how that proof ended and what it carried are dropped, and the count
-        # of pickups is kept.
+        # how that proof ended, what it carried and the second proof it asked
+        # for are dropped, and the count of pickups is kept.
         - state:
             authenticated: "2020-01-03T00:02:13.000Z"
             authenticationNumber: 0
             method: password
             events:
               - any: thing
+            required:
+              method: email
             source: some-authenticate-event-hash
             outcome: stale-merge
             pickupAttempts: 1

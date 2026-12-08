@@ -35,6 +35,10 @@ const mails = {
     subject: `Your code to add this email to an account on ${network}`,
     line: `${code} is your code to make this email address the recovery and sign-in address of an account on ${network}.`,
   }),
+  "email-factor": ({ code, network }) => ({
+    subject: `Your code to turn on two-step sign-in for ${network}`,
+    line: `${code} is your code to turn on two-step sign-in for your account on ${network}: a password and a code sent to this email address.`,
+  }),
 };
 
 // The part of an address that says who is calling. A host on IPv6 is usually
@@ -137,7 +141,23 @@ export default async ({
   // is there either way. `purpose` is what the code is for, which the mail
   // says: one of the purposes above, a sign-in when none is named. It comes
   // from the command that calls this one, never from a payload.
-  options: { events, upgrade, identity, purpose = "sign-in" } = {},
+  //
+  // `required` is the second proof to ask for once this challenge is
+  // answered, when the account asks for one: the answer then gives the
+  // session nothing. `method` is how this challenge is answered: `email`,
+  // with the code made and mailed here, or `password`, with the password of
+  // the account in `upgrade`, for which nothing is made, mailed or counted.
+  // `root` is the root to make it on, when the caller works one out: a
+  // challenge already there is not made again, and only its token is signed.
+  options: {
+    events,
+    upgrade,
+    identity,
+    purpose = "sign-in",
+    required,
+    method = "email",
+    root: given,
+  } = {},
   aggregateFn,
   logEventsFn,
   generateRootFn,
@@ -155,7 +175,65 @@ export default async ({
       "The session's network has to be a domain."
     );
 
-  await countRequest({
+  const made =
+    given && (await aggregateFn(given, { notFoundThrows: false }));
+
+  // Create the root for this challenge.
+  const root = given ?? generateRootFn();
+
+  // Where the issuer is to look for the challenge.
+  const response = {
+    receipt: {
+      challenge: {
+        root,
+        service: process.env.SERVICE,
+        network: process.env.NETWORK,
+      },
+    },
+  };
+
+  // Create a token that can only access the answer challenge command.
+  const tokens = async () => [
+    {
+      network,
+      type: "challenge",
+      value: await deps.createJwt({
+        options: {
+          issuer: `${process.env.DOMAIN}.${process.env.SERVICE}.${process.env.NETWORK}/issue`,
+          audience: process.env.NETWORK,
+          expiresIn: ONE_HOUR,
+        },
+        payload: {
+          context: {
+            ...context,
+            // Add a reference to this challenge to the context.
+            challenge: {
+              method,
+              root,
+              service: process.env.SERVICE,
+              network: process.env.NETWORK,
+            },
+          },
+        },
+        // The newest enabled version of the key, named in the token.
+        ...(await deps.signer({
+          ring: "jwt",
+          key: "challenge",
+          location: "global",
+          project: process.env.GCP_PROJECT,
+        })),
+      }),
+    },
+  ];
+
+  // The challenge is there already: its caller is handed a token for it
+  // again, and nothing is counted, made or mailed.
+  if (made) return { response, statusCode: 202, tokens: await tokens() };
+
+  const mailed = method == "email";
+
+  if (mailed)
+    await countRequest({
     email: identity
       ? `identity-${hex(identity)}`
       : `email-${hex(
@@ -171,39 +249,8 @@ export default async ({
     generateRootFn,
   });
 
-  // Create the root for this challenge.
-  const root = generateRootFn();
-
-  // Create a token that can only access the answer challenge command.
-  const token = await deps.createJwt({
-    options: {
-      issuer: `${process.env.DOMAIN}.${process.env.SERVICE}.${process.env.NETWORK}/issue`,
-      audience: process.env.NETWORK,
-      expiresIn: ONE_HOUR,
-    },
-    payload: {
-      context: {
-        ...context,
-        // Add a reference to this challenge to the context.
-        challenge: {
-          method: "email",
-          root,
-          service: process.env.SERVICE,
-          network: process.env.NETWORK,
-        },
-      },
-    },
-    // The newest enabled version of the key, named in the token.
-    ...(await deps.signer({
-      ring: "jwt",
-      key: "challenge",
-      location: "global",
-      project: process.env.GCP_PROJECT,
-    })),
-  });
-
   // Create a challenge code.
-  const code = deps.randomIntOfLength(CODE_LENGTH);
+  const code = mailed && deps.randomIntOfLength(CODE_LENGTH);
   const { subject, line } = mails[purpose]({ code, network });
 
   // The mail is not sent here. What to send is saved in the challenge, readable
@@ -214,8 +261,9 @@ export default async ({
   // A challenge with no email is mailed to nobody, and so nobody is sent its
   // code: it is counted, made, stored and answered as any other.
   const [hashedCode, delivery] = await Promise.all([
-    deps.hash(code.toString()),
-    payload.email &&
+    mailed && deps.hash(code.toString()),
+    mailed &&
+      payload.email &&
       deps.encrypt({
       message: JSON.stringify({
         from: "authenticator",
@@ -244,8 +292,10 @@ export default async ({
       {
         action: "issue",
         payload: {
-          code: hashedCode,
+          method,
+          ...(hashedCode && { code: hashedCode }),
           ...(delivery && { delivery }),
+          ...(required && { required }),
           ...(upgrade && { upgrade }),
           ...(claims && { claims }),
           issued: deps.stringDate(),
@@ -256,23 +306,8 @@ export default async ({
         root,
       },
     ],
-    response: {
-      // Send the info so the issuer knows where to look for the challenge.
-      receipt: {
-        challenge: {
-          root,
-          service: process.env.SERVICE,
-          network: process.env.NETWORK,
-        },
-      },
-    },
+    response,
     // Send the token to the requester so they can access the answer command.
-    tokens: [
-      {
-        network,
-        type: "challenge",
-        value: token,
-      },
-    ],
+    tokens: await tokens(),
   };
 };
