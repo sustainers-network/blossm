@@ -103,7 +103,12 @@ describe("Command handler unit tests", () => {
     const error = await thrownBy({
       aggregateFn: fake.resolves({
         lastEventNumber: 0,
-        state: { emailHmac: "some-hmac", emailEncrypted: "some-encrypted-email" },
+        state: {
+          emailHmac: "some-hmac",
+          emailEncrypted: "some-encrypted-email",
+          account: {},
+          principal: {},
+        },
       }),
       commandFn,
     });

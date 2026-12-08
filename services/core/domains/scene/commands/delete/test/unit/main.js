@@ -20,13 +20,18 @@ const principal = { root: "some-principal-root", service, network };
 const context = { principal };
 const scene = { root: "some-root", service, network };
 const group = { root: "some-group-root", service, network };
+// The hash a finished registration leaves on its scene.
+const source = "some-register-event-hash";
 
 // The scene and its group.
 const stores = ({ admins, deleted } = {}) =>
   fake(async (_root, { domain } = {}) =>
     domain == "group"
       ? admins && { state: { admins } }
-      : { state: { group, ...(deleted && { deleted }) }, lastEventNumber: 4 }
+      : {
+          state: { group, source, ...(deleted && { deleted }) },
+          lastEventNumber: 4,
+        }
   );
 const statusCode = async (admins) => {
   try {
@@ -167,22 +172,6 @@ describe("Command handler unit tests", () => {
     expect(written).to.have.lengthOf(3);
     expect(written[2].deleted).to.be.a("string");
   });
-  it("deletes a scene stored before registrations were finished in steps", async () => {
-    const logEventsFn = fake.resolves();
-    await main({
-      context,
-      payload: { scene },
-      aggregateFn: fake(async (_root, { domain } = {}) =>
-        domain == "group"
-          ? { state: { admins: [principal.root] } }
-          : { state: { group, founder: principal.root }, lastEventNumber: 0 }
-      ),
-      logEventsFn,
-    });
-    const [[written]] = logEventsFn.firstCall.args;
-    expect(written.action).to.equal("delete");
-    expect(written.correctNumber).to.equal(1);
-  });
   describe("when the scene's number is taken", () => {
     const stale = () =>
       Object.assign(new Error("Event number incorrect."), { statusCode: 412 });
@@ -195,7 +184,10 @@ describe("Command handler unit tests", () => {
         const { admins = [principal.root], deleted, lastEventNumber } = found[attempt];
         return domain == "group"
           ? { state: { admins } }
-          : { state: { group, ...(deleted && { deleted }) }, lastEventNumber };
+          : {
+              state: { group, source, ...(deleted && { deleted }) },
+              lastEventNumber,
+            };
       });
     };
     const lost = (found, logEventsFn = fake.rejects(stale())) =>

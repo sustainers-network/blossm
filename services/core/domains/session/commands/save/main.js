@@ -310,9 +310,7 @@ export default async ({
         domain: "account",
         queryPairs: [{ key: "emailHmac", value: hmacEmail }],
       });
-  // An account stored before it named itself has no `account`: what holds
-  // the address is then the account. `account.add-email` reads it the same.
-  const holder = held && (held.state.account?.root ?? held.root);
+  const holder = held && held.state.account.root;
   const account =
     held &&
     (holder == held.root

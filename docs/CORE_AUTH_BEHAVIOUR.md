@@ -1833,10 +1833,8 @@ the caller sees for such an error is unknown.
 - Input: `scene` (`root` a uuid, `service`, `network`).
 - Preconditions: the scene's registration is finished, or 409 with
   `reason: registering`, checked before the group is read: a scene that
-  names its founding `principal` and has no `complete` yet. A delete there
-  would take the number its `complete` is written at. A scene stored with
-  the older `founder` shape is not held back. A scene already deleted
-  answers 204.
+  has no `complete` yet. A delete there would take the number its
+  `complete` is written at. A scene already deleted answers 204.
 - Result: 202, answered only once the delete is written. From then every
   token for the scene is refused with 401 on strict routes. `terminate` and
   `change-scene` still work.
@@ -1973,7 +1971,7 @@ the caller sees for such an error is unknown.
   token.
 - Input: none. The node is the token's.
 - Preconditions: the node's registration is finished, or 409 with
-  `reason: registering`: a node with no scene yet. A verify there would take
+  `reason: registering`: a node with no `complete` yet. A verify there would take
   the number its `complete` is written at. The DNS of the node's network
   holds `_blossm.<network> TXT "blossm-node=<node root>"`, or 400 with the
   record that is needed. No DNS is asked when `NODE_ENV` is `local`.
@@ -2258,8 +2256,7 @@ the caller sees for such an error is unknown.
 - Procedure: `services/comms/domains/email/event_store`
 - Caller: `send-auth-code`, inside the deployment. On no gateway.
 - Input: action `complete`. State is `source`, the hash of the `issue` event
-  the mail was for, and `outcome`, `accepted` or `no-delivery`. Action `send-auth-code` is still taken and
-  changes nothing: no command writes it, and it stays for older events.
+  the mail was for, and `outcome`, `accepted` or `no-delivery`.
 - Result: the payload is merged over the state. The store keeps one
   `complete` per source event for the command.
 - Failure: a number already taken is 412. Nothing else reads this store.

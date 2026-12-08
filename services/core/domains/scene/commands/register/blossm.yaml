@@ -99,7 +99,7 @@ testing:
           domain: some-domain
           service: some-service
           network: some.network
-    # A scene has no roles of its own. One sent by an older caller is dropped.
+    # A scene has no roles of its own. One sent is dropped.
     - payload:
         role: some-role
         subject:

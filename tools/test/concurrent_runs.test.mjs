@@ -117,7 +117,11 @@ const verifiedNode = (r) =>
       action: "register",
       payload: { network: "some.node-network" },
     },
-    { root: node.root, action: "complete", payload: { scene: inNode.scene } },
+    {
+      root: node.root,
+      action: "complete",
+      payload: { source: "some-register-event-hash", scene: inNode.scene },
+    },
     { root: node.root, action: "verify", payload: { verified: "some-date" } },
   ]);
 
@@ -717,7 +721,11 @@ test("node.verify: two verifies at one moment write one, and the other is answer
       action: "register",
       payload: { network: "some.node-network" },
     },
-    { root: node.root, action: "complete", payload: { scene: inNode.scene } },
+    {
+      root: node.root,
+      action: "complete",
+      payload: { source: "some-register-event-hash", scene: inNode.scene },
+    },
   ]);
   r.store("system.node").before.transaction = rendezvous(2);
   const verify = () => r.request("verify.node.system", { context: inNode });
@@ -1693,48 +1701,6 @@ test("an email added to a username account signs a session in to that account, w
   done(await r.settled());
   assert.deepEqual(late.error.toJSON().info, { reason: "email-unavailable" });
   assert.deepEqual(accountEvents(r, "register"), []);
-});
-
-test("an email account stored before accounts named themselves, on a root not worked out from its address: a code signs in to it, and the address is no other account's to add or to register", async () => {
-  const r = await start();
-  await registered(r);
-  const old = { ...usernameAccount, root: "some-old-email-account-root" };
-  const oldPrincipal = { ...principal, root: "some-old-principal-root" };
-  await r.store("core.account").seed([
-    {
-      root: old.root,
-      action: "register",
-      payload: {
-        emailHmac: await keys.hmacCreate({ message: address }),
-        emailEncrypted: await keys.encrypt({ message: address }),
-        principal: oldPrincipal,
-      },
-    },
-  ]);
-  await r.store("core.principal").seed([
-    {
-      root: oldPrincipal.root,
-      action: "add-roles",
-      payload: { roles: [{ id: "AccountAdmin", subject: old }] },
-    },
-  ]);
-
-  const saved = await saveEmail(r);
-  assert.equal(saved.statusCode, 202);
-  const reply = await answerTo(r, saved);
-  done(await r.settled());
-
-  assert.equal(reply.statusCode, 202);
-  assert.deepEqual(reply.body.context.account, old);
-  assert.deepEqual(reply.body.context.principal, oldPrincipal);
-
-  // The index finds the old account before anything is carried for the
-  // root worked out from the address, so nothing is ever written there.
-  const asked = await addEmail(r, { ...mine, session: other });
-  assert.equal(asked.statusCode, 409);
-  assert.deepEqual(asked.error.toJSON().info, { reason: "email-unavailable" });
-  assert.deepEqual(accountEvents(r, "claim-email"), []);
-  assert.equal(accountEvents(r, "register").length, 1);
 });
 
 test("account.add-email: an account that asks about addresses is answered five times in fifteen minutes, sent at one moment or not, and then refused the same whatever the address", async () => {

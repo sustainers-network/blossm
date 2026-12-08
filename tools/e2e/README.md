@@ -57,11 +57,6 @@ finds each account's password where it was left. A run with no `--email`
 keeps its actors in `~/.blossm-e2e/<network>/` itself, and `--fresh` forgets
 only the actors of the address it is run with.
 
-Actors saved before this are in `~/.blossm-e2e/<network>/` itself. A run with
-`--email` no longer reads them. To keep an account's password, move its file
-into the directory that a run with that account's address names in its first
-line.
-
 The accounts, sessions, nodes and keys a run makes stay in the network. Each
 run adds one session per actor that starts one, and one key that it revokes.
 `10_username` also adds one account under a new random username each run: a

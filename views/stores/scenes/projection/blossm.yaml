@@ -36,7 +36,10 @@ testing:
               root: some-group-root
               service: core
               network: local.network
-            founder: some-principal-root
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
           result:
             id: some-scene-root
             update:
@@ -81,7 +84,10 @@ testing:
           root: some-group-root
           service: some-group-service
           network: some-group-network
-        founder: some-principal-root
+        principal:
+          root: some-principal-root
+          service: core
+          network: local.network
       groupsAdded:
         - root: some-group-root
           service: some-group-service

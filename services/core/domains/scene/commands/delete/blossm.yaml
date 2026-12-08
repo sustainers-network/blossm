@@ -101,6 +101,13 @@ testing:
               root: some-group-root
               service: core
               network: local.network
+        # Its registration's completion.
+        - domain: scene
+          service: core
+          root: cb00ed30-b743-4fda-a8a1-c27544374f2e
+          action: complete
+          payload:
+            source: some-register-event-hash
       context:
         principal:
           root: some-principal-root
@@ -115,8 +122,8 @@ testing:
     # A scene that `scene.register` has written and not yet finished: 409, and
     # nothing is written. Its completion is numbered right after its `register`.
     - pre:
-        # A scene in the group the principal administers, registered with its
-        # founder and no `complete` yet.
+        # A scene in the group the principal administers, registered and with
+        # no `complete` yet.
         - domain: scene
           service: core
           root: fb00ed30-b743-4fda-a8a1-c27544374f2e
@@ -173,6 +180,13 @@ testing:
               root: some-random-group-root
               service: core
               network: local.network
+        # Its registration's completion.
+        - domain: scene
+          service: core
+          root: db00ed30-b743-4fda-a8a1-c27544374f2e
+          action: complete
+          payload:
+            source: some-register-event-hash
       context:
         principal:
           root: some-principal-root
@@ -196,6 +210,13 @@ testing:
               root: some-member-group-root
               service: core
               network: local.network
+        # Its registration's completion.
+        - domain: scene
+          service: core
+          root: eb00ed30-b743-4fda-a8a1-c27544374f2e
+          action: complete
+          payload:
+            source: some-register-event-hash
       context:
         principal:
           root: some-principal-root

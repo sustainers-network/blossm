@@ -119,6 +119,17 @@ testing:
           action: register
           payload:
             network: some.node-network
+        # Its registration's completion.
+        - domain: node
+          service: system
+          root: some-node-root
+          action: complete
+          payload:
+            source: some-register-event-hash
+            scene:
+              root: some-scene-root
+              service: core
+              network: local.network
         # Its verification.
         - domain: node
           service: system

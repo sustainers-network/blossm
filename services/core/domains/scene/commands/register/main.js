@@ -200,7 +200,7 @@ export default async ({
   // refused.
   const pickUp = ({ state: { principal, initiator: registeredBy } }) => {
     if (
-      !(context.principal && context.principal.root == principal?.root) &&
+      !(context.principal && context.principal.root == principal.root) &&
       !(initiator && initiator == registeredBy)
     )
       throw deps.conflictError.message("This subject already has a scene.");

@@ -38,12 +38,13 @@ testing:
           action: register
           payload:
             network: some.node-network
-        # Its registration finished, which gives it its scene.
+        # Its registration finished.
         - domain: node
           service: system
           root: some-node-root
           action: complete
           payload:
+            source: some-register-event-hash
             scene:
               root: some-scene-root
               service: core

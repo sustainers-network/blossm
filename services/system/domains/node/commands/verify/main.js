@@ -23,10 +23,9 @@ export default async ({ context, aggregateFn, logEventsFn }) => {
 
     // A node that `node.register` has written and not yet finished can't be
     // verified: its `complete` is numbered right after its `register`, and a
-    // verify in between would take that number for good. `complete` is what
-    // gives a node its scene. The registration finishes within moments, and the
-    // verify can then be sent again.
-    if (!nodeAggregate.state.scene)
+    // verify in between would take that number for good. The registration
+    // finishes within moments, and the verify can then be sent again.
+    if (!nodeAggregate.state.source)
       throw deps.conflictError.message(
         "This node is still being registered. Try again in a moment.",
         {

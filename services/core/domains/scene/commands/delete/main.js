@@ -19,7 +19,7 @@ export default async ({ payload, context, aggregateFn, logEventsFn }) => {
     // deleted: its `complete` is numbered right after its `register`, and a
     // delete in between would take that number for good. The registration
     // finishes within moments, and the delete can then be sent again.
-    if (sceneAggregate.state.principal && !sceneAggregate.state.source)
+    if (!sceneAggregate.state.source)
       throw deps.conflictError.message(
         "This scene is still being registered. Try again in a moment.",
         {
