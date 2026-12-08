@@ -8,12 +8,19 @@ contexts:
 
 # The fields a payload may hold and the type of each. The command refuses a
 # payload that breaks this (409) before its handler runs. `optional` lets a
-# field be left out.
+# field be left out. Each is optional here because there are two ways to save
+# a session, and the handler refuses (400) anything but exactly one of them:
+# an email alone, or a username with its password.
 payload:
-  # The email to save the session to.
-  email: email
-  # The optional password to save the session with.
-  # If specified, it'll be required when trying to challenge the account from here on out.
+  # The email to save the session to, proved by a code mailed to it.
+  email:
+    type: email
+    optional: true
+  # The username to save the session to.
+  username:
+    type: string
+    optional: true
+  # The username's password. Never sent with an email.
   password:
     type: string
     optional: true
@@ -21,7 +28,6 @@ payload:
 dependencies:
   "@blossm/array-difference": "*"
   "@blossm/email-validator": "*"
-  "@blossm/crypt": "*"
   "@blossm/errors": "*"
   "@blossm/gcp-kms": "*"
   "@blossm/hmac": "*"
@@ -40,34 +46,39 @@ testing:
   validate:
     # Each of these must pass validation.
     ok:
-      # An email with no password.
+      # An email alone.
       - email: some@email.com
-        # password: some-password
+      # A username and a password.
+      - username: some-username
+        password: some-password
     # Each of these is laid over the first good payload and must then fail
     # validation with 409. The first is also posted to the running command,
     # which must answer 409.
     bad:
       # An email that is not an email address.
       - email: bad
-      # - password: 1
+      # A username that is a number.
+      - username: 3
+      # A password that is a number.
+      - password: 3
 
   # Each `payload`, with a made-up extra field added, goes through normalize.js
   # and must come out as `normalized`.
   normalize:
-    # The email is lowercased, and no password is added when none is sent.
+    # The email is lowercased, and nothing is added that was not sent.
     - payload:
         email: Some@email.com
       normalized:
         email: some@email.com
-    # The password is kept as it is and a field that is not in `payload` is
-    # dropped.
+    # The username is lowercased, the password is kept as it is, and a field
+    # that is not in `payload` is dropped.
     - payload:
-        email: Some@email.com
-        password: some-password
+        username: Some-UserName
+        password: Some-Password
         something: something
       normalized:
-        email: some@email.com
-        password: some-password
+        username: some-username
+        password: Some-Password
 
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
@@ -88,50 +99,40 @@ testing:
       name: issue
       procedure: command
       service: core
+    # The real challenge password command, called to do all of a sign-in with
+    # a username and a password.
+    - domain: challenge
+      name: password
+      procedure: command
+      service: core
 
   # Posts the build sends to the running command, in order and against the same
   # stores. `pre` first writes the listed events to their stores. A context
   # named under `contexts` is sent with a placeholder unless the step gives it.
   # A `pre` value that starts with `#` is stored as the hash of the rest, and
   # one with `type: hmac` as the HMAC of its `message` under the named secret.
-  # `tokens` is held against the body's `_tokens` as `response` is against the
-  # body. `code` is the status expected. A `response` must be held in the body;
+  # `claims` are sent as the claims of the caller's token. `tokens` is held
+  # against the body's `_tokens` as `response` is against the body. `code` is the status expected. A `response` must be held in the body;
   # a key with no value only has to be there.
   steps:
-    # 0. Should return 400 if the password is wrong. The challenge issue command checks it.
-    - pre:
-        # Make sure there is an account registered.
-        - domain: account
-          service: core
-          root: some-account-root
-          action: register
-          payload:
-            emailHmac: 
-              type: hmac 
-              secretKey: email-hmac-key
-              message: some@accountemail.com
-            password: "#some-password"
-            principal:
-              root: some-sub
-              service: some-service
-              network: some.network
-        # A registered account's principal always exists: registering gives
-        # it its first role.
-        - domain: principal
-          service: core
-          root: some-sub
-          action: add-roles
-          payload:
-            roles:
-              - id: some-random-role
-                subject:
-                  root: some-random-root
-                  domain: some-random-domain
-                  service: some-random-service
-      # Send the wrong password for the account's email.
-      payload:
+    # 0. An email sent with a password is neither way of saving: 400.
+    - payload:
         email: some@accountemail.com
-        password: some-bogus
+        password: some-password
+      code: 400
+
+    # A username sent with no password: 400.
+    - payload:
+        username: some-username
+      code: 400
+
+    # A password alone: 400.
+    - payload:
+        password: some-password
+      code: 400
+
+    # Nothing at all: 400.
+    - payload: {}
       code: 400
 
     # 1. Should return an empty response if saving isn't necessary.
@@ -146,15 +147,13 @@ testing:
               type: hmac 
               secretKey: email-hmac-key
               message: some-other@accountemail.com
-            password: "#some-other-password"
             principal:
               root: some-principal-root
               service: some-service
               network: some.network
-      # Send the correct email and password for the account.
+      # Send the account's email.
       payload:
         email: some-other@accountemail.com
-        password: "some-other-password"
       context:
         # Send from the principal that is already associated with the account.
         principal:
@@ -163,7 +162,7 @@ testing:
           network: some.network
       code: 204
 
-    # 2. Returns successfully if saving a new account, without a password.
+    # 2. Returns successfully if saving a new account.
     - pre:
         # Make sure there is principal stored, cant have a subject.
         - domain: principal 
@@ -188,54 +187,9 @@ testing:
       code: 202
       response:
         receipt:
-          # There should be a new challenge
+          # There should be a new challenge, and that is all: an address
+          # with an account is answered the same.
           challenge:
-            root:
-            service:
-            network:
-          # There should be a new account
-          account:
-            root:
-            service:
-            network:
-      # A challenge token should be returned.
-      tokens:
-        - network:
-          type: challenge
-          value:
-
-    # 3. Returns successfully if saving a new account, with a password.
-    - pre:
-        # Make sure there is principal stored, cant have a subject.
-        - domain: principal 
-          service: core
-          root: some-brand-new-principal-root
-          action: add-roles
-          payload:
-            roles:
-              - id: some-random-role
-                subject:
-                  root: some-random-root
-                  domain: some-random-domain
-                  service: some-random-service
-      payload:
-        email: brand-new@email.com
-        password: "a-password"
-      context:
-        principal:
-          root: some-brand-new-principal-root
-          service: core
-          network: some.network
-      code: 202
-      response:
-        receipt:
-          # There should be a new challenge
-          challenge:
-            root:
-            service:
-            network:
-          # There should be a new account
-          account:
             root:
             service:
             network:
@@ -260,7 +214,6 @@ testing:
               network: some-subject-network
       payload:
         email: brand-new@email.com
-        password: "a-password"
       context:
         # Make the request from a principal that is already associated with another account.
         principal:
@@ -334,15 +287,13 @@ testing:
               type: hmac 
               secretKey: email-hmac-key
               message: yet-another@accountemail.com
-            password: "#yet-another-password"
             principal:
               root: some-principal-root
               service: some-service
               network: some.network
-      # Send the email and password for the account.
+      # Send the account's email.
       payload:
         email: yet-another@accountemail.com
-        password: "yet-another-password"
       # Make the call from the principal not associated with the account.
       context:
         principal:
@@ -386,15 +337,13 @@ testing:
               type: hmac 
               secretKey: email-hmac-key
               message: yet-another@account-id1.com
-            password: "#a-great-password"
             principal:
               root: some-principal-root_1
               service: core
               network: local.network
-      # Send the email and password for the account.
+      # Send the account's email.
       payload:
         email: yet-another@account-id1.com
-        password: a-great-password
       
       # Make the request from the other principal associated with another account.
       context:
@@ -402,6 +351,87 @@ testing:
           root: some-other-principal-root_1
           service: core
           network: local.network
+      code: 400
+
+    # A username and its right password: 202, with a receipt naming the
+    # account, the session's new context and an access token. No challenge:
+    # the password is the proof. The account's root is the one
+    # `account.register` works out from the username.
+    - pre:
+        # The session that signs in.
+        - domain: session
+          service: core
+          root: some-signing-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+        # The account of `some-username`, whose password is some-password.
+        - domain: account
+          service: core
+          root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+          action: register-username
+          payload:
+            username: some-username
+            password: "#some-password"
+            account:
+              root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+              service: core
+              network: local.network
+            principal:
+              root: some-username-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+        # Its setup, finished.
+        - domain: account
+          service: core
+          root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+          action: complete
+          payload:
+            source: some-register-event-hash
+            outcome: registered
+      payload:
+        username: Some-Username
+        password: some-password
+      context:
+        network: some.network
+        session:
+          root: some-signing-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
+      response:
+        receipt:
+          account:
+            root: 898cb85a-2ec5-4b46-9ed2-969b1d4a58c1
+            service: core
+            network: local.network
+        context:
+      tokens:
+        - network:
+          type: access
+          value:
+      code: 202
+
+    # A wrong password for that username, from another session: 400, as the
+    # password command answers it.
+    - payload:
+        username: some-username
+        password: some-wrong-password
+      context:
+        network: some.network
+        session:
+          root: some-other-signing-session-root
+          service: some-session-service
+          network: some.session-network
+      claims:
+        iss: some-iss
+        aud: some-aud
+        exp: 9999-12-31T00:00:00.000Z
       code: 400
 
 #don't change

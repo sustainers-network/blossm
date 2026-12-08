@@ -90,9 +90,6 @@ const getEventsForAccountRegistering = async ({
   // Generate a new account root.
   const accountRoot = generateRootFn();
 
-  // Hash the email and password if it exists.
-  const hashedPassword = payload.password && (await deps.hash(payload.password));
-
   // If there is a context principal, use it. Else, create a new principal.
   const principal = context.principal
     ? context.principal
@@ -122,7 +119,6 @@ const getEventsForAccountRegistering = async ({
         service: process.env.SERVICE,
         root: accountRoot,
         payload: {
-          ...(hashedPassword && { password: hashedPassword }),
           emailHmac: hmacEmail,
           emailEncrypted,
           principal,
@@ -164,13 +160,6 @@ const getEventsForAccountRegistering = async ({
       }
     ],
     principal,
-    receipt: {
-      account: {
-        root: accountRoot,
-        service: process.env.SERVICE,
-        network: process.env.NETWORK,
-      },
-    },
   };
 };
 
@@ -182,7 +171,33 @@ export default async ({
   queryAggregatesFn,
   generateRootFn,
 }) => {
-  
+  // A session is saved one of two ways: to an email, proved by a code mailed
+  // to it, or to a username, proved by its password. Anything else is neither.
+  const { email, username, password } = payload;
+  if (email ? username || password : !username || !password)
+    throw deps.badRequestError.message(
+      "Send an email, or a username and its password.",
+      { info: { reason: "sign-in-form" } }
+    );
+
+  // The command that owns passwords does all of a password sign-in, and what
+  // it answers is passed on as it is. The caller's address goes with the call.
+  if (username) {
+    const {
+      body: { _tokens, receipt, context: signedIn },
+      statusCode,
+    } = await commandFn({
+      name: "password",
+      domain: "challenge",
+      payload: { username, password },
+    });
+    return {
+      response: { receipt, context: signedIn },
+      statusCode,
+      tokens: _tokens,
+    };
+  }
+
   // Get the encrypted hmac of the email.  
   const hmacEmail = await deps.hmacCreate({
     secret: await deps.secret("email-hmac-key"),
@@ -197,9 +212,6 @@ export default async ({
       value: hmacEmail,
     }],
   });
-
-  // The account's password is checked by the challenge issue command below,
-  // which counts each check against the email.
 
   // Don't log an event or issue a challange if
   // the context already has the account's principal.
@@ -234,12 +246,7 @@ export default async ({
   // If an account is found, merge the roles given to the principal already in the context
   // to the account's principal.
   // If not found, register a new account and set the principal to be the principal in the context.
-  const {
-    events,
-    principal,
-    accountRoot,
-    receipt: { account: receiptAccount } = {},
-  } = account
+  const { events, principal, accountRoot } = account
     ? await getEventsForPermissionsMerge({
         principal: account.state.principal,
         accountRoot: account.root,
@@ -263,10 +270,7 @@ export default async ({
   } = await commandFn({
     name: "issue",
     domain: "challenge",
-    payload: {
-      email: payload.email,
-      ...(payload.password && { password: payload.password }),
-    },
+    payload: { email },
     options: {
       events,
       upgrade: {
@@ -284,13 +288,10 @@ export default async ({
     },
   });
 
+  // The same answer whether or not the address had an account: nothing is
+  // said about an address before its code is answered.
   return {
-    response: {
-      receipt: {
-        challenge,
-        ...(receiptAccount && { account: receiptAccount }),
-      },
-    },
+    response: { receipt: { challenge } },
     statusCode,
     tokens: _tokens,
   };

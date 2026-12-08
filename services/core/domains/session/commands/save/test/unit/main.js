@@ -17,9 +17,7 @@ const email = "some-email";
 const emailEncrypted = "some-encrypted-email";
 const hmacEmail = "some-hmac-email";
 const hmacSecret = "some-hmac-secret";
-const password = "some-password";
-const hashedPassword = "some-hashed-password";
-const payload = { email, password };
+const payload = { email };
 const challenge = "some-challenge";
 const _tokens = "some-tokens";
 const contextPrincipalRoot = "some-context-principal-root";
@@ -216,7 +214,7 @@ describe("Command handler unit tests", () => {
     expect(commandFnFake.getCall(0)).to.have.been.calledWith({
       name: "issue",
       domain: "challenge",
-      payload: { email, password },
+      payload: { email },
       options: {
         upgrade: {
           account: {
@@ -313,7 +311,7 @@ describe("Command handler unit tests", () => {
     expect(commandFnFake).to.have.been.calledWith({
       name: "issue",
       domain: "challenge",
-      payload: { email, password },
+      payload: { email },
       options: {
         upgrade: {
           account: {
@@ -398,7 +396,7 @@ describe("Command handler unit tests", () => {
     expect(commandFnFake).to.have.been.calledWith({
       name: "issue",
       domain: "challenge",
-      payload: { email, password },
+      payload: { email },
 
       options: {
         upgrade: {
@@ -581,9 +579,6 @@ describe("Command handler unit tests", () => {
       .onSecondCall()
       .returns(principalRoot);
 
-    const hashFake = fake.resolves(hashedPassword);
-    replace(deps, "hash", hashFake);
-
     const secretFake = fake.returns(hmacSecret);
     replace(deps, "secret", secretFake);
 
@@ -612,11 +607,6 @@ describe("Command handler unit tests", () => {
       response: {
         receipt: {
           challenge,
-          account: {
-            root: accountRoot,
-            service,
-            network,
-          },
         },
       },
       tokens: _tokens,
@@ -634,7 +624,6 @@ describe("Command handler unit tests", () => {
         value: hmacEmail,
       }],
     });
-    expect(hashFake).to.have.been.calledWith(password);
     expect(encryptFake).to.have.been.calledWith({
       message: email,
       key: "address",
@@ -646,7 +635,7 @@ describe("Command handler unit tests", () => {
     expect(commandFnFake).to.have.been.calledWith({
       name: "issue",
       domain: "challenge",
-      payload: { email, password },
+      payload: { email },
       options: {
         upgrade: {
           account: {
@@ -667,7 +656,6 @@ describe("Command handler unit tests", () => {
             service,
             root: accountRoot,
             payload: {
-              password: hashedPassword,
               emailHmac: hmacEmail,
               emailEncrypted,
               principal: { root: principalRoot, service, network },
@@ -721,9 +709,6 @@ describe("Command handler unit tests", () => {
       .onFirstCall()
       .returns(sessionPrincipalAggregate);
 
-    const hashFake = fake.resolves(hashedPassword);
-    replace(deps, "hash", hashFake);
-
     const secretFake = fake.returns(hmacSecret);
     replace(deps, "secret", secretFake);
 
@@ -752,11 +737,6 @@ describe("Command handler unit tests", () => {
       response: {
         receipt: {
           challenge,
-          account: {
-            root: accountRoot,
-            service: process.env.SERVICE,
-            network: process.env.NETWORK,
-          },
         },
       },
       tokens: _tokens,
@@ -779,7 +759,6 @@ describe("Command handler unit tests", () => {
       service: contextPrincipalService,
       network: contextPrincipalNetwork,
     });
-    expect(hashFake).to.have.been.calledWith(password);
     expect(secretFake).to.have.been.calledWith("email-hmac-key");
     expect(hmacCreateFake).to.have.been.calledWith({
       secret: hmacSecret,
@@ -796,7 +775,7 @@ describe("Command handler unit tests", () => {
     expect(commandFnFake).to.have.been.calledWith({
       name: "issue",
       domain: "challenge",
-      payload: { email, password },
+      payload: { email },
       options: {
         upgrade: {
           account: {
@@ -812,7 +791,6 @@ describe("Command handler unit tests", () => {
             service,
             root: accountRoot,
             payload: {
-              password: hashedPassword,
               emailHmac: hmacEmail,
               emailEncrypted,
               principal: {
@@ -858,36 +836,6 @@ describe("Command handler unit tests", () => {
         ],
       },
     });
-  });
-  it("should not issue a challenge if password hashing fails", async () => {
-    const hashError = new Error("Password hashing failed.");
-    const hashResult = Promise.reject(hashError);
-    // Observe the rejection while checking whether main propagates it.
-    hashResult.catch(() => {});
-    replace(deps, "hash", fake.returns(hashResult));
-    replace(deps, "secret", fake.returns(hmacSecret));
-    replace(deps, "hmacCreate", fake.returns(hmacEmail));
-    replace(deps, "encrypt", fake.returns(emailEncrypted));
-    const commandFn = fake.returns({
-      body: { _tokens, receipt: { challenge } },
-      statusCode,
-    });
-
-    let caught;
-    try {
-      await main({
-        payload,
-        context: {},
-        commandFn,
-        queryAggregatesFn: fake.returns([]),
-        generateRootFn: fake.returns(accountRoot),
-      });
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).to.equal(hashError);
-    expect(commandFn).not.to.have.been.called;
   });
   it("should return nothing if context principal is the account's principal", async () => {
     const queryAggregatesFnFake = fake.returns([
@@ -986,38 +934,79 @@ describe("Command handler unit tests", () => {
       expect(e.message).to.equal(errorMessage);
     }
   });
-  it("should leave the password check to the issue command", async () => {
-    const queryAggregatesFnFake = stub()
-      .onCall(0)
-      .returns([account])
-      .onCall(1)
-      .returns([sessionPrincipalGroupAggregate]);
-    const aggregateFake = stub()
-      .onFirstCall()
-      .returns(sessionPrincipalAggregate)
-      .onSecondCall()
-      .returns(principalAggregate);
-    const wrongPassword = new Error("This password is incorrect.");
-    const commandFnFake = fake.rejects(wrongPassword);
-    replace(deps, "secret", fake.returns(hmacSecret));
-    replace(deps, "hmacCreate", fake.returns(hmacEmail));
-
-    try {
-      await main({
-        payload,
-        context,
-        commandFn: commandFnFake,
-        aggregateFn: aggregateFake,
-        queryAggregatesFn: queryAggregatesFnFake,
+  describe("the two ways to save a session", () => {
+    const username = "some-username";
+    const refused = async (sent) => {
+      const commandFn = fake();
+      const queryAggregatesFn = fake();
+      let error;
+      try {
+        await main({ payload: sent, context, commandFn, queryAggregatesFn });
+      } catch (e) {
+        error = e;
+      }
+      expect(commandFn).to.not.have.been.called;
+      expect(queryAggregatesFn).to.not.have.been.called;
+      return error;
+    };
+    for (const [name, sent] of Object.entries({
+      "an email with a password": { email, password: "some-password" },
+      "an email with a username": { email, username },
+      "an email with both": { email, username, password: "some-password" },
+      "a username alone": { username },
+      "a password alone": { password: "some-password" },
+      nothing: {},
+    }))
+      it(`refuses ${name} with 400, before anything is read or called`, async () => {
+        const error = await refused(sent);
+        expect(error.statusCode).to.equal(400);
+        expect(error.info()).to.deep.equal({ reason: "sign-in-form" });
+        expect(JSON.stringify(error)).to.not.include("some-password");
       });
-      expect.fail("should have thrown");
-    } catch (e) {
-      expect(e).to.equal(wrongPassword);
-    }
-    expect(commandFnFake.firstCall.args[0]).to.deep.include({
-      name: "issue",
-      domain: "challenge",
-      payload: { email: payload.email, password: payload.password },
+
+    it("hands a username and password to the password command and passes its answer on", async () => {
+      const signedIn = { some: "context" };
+      const receipt = { account: { root: accountRoot } };
+      const commandFn = fake.resolves({
+        body: { _tokens, receipt, context: signedIn, _revoke: undefined },
+        statusCode: 202,
+      });
+      const queryAggregatesFn = fake();
+
+      const result = await main({
+        payload: { username, password: "some-password" },
+        context,
+        commandFn,
+        queryAggregatesFn,
+      });
+
+      expect(commandFn).to.have.been.calledOnceWith({
+        name: "password",
+        domain: "challenge",
+        payload: { username, password: "some-password" },
+      });
+      expect(result).to.deep.equal({
+        response: { receipt, context: signedIn },
+        statusCode: 202,
+        tokens: _tokens,
+      });
+      // No email is looked for and no code is issued.
+      expect(queryAggregatesFn).to.not.have.been.called;
+    });
+
+    it("passes the password command's refusal on as it is", async () => {
+      const wrong = new Error("This username or password is wrong.");
+      let error;
+      try {
+        await main({
+          payload: { username, password: "some-wrong-password" },
+          context,
+          commandFn: fake.rejects(wrong),
+        });
+      } catch (e) {
+        error = e;
+      }
+      expect(error).to.equal(wrong);
     });
   });
 });
