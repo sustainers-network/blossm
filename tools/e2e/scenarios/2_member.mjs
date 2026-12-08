@@ -1,10 +1,11 @@
-// Someone with an account: signing in, what they hold, and their password.
+// Someone with an account by email: signing in, what they hold, and that a
+// password is no part of it.
 import { randomBytes } from "node:crypto";
 
 import { save, signedIn, start } from "../sign_in.mjs";
 
 export default async (world) => {
-  const { actor, step, expect, check, ask, emailFor, wait } = world;
+  const { actor, step, expect, check, ask, emailFor } = world;
   const alice = actor("alice");
 
   if (await signedIn(alice)) {
@@ -85,36 +86,27 @@ export default async (world) => {
     check(Array.isArray(groups), `groups is ${JSON.stringify(groups)}`);
   });
 
-  await step("sets a password once, and only once", async () => {
-    if (!alice.state.notes.password) {
-      const password = randomBytes(18).toString("base64url");
-      expect(
-        await alice.command("account.core", "set-password", { password }),
-        200,
-        202,
-        204
-      );
-      alice.state.notes.password = password;
-      alice.save();
-    }
+  await step("cannot send a password with the email", async () => {
+    const asker = actor("alice-asking-again");
+    await start(world, asker);
+    const { info } = expect(
+      await asker.command("session.core", "save", {
+        email: emailFor("alice"),
+        password: randomBytes(18).toString("base64url"),
+      }),
+      400
+    );
+    check(info.reason == "sign-in-form", `reason is ${info.reason}`);
+    check(!asker.token("challenge"), "a challenge was issued anyway");
+  });
+
+  await step("has no password to set: the account has no username", async () => {
     const { info } = expect(
       await alice.command("account.core", "set-password", {
         password: randomBytes(18).toString("base64url"),
       }),
       400
     );
-    check(info.reason == "password_already_set", `reason is ${info.reason}`);
-  });
-
-  await step("cannot be signed in to without that password", async () => {
-    const stranger = actor("alice-without-password");
-    await start(world, stranger);
-    const refused = await stranger.command("session.core", "save", {
-      email: emailFor("alice"),
-    });
-    if (refused.body?.info?.reason == "requests")
-      wait("the sign-in limit for this address to reset, about 15 minutes");
-    expect(refused, 400);
-    check(!stranger.token("challenge"), "a challenge was issued anyway");
+    check(info.reason == "no-username", `reason is ${info.reason}`);
   });
 };

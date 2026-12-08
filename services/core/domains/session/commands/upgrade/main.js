@@ -30,9 +30,27 @@ export default async ({ payload, context, aggregateFn, logEventsFn }) => {
     )
       break;
 
+    // A session that has an account keeps it. This is the one place a
+    // session is given an account, so it is the one place that says so: a
+    // sign-in with an email, with a password and a registration all end
+    // here. Decided from the stored session and never from a token, and
+    // decided again each time the session is read. It comes before the
+    // check below, so that a refusal stays the same once the session ends.
+    if (
+      payload.account &&
+      state.account &&
+      !deps.isDeepStrictEqual(payload.account, state.account)
+    )
+      throw deps.conflictError.message("This session already has an account.", {
+        info: { reason: "session-has-account" },
+      });
+
     // Make sure the session isn't terminated.
     if (state.terminated)
-      throw deps.badRequestError.message("This session is terminated.");
+      throw deps.badRequestError.message("This session is terminated.", {
+        // What a caller tells this refusal by.
+        info: { reason: "session-terminated" },
+      });
 
     try {
       await logEventsFn([

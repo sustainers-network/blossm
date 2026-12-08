@@ -10,7 +10,7 @@ contexts:
 # The fields a payload may hold and the type of each. The command refuses a
 # payload that breaks this (409) before its handler runs.
 payload:
-  # The new password to set
+  # The password to have from now on.
   password: string
 
 dependencies:
@@ -50,26 +50,90 @@ testing:
       service: core
 
   # Posts the build sends to the running command, in order and against the same
-  # stores. `pre` first writes the listed events to their stores. `code` is the
+  # stores. `pre` first writes the listed events to their stores. A `pre` value
+  # that starts with `#` is stored as the hash of the rest. `code` is the
   # status expected. A `response` must be held in the body; a key with no value
   # only has to be there.
   steps:
-    # Should return 400 if account already has a password
+    # An account that signs in with an email has no username: 400.
     - pre:
-        # An account that has a password.
+        # An account registered to an email.
         - domain: account
           service: core
-          root: some-account-root
+          root: some-email-account-root
           action: register
           payload:
-            email: some@email.com
-            password: existing-password
+            emailHmac: some-email-hmac
             principal:
               root: some-principal
               service: some-service
               network: some.network
       payload:
-        password: new-password
+        password: some-new-password
+      context:
+        account:
+          root: some-email-account-root
+          service: some-service
+          network: some.network
+      code: 400
+
+    # A username account whose setup has not finished: 409.
+    - pre:
+        # The account's first event, with no `complete` after it.
+        - domain: account
+          service: core
+          root: some-unfinished-account-root
+          action: register-username
+          payload:
+            username: some-unfinished-username
+            password: "#some-old-password"
+            account:
+              root: some-unfinished-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+      payload:
+        password: some-new-password
+      context:
+        account:
+          root: some-unfinished-account-root
+          service: some-service
+          network: some.network
+      code: 409
+
+    # A password of nine characters, for a username account: 400.
+    - pre:
+        # A username account.
+        - domain: account
+          service: core
+          root: some-account-root
+          action: register-username
+          payload:
+            username: some-username
+            password: "#some-old-password"
+            account:
+              root: some-account-root
+              service: core
+              network: local.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            initiator: some-session-hash
+        # Its setup, finished.
+        - domain: account
+          service: core
+          root: some-account-root
+          action: complete
+          payload:
+            source: some-register-event-hash
+            outcome: registered
+      payload:
+        password: "123456789"
       context:
         account:
           root: some-account-root
@@ -77,80 +141,44 @@ testing:
           network: some.network
       code: 400
 
-    # Should return 400 for a password shorter than 8 bytes, on an account with none
-    - pre:
-        # An account registered with no password.
-        - domain: account
-          service: core
-          root: some-passwordless-account-root
-          action: register
-          payload:
-            email: some-other@email.com
-            principal:
-              root: some-other-principal
-              service: some-service
-              network: some.network
-      payload:
-        password: short
-      context:
-        account:
-          root: some-passwordless-account-root
-          service: some-service
-          network: some.network
-      code: 400
-
-    # Should return 400 for a password longer than 72 bytes, on an account with none
-    - pre:
-        # The same passwordless account, registered again.
-        - domain: account
-          service: core
-          root: some-passwordless-account-root
-          action: register
-          payload:
-            email: some-other@email.com
-            principal:
-              root: some-other-principal
-              service: some-service
-              network: some.network
-      payload:
+    # A password longer than 72 bytes, for the same account: 400.
+    - payload:
         password: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       context:
         account:
-          root: some-passwordless-account-root
+          root: some-account-root
           service: some-service
           network: some.network
       code: 400
 
-    # Should return successfully if account doesn't have a password. The steps
-    # share one store, so this uses the account that still has none.
-    - pre:
-        # The same passwordless account, registered again.
-        - domain: account
-          service: core
-          root: some-passwordless-account-root
-          action: register
-          payload:
-            email: some-other@email.com
-            principal:
-              root: some-other-principal
-              service: some-service
-              network: some.network
-      payload:
-        password: new-password
+    # A new password for the same account, which has one already: 202. The
+    # receipt names the account in this service, on the network the build
+    # runs under.
+    - payload:
+        password: some-new-password
       context:
         account:
-          root: some-passwordless-account-root
+          root: some-account-root
           service: some-service
           network: some.network
       code: 202
-      # The receipt names the account in this service, on the network the
-      # build runs under. A key with no value only has to be present.
       response:
         receipt:
           account:
-            root: some-passwordless-account-root
+            root: some-account-root
             service: core
             network:
+
+    # And another after it: 202 again. A password is replaced as often as
+    # asked.
+    - payload:
+        password: some-newer-password
+      context:
+        account:
+          root: some-account-root
+          service: some-service
+          network: some.network
+      code: 202
 
 #don't change
 procedure: command 

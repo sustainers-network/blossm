@@ -10,14 +10,19 @@ isPublic: false
 actions:
   - issue
   - answer
-  # Written once everything an accepted answer sets off is written: the events
-  # the challenge carried and the session's upgrade. `challenge.answer` signs a
-  # token only after it.
+  # A password found right for a session, on a root worked out from that
+  # session. `challenge.password` writes it before the session is given the
+  # account.
+  - authenticate
+  # Written once everything an accepted answer or password sets off is
+  # written: the events the challenge carried and the session's upgrade.
+  # `challenge.answer` and `challenge.password` sign a token only after it.
   - complete
   - fail
-  # A try at picking up an accepted answer. `challenge.answer` writes one
-  # before it compares the code again, and stops at five.
+  # A try at picking up an accepted answer or password. The command writes
+  # one before it compares the code or password again, and stops at five.
   - pickup
+  # A count of codes asked for, or of passwords tried, see handlers.js.
   - request
 
 # The fields a state can hold and the type of each. The store refuses an event
@@ -33,9 +38,16 @@ schema:
   # The number of the `answer` event on its challenge, kept so that a repeated
   # answer can find that event again.
   answerNumber: Number
-  # Set by `complete`: the hash of the `answer` event it finished, how it ended
-  # (`completed`, or `stale-merge` when the merge the challenge carried was out
-  # of date), and the session with the principal and account it was given.
+  # From `authenticate`: when the password was found right, the number of that
+  # event on its root, and how the session proved itself (`password`).
+  authenticated: String
+  authenticationNumber: Number
+  method: String
+  # Set by `complete`: the hash of the `answer` or `authenticate` event it
+  # finished, how it ended (`completed`, `stale-merge` when the merge the
+  # challenge carried was out of date, `session-has-account` when the session
+  # had been given another account, or `session-terminated`), and the session
+  # with the principal and account it was given.
   source: String
   outcome: String
   session:
@@ -151,6 +163,18 @@ testing:
         attemptId: some-pickup-id
       result:
         pickupAttempts: 1
+    # A password found right, seventh in order. The state must hold when, the
+    # event's number, the method and what the session is to be given.
+    - action: authenticate
+      payload:
+        authenticated: "2020-01-03T00:02:13.000Z"
+        authenticationNumber: 0
+        method: password
+        upgrade:
+          account:
+            root: some-account-root
+            service: some-account-service
+            network: some.account-network
 
   # Unit cases for handlers.js. Each example calls the handler of its `action`
   # with `state` (empty when left out) and `payload`. The answer must equal
@@ -181,6 +205,35 @@ testing:
         - payload:
             answered: "2020-01-03T00:02:13.000Z"
             answerNumber: 1
+    - action: authenticate
+      examples:
+        # A password found right with no state before it: the state is the
+        # payload.
+        - payload:
+            authenticated: "2020-01-03T00:02:13.000Z"
+            authenticationNumber: 0
+            method: password
+        # A password found right again after a proof whose merge went stale:
+        # how that proof ended and what it carried are dropped, and the count
+        # of pickups is kept.
+        - state:
+            authenticated: "2020-01-03T00:02:13.000Z"
+            authenticationNumber: 0
+            method: password
+            events:
+              - any: thing
+            source: some-authenticate-event-hash
+            outcome: stale-merge
+            pickupAttempts: 1
+          payload:
+            authenticated: "2020-01-03T00:02:14.000Z"
+            authenticationNumber: 3
+            method: password
+          result:
+            authenticated: "2020-01-03T00:02:14.000Z"
+            authenticationNumber: 3
+            method: password
+            pickupAttempts: 1
     - action: complete
       examples:
         # A completion with no state before it: the state is the payload.

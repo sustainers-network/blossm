@@ -45,15 +45,14 @@ const caller = (ip) => {
 //
 // The tight limit is on the caller together with the email, so one caller
 // can't use up an email's allowance and lock its owner out. The email alone
-// has a looser limit that bounds codes sent and passwords tried from many
-// callers at once. A request with no usable address is held to the tight
-// limit on the email.
+// has a looser limit that bounds codes sent from many callers at once. A
+// request with no usable address is held to the tight limit on the email.
 //
 // Each count is an aggregate of its own in the challenge store. Every limit is
 // checked before anything is written, and the counts are then written
 // together, numbered, before anything else happens. So a refused request
 // counts nowhere, and requests sent at once compete for one slot: the rest
-// fail without a code being sent or a password being checked.
+// fail without a code being sent.
 const countRequest = async ({
   hmacEmail,
   ip,
@@ -102,37 +101,6 @@ const countRequest = async ({
   );
 };
 
-const determineUpgrade = (account, payload, context) => {
-  // Make sure the email is recognized.
-  if (!account)
-    throw deps.invalidArgumentError.message("This email isn't recognized.", {
-      // Never the address: an error's info is logged.
-      info: { reason: "unknown-account" },
-    });
-
-  // If the context already has a principal, don't allow another principal to be challenged.
-  if (
-    context.principal &&
-    context.principal.root != account.state.principal.root
-  )
-    throw deps.badRequestError.message(
-      "This principal can't be challenged during the current session."
-    );
-
-  // No need to upgrade if the context already has an account.
-  if (context.account) return null;
-
-  return {
-    account: {
-      root: account.root,
-      service: process.env.SERVICE,
-      network: process.env.NETWORK,
-    },
-    // If the context already has a principal, no need to add it again.
-    ...(!context.principal && { principal: account.state.principal }),
-  };
-};
-
 export default async ({
   payload,
   context,
@@ -141,11 +109,11 @@ export default async ({
   ip,
   // `events` are any events to submit once the challenge is answered.
   // `upgrade` is an object of properties to add to the context of the
-  // access token returned by answering this issued challenge.
+  // access token returned by answering this issued challenge. The caller
+  // works both out: this command reads no account.
   options: { events, upgrade } = {},
   aggregateFn,
   logEventsFn,
-  queryAggregatesFn,
   generateRootFn,
 }) => {
   // The network the person is signing in to: the signed context's, never the
@@ -171,32 +139,6 @@ export default async ({
     logEventsFn,
     generateRootFn,
   });
-
-  // Check to see if there is an account with the provided email.
-  const [account] = await queryAggregatesFn({
-    domain: "account",
-    queryPairs: [
-      {
-        key: "emailHmac",
-        value: hmacEmail,
-      },
-    ],
-  });
-
-  // If the account has a password, make sure it matches the password passed in
-  // the payload. This is the one place an account's password is checked, so
-  // every check is counted above, whoever supplies the upgrade.
-  if (
-    account &&
-    account.state.password &&
-    // A missing password is a wrong password, not an error in the comparison.
-    (!payload.password ||
-      !(await deps.compare(payload.password, account.state.password)))
-  )
-    throw deps.badRequestError.message("This password is incorrect.");
-
-  // If a context upgrade object isn't provided, determine what it should be.
-  upgrade = upgrade || determineUpgrade(account, payload, context);
 
   // Create the root for this challenge.
   const root = generateRootFn();

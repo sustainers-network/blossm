@@ -658,6 +658,125 @@ describe("Challenge consumption through the command runtime", () => {
     });
   });
 
+  describe("a session that was given another account since the challenge was issued", () => {
+    // `session.upgrade` refuses it, each time it is asked.
+    const takenFixture = () => {
+      const f = fixture();
+      f.fail.step = "session-upgrade";
+      f.fail.error = Object.assign(
+        new Error("This session already has an account."),
+        { statusCode: 409, publicInfo: { reason: "session-has-account" } }
+      );
+      return f;
+    };
+
+    it("ends the answer once what it carried is written, and says so with a 409 and no token", async () => {
+      const f = takenFixture();
+
+      const error = await thrownBy(f.request);
+
+      assert.equal(error.statusCode, 409);
+      assert.equal(error.info().reason, "session-has-account");
+      assert.deepEqual(f.order, [
+        "answer",
+        ...steps.filter((step) => step != "session-upgrade"),
+      ]);
+      const [complete] = f.kept.get(`${f.answer().hash} complete`);
+      assert.deepEqual(complete.payload, {
+        source: f.answer().hash,
+        outcome: "session-has-account",
+      });
+      assert.equal(f.upgrades.size, 0);
+      assert.deepEqual(f.signed, []);
+    });
+
+    it("answers the same 409 when it is asked again, and writes only the pickup", async () => {
+      const f = takenFixture();
+      await thrownBy(f.request);
+      const before = await f.counts();
+
+      const error = await thrownBy(f.request);
+
+      assert.equal(error.info().reason, "session-has-account");
+      assert.deepEqual(await f.counts(), {
+        ...before,
+        "core.challenge": before["core.challenge"] + 1,
+      });
+      assert.deepEqual(f.signed, []);
+    });
+
+    it("is finished by the notice too, which is then not sent again", async () => {
+      const f = takenFixture();
+      const error = f.fail.error;
+      f.fail.step = "complete";
+      f.fail.error = new Error("the store was not reached");
+      await thrownBy(f.request);
+      f.fail.step = "session-upgrade";
+      f.fail.error = error;
+
+      const completion = await f.runEvent({ rule, event: f.answer() });
+
+      assert.equal(completion.payload.outcome, "session-has-account");
+    });
+
+    it("does not take any other refusal of the upgrade for it", async () => {
+      for (const refusal of [
+        { statusCode: 409 },
+        { statusCode: 400 },
+        { statusCode: 400, publicInfo: { reason: "some-other-reason" } },
+      ]) {
+        const f = fixture();
+        f.fail.step = "session-upgrade";
+        f.fail.error = Object.assign(new Error("refused"), refusal);
+
+        assert.equal(await thrownBy(f.request), f.fail.error);
+        assert(!f.order.includes("complete"));
+      }
+    });
+  });
+
+  describe("a session that ended after its answer was accepted", () => {
+    // `session.upgrade` refuses it, each time it is asked.
+    const endedFixture = () => {
+      const f = fixture();
+      f.fail.step = "session-upgrade";
+      f.fail.error = Object.assign(new Error("This session is terminated."), {
+        statusCode: 400,
+        publicInfo: { reason: "session-terminated" },
+      });
+      return f;
+    };
+
+    it("ends the answer once what it carried is written, and says so with a 400 and no token, each time it is asked", async () => {
+      const f = endedFixture();
+
+      const errors = [await thrownBy(f.request), await thrownBy(f.request)];
+
+      for (const error of errors) {
+        assert.equal(error.statusCode, 400);
+        assert.equal(error.info().reason, "session-terminated");
+      }
+      const [complete] = f.kept.get(`${f.answer().hash} complete`);
+      assert.deepEqual(complete.payload, {
+        source: f.answer().hash,
+        outcome: "session-terminated",
+      });
+      assert.equal(f.upgrades.size, 0);
+      assert.deepEqual(f.signed, []);
+    });
+
+    it("is finished by the notice too, which is then not sent again", async () => {
+      const f = endedFixture();
+
+      const completion = await f.runEvent({ rule, event: (await thrownBy(f.request), f.answer()) });
+
+      assert.equal(completion.payload.outcome, "session-terminated");
+      // A second notice finds the work done and calls nothing.
+      f.fail.error = new Error("called again");
+      assert.deepEqual(await f.runEvent({ rule, event: f.answer() }), completion);
+    });
+  });
+
   it("answers without a token when the challenge carries no upgrade", async () => {
     const f = fixture({ issue: { upgrade: undefined, claims: undefined } });
 

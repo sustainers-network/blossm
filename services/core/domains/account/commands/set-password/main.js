@@ -1,42 +1,45 @@
 import deps from "./deps.js";
 
-export default async ({
-  payload,
-  context,
-  aggregateFn,
-}) => {
-  // Get the current account state
+// Replaces the password of the username account in the caller's token. The
+// session is the proof: the password it replaces is not asked for, so that a
+// person who got back in another way can choose a new one.
+export default async ({ payload, context, aggregateFn }) => {
   const account = await aggregateFn(context.account.root);
 
-  // Check if the account already has a password
-  if (account.state.password) {
-    throw deps.badRequestError.message("Account already has a password set.", {
-      info: { reason: "password_already_set" },
+  // Only a username is signed in to with a password. An account with none
+  // would keep one that nothing ever compares.
+  if (!account.state.username)
+    throw deps.badRequestError.message("This account has no username.", {
+      info: { reason: "no-username" },
     });
-  }
 
-  // bcrypt reads only the first 72 bytes, so a longer password would be
-  // silently cut short.
-  const bytes = Buffer.byteLength(payload.password);
-  if (bytes < 8 || bytes > 72)
+  // An account whose setup has not finished is not changed: its next event
+  // is not this command's to write.
+  if (account.state.outcome != "registered")
+    throw deps.conflictError.message("This account is still being set up.", {
+      info: { reason: "registering" },
+    });
+
+  // The rule `account.register` has: a copy, since a command's build holds
+  // only its own files. bcrypt reads only the first 72 bytes, so a longer
+  // password would be silently cut short.
+  const { password } = payload;
+  if ([...password].length < 10 || Buffer.byteLength(password) > 72)
     throw deps.badRequestError.message(
-      "A password must be between 8 and 72 bytes long.",
+      "A password must be at least 10 characters and at most 72 bytes long.",
       { info: { reason: "password_length" } }
     );
-
-  // Hash the new password
-  const hashedPassword = await deps.hash(payload.password);
 
   return {
     events: [
       {
         action: "set-password",
         root: context.account.root,
-        // Numbered, so only one of two requests at once can set the password.
+        // Numbered, so of two replacements at once one is refused, and
+        // neither is written over an account that changed since it was read.
         correctNumber: account.lastEventNumber + 1,
-        payload: {
-          password: hashedPassword,
-        },
+        // The hash only.
+        payload: { password: await deps.hash(password) },
       },
     ],
     response: {
@@ -49,4 +52,4 @@ export default async ({
       },
     },
   };
-}; 
+};

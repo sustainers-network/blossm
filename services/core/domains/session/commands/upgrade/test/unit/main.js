@@ -70,6 +70,7 @@ describe("Command handler unit tests", () => {
     expect(Object.keys(deps)).to.deep.equal([
       "isDeepStrictEqual",
       "badRequestError",
+      "conflictError",
     ]);
   });
   it("should return empty if payload is empty", async () => {
@@ -98,6 +99,7 @@ describe("Command handler unit tests", () => {
 
     expect(error.statusCode).to.equal(400);
     expect(error.message).to.equal("This session is terminated.");
+    expect(error.toJSON().info).to.deep.equal({ reason: "session-terminated" });
     expect(logEventsFnFake).to.not.have.been.called;
   });
   it("should write nothing when the session already holds what is asked for, even once terminated", async () => {
@@ -131,6 +133,97 @@ describe("Command handler unit tests", () => {
       logEventsFn: logEventsFnFake,
     });
 
+    expect(logEventsFnFake).to.have.been.calledOnce;
+  });
+  const account = { root: "some-account-root", service: "core", network: "some.network" };
+  const another = { ...account, root: "some-other-account-root" };
+  it("should refuse another account to a session that has one, also once it is terminated, and write nothing", async () => {
+    for (const state of [
+      { account: another },
+      { account: another, terminated: "some-date" },
+      // The same root on another network is another account.
+      { account: { ...account, network: "some.other-network" } },
+    ]) {
+      const logEventsFnFake = fake();
+
+      const error = await thrownBy(() =>
+        main({
+          payload: { ...payload, account },
+          context,
+          aggregateFn: fake.returns({ lastEventNumber: 4, state }),
+          logEventsFn: logEventsFnFake,
+        })
+      );
+
+      expect(error.statusCode).to.equal(409);
+      expect(error.toJSON().info).to.deep.equal({
+        reason: "session-has-account",
+      });
+      expect(logEventsFnFake).to.not.have.been.called;
+    }
+  });
+  it("should decide from the stored session and not from the context it is sent", async () => {
+    const error = await thrownBy(() =>
+      main({
+        payload: { account },
+        // As a token from before the session had an account, or one that
+        // names the account asked for.
+        context: { ...context, account },
+        aggregateFn: fake.returns({
+          lastEventNumber: 4,
+          state: { account: another },
+        }),
+        logEventsFn: fake(),
+      })
+    );
+
+    expect(error.toJSON().info.reason).to.equal("session-has-account");
+  });
+  it("should give the same account again what it lacks, and a session with no account its first", async () => {
+    for (const state of [{ account }, {}, { principal: payload.principal }]) {
+      const logEventsFnFake = fake.resolves();
+
+      const result = await main({
+        payload: { ...payload, account },
+        context,
+        aggregateFn: fake.returns({ lastEventNumber: 4, state }),
+        logEventsFn: logEventsFnFake,
+      });
+
+      expect(logEventsFnFake).to.have.been.calledOnce;
+      expect(result.statusCode).to.equal(202);
+    }
+  });
+  it("should leave a principal sent with no account to a session that has an account", async () => {
+    const logEventsFnFake = fake.resolves();
+
+    const result = await main({
+      payload,
+      context,
+      aggregateFn: fake.returns({ lastEventNumber: 4, state: { account } }),
+      logEventsFn: logEventsFnFake,
+    });
+
+    expect(logEventsFnFake).to.have.been.calledOnce;
+    expect(result.statusCode).to.equal(202);
+  });
+  it("should refuse an account that another writer gave the session while its number was taken", async () => {
+    const logEventsFnFake = fake.rejects(stale());
+
+    const error = await thrownBy(() =>
+      main({
+        payload: { account },
+        context,
+        aggregateFn: stub()
+          .onFirstCall()
+          .returns({ lastEventNumber: 4, state: {} })
+          .onSecondCall()
+          .returns({ lastEventNumber: 5, state: { account: another } }),
+        logEventsFn: logEventsFnFake,
+      })
+    );
+
+    expect(error.toJSON().info.reason).to.equal("session-has-account");
     expect(logEventsFnFake).to.have.been.calledOnce;
   });
   it("should answer without a second write when the writer that took its number wrote the same", async () => {

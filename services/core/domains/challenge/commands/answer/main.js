@@ -10,6 +10,19 @@ const rule = "answer.challenge.core";
 // being taken. After that the refusal is the caller's to see.
 const tries = 3;
 
+// How an answer ends when `session.upgrade` refuses the session for good, by
+// the reason it gives, and what the person is then answered.
+const refused = {
+  "session-has-account": () =>
+    deps.conflictError.message("This session already has an account.", {
+      info: { reason: "session-has-account" },
+    }),
+  "session-terminated": () =>
+    deps.badRequestError.message("This session is terminated.", {
+      info: { reason: "session-terminated" },
+    }),
+};
+
 // A step with a numbered event is refused whole when that number is taken.
 const numbered = (events) =>
   events.some((event) => event.correctNumber != undefined);
@@ -64,12 +77,23 @@ const complete = async ({
 
   // Writes the session's new principal and account. It signs nothing.
   if (upgrade)
-    await commandFn({
-      domain: "session",
-      name: "upgrade",
-      payload: upgrade,
-      step: "session-upgrade",
-    });
+    try {
+      await commandFn({
+        domain: "session",
+        name: "upgrade",
+        payload: upgrade,
+        step: "session-upgrade",
+      });
+    } catch (error) {
+      // The session was given another account after the challenge was
+      // issued, and keeps it, or it has ended. Neither will change, so it is
+      // recorded as how this answer ended and not tried forever. What the
+      // challenge carried is written by now: an account registered by it is
+      // whole, and is signed in to from another session.
+      const reason = error.publicInfo?.reason;
+      if (!Object.hasOwn(refused, reason)) throw error;
+      return done(reason);
+    }
 
   const { principal, account } = upgrade || {};
   return done("completed", {
@@ -123,6 +147,8 @@ export default async ({
               info: { reason: "stale-merge" },
             }
           );
+
+        if (Object.hasOwn(refused, outcome)) throw refused[outcome]();
 
         // If the context wasn't upgraded, no need to return a token.
         if (!principal && !account) return;

@@ -81,6 +81,65 @@ const getEventsForPermissionsMerge = async ({
   };
 };
 
+// The root a username's account has, as `account.register` works it out: a
+// copy, since a command's build holds only its own files. Shaped as a version
+// 4 UUID, which is what a root is checked to be.
+const usernameAccountRoot = (username) => {
+  const hash = deps
+    .createHash("sha256")
+    .update(JSON.stringify(["account.identity", "username", username]))
+    .digest();
+  hash[6] = (hash[6] & 0x0f) | 0x40;
+  hash[8] = (hash[8] & 0x3f) | 0x80;
+  const hex = hash.subarray(0, 16).toString("hex");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
+};
+
+// The events that hand the roles of the session's own principal to the
+// principal of a username's account, the same merge an email sign-in
+// carries, or none. Worked out before the password is compared, by reading
+// only, and nothing here refuses: whatever is wrong with the username or
+// the password is for `challenge.password` to say, in its one way.
+const getEventsForUsernameMerge = async ({ username, context, aggregateFn }) => {
+  // A session with no principal has nothing to hand over.
+  if (!context.principal) return;
+
+  const account = await aggregateFn(usernameAccountRoot(username), {
+    domain: "account",
+    notFoundThrows: false,
+  });
+  // Nor has it anyone to hand it to: no account, or one whose setup has not
+  // given its principal a first role yet.
+  if (account?.state.outcome != "registered") return;
+  // The session's principal is the account's already.
+  if (account.state.principal.root == context.principal.root) return;
+
+  const sessionPrincipalAggregate = await aggregateFn(context.principal.root, {
+    domain: "principal",
+    service: context.principal.service,
+    network: context.principal.network,
+    notFoundThrows: false,
+  });
+  // A principal that is some account's keeps its roles: they are that
+  // account's, not the session's own.
+  if (!sessionPrincipalAggregate || sessionPrincipalAggregate.state.subject)
+    return;
+
+  const { events } = await getEventsForPermissionsMerge({
+    principal: account.state.principal,
+    accountRoot: account.root,
+    sessionPrincipalAggregate,
+    aggregateFn,
+  });
+  return events;
+};
+
 const getEventsForAccountRegistering = async ({
   context,
   payload,
@@ -89,9 +148,6 @@ const getEventsForAccountRegistering = async ({
 }) => {
   // Generate a new account root.
   const accountRoot = generateRootFn();
-
-  // Hash the email and password if it exists.
-  const hashedPassword = payload.password && (await deps.hash(payload.password));
 
   // If there is a context principal, use it. Else, create a new principal.
   const principal = context.principal
@@ -122,7 +178,6 @@ const getEventsForAccountRegistering = async ({
         service: process.env.SERVICE,
         root: accountRoot,
         payload: {
-          ...(hashedPassword && { password: hashedPassword }),
           emailHmac: hmacEmail,
           emailEncrypted,
           principal,
@@ -164,13 +219,6 @@ const getEventsForAccountRegistering = async ({
       }
     ],
     principal,
-    receipt: {
-      account: {
-        root: accountRoot,
-        service: process.env.SERVICE,
-        network: process.env.NETWORK,
-      },
-    },
   };
 };
 
@@ -182,7 +230,47 @@ export default async ({
   queryAggregatesFn,
   generateRootFn,
 }) => {
-  
+  // A session is saved one of two ways: to an email, proved by a code mailed
+  // to it, or to a username, proved by its password. Anything else is neither.
+  // Which is decided by the fields that were sent, whatever they hold: an
+  // empty username beside an email is still both.
+  const { email, username, password } = payload;
+  const sent = (field) => field !== undefined;
+  if (
+    [email, username, password].includes(null) ||
+    (sent(email) ? sent(username) || sent(password) : !sent(username) || !sent(password))
+  )
+    throw deps.badRequestError.message(
+      "Send an email, or a username and its password.",
+      { info: { reason: "sign-in-form" } }
+    );
+
+  // The command that owns passwords does all of a password sign-in, and what
+  // it answers is passed on as it is. The caller's address goes with the call,
+  // and so do the events of a merge, which it writes once the password is
+  // found right and before the session is given the account.
+  if (sent(username)) {
+    const events = await getEventsForUsernameMerge({
+      username,
+      context,
+      aggregateFn,
+    });
+    const {
+      body: { _tokens, receipt, context: signedIn },
+      statusCode,
+    } = await commandFn({
+      name: "password",
+      domain: "challenge",
+      payload: { username, password },
+      ...(events?.length && { options: { events } }),
+    });
+    return {
+      response: { receipt, context: signedIn },
+      statusCode,
+      tokens: _tokens,
+    };
+  }
+
   // Get the encrypted hmac of the email.  
   const hmacEmail = await deps.hmacCreate({
     secret: await deps.secret("email-hmac-key"),
@@ -198,25 +286,21 @@ export default async ({
     }],
   });
 
-  // The account's password is checked by the challenge issue command below,
-  // which counts each check against the email.
-
-  // Don't log an event or issue a challange if
-  // the context already has the account's principal.
-  if (
-    account && 
+  // Whether the session already has the account's principal. It is answered
+  // as any other address is, with a challenge: one that carries no events,
+  // and whose upgrade gives the session the account it has.
+  const own =
+    account &&
     context.principal &&
     account.state.principal.root == context.principal.root &&
     account.state.principal.service == context.principal.service &&
-    account.state.principal.network == context.principal.network
-  )
-    return;
-     
+    account.state.principal.network == context.principal.network;
+
   // Keep a reference to the context's principal aggregate.
   let sessionPrincipalAggregate;
 
   // Check to see if the principal of the current session is already associated with an account.
-  if (context.principal) {
+  if (context.principal && !own) {
     // Get the subject associated with the principal of the current session.
     sessionPrincipalAggregate = await aggregateFn(context.principal.root, {
       domain: "principal",
@@ -234,12 +318,9 @@ export default async ({
   // If an account is found, merge the roles given to the principal already in the context
   // to the account's principal.
   // If not found, register a new account and set the principal to be the principal in the context.
-  const {
-    events,
-    principal,
-    accountRoot,
-    receipt: { account: receiptAccount } = {},
-  } = account
+  const { events, principal, accountRoot } = own
+    ? { events: [], principal: account.state.principal, accountRoot: account.root }
+    : account
     ? await getEventsForPermissionsMerge({
         principal: account.state.principal,
         accountRoot: account.root,
@@ -263,10 +344,7 @@ export default async ({
   } = await commandFn({
     name: "issue",
     domain: "challenge",
-    payload: {
-      email: payload.email,
-      ...(payload.password && { password: payload.password }),
-    },
+    payload: { email },
     options: {
       events,
       upgrade: {
@@ -284,13 +362,10 @@ export default async ({
     },
   });
 
+  // The same answer whether or not the address had an account: nothing is
+  // said about an address before its code is answered.
   return {
-    response: {
-      receipt: {
-        challenge,
-        ...(receiptAccount && { account: receiptAccount }),
-      },
-    },
+    response: { receipt: { challenge } },
     statusCode,
     tokens: _tokens,
   };

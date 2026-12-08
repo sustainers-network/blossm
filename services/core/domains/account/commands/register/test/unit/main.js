@@ -327,12 +327,14 @@ describe("Command handler unit tests", () => {
 
     // Stores that number each root's events and keep a step once, the session
     // commands as seams, and the order things happen in. `fail` names what
-    // fails while it is set, and `ended` holds the sessions that have ended.
+    // fails while it is set, `ended` holds the sessions that have ended, and
+    // `taken` those that were given another account.
     const runtime = ({ push } = {}) => {
       const stores = new Map();
       const kept = new Map();
       const upgrades = new Map();
       const ended = new Set();
+      const taken = new Set();
       const order = [];
       const signed = [];
       const fail = {};
@@ -368,6 +370,7 @@ describe("Command handler unit tests", () => {
       const terminated = () =>
         Object.assign(new Error("This session is terminated."), {
           statusCode: 400,
+          publicInfo: { reason: "session-terminated" },
         });
 
       const none = () => () => undefined;
@@ -422,6 +425,11 @@ describe("Command handler unit tests", () => {
           expect(command.domain).to.equal("session");
           if (command.name == "upgrade") {
             if (fail.step == "session-upgrade") throw fail.error;
+            if (taken.has(set.context.session.root))
+              throw Object.assign(
+                new Error("This session already has an account."),
+                { statusCode: 409, publicInfo: { reason: "session-has-account" } }
+              );
             if (ended.has(set.context.session.root)) throw terminated();
             if (!upgrades.has(set.idempotency)) {
               upgrades.set(set.idempotency, command.payload);
@@ -432,6 +440,10 @@ describe("Command handler unit tests", () => {
           expect(command.name).to.equal("access");
           if (fail.step == "access") throw fail.error;
           if (ended.has(command.context.session.root)) throw terminated();
+          if (taken.has(command.context.session.root))
+            throw Object.assign(new Error("This context isn't the session's."), {
+              statusCode: 403,
+            });
           order.push("access");
           signed.push({
             context: command.context,
@@ -465,7 +477,7 @@ describe("Command handler unit tests", () => {
       const request = async (
         sentContext = context,
         sentPayload = payload,
-        { ip } = {}
+        { ip, options: sentOptions } = {}
       ) => {
         const reply = {};
         const res = {
@@ -475,6 +487,7 @@ describe("Command handler unit tests", () => {
             order.push("answered");
             reply.body = body;
           },
+          sendStatus: (status) => (reply.status = status),
         };
         await commandPost({ ...options, runEventFn: runEvent })(
           {
@@ -483,6 +496,7 @@ describe("Command handler unit tests", () => {
               context: sentContext,
               claims,
               headers: {},
+              ...(sentOptions && { options: sentOptions }),
               // The caller's address, as a gateway passes it on.
               ...(ip && { tx: { ip } }),
             },
@@ -510,6 +524,7 @@ describe("Command handler unit tests", () => {
         signed,
         fail,
         ended,
+        taken,
         events,
         kept,
         upgrades,
@@ -983,15 +998,69 @@ describe("Command handler unit tests", () => {
       expect((await thrownBy(() => r.request(other))).statusCode).to.equal(409);
       expect(r.signed).to.deep.equal([]);
     });
-    it("leaves an upgrade that fails for any other reason to be tried again", async () => {
+    it("finishes an unfinished account for the command that signs in, from another session, and registers, counts and signs nothing", async () => {
       const r = runtime();
-      r.fail.step = "session-upgrade";
-      r.fail.error = Object.assign(new Error("some-error"), { statusCode: 500 });
+      r.fail.step = "principal-setup";
+      r.fail.error = new Error("the store was not reached");
+      await thrownBy(() => r.request());
+      r.fail.step = undefined;
+      const before = r.events("core.account").length;
 
-      const error = await thrownBy(() => r.request());
+      const other = { ...context, session: { ...session, root: "another" } };
+      const reply = await r.request(other, payload, {
+        options: { finish: true },
+      });
 
-      expect(error).to.equal(r.fail.error);
-      expect(r.kept.has(`${r.register().hash} complete`)).to.be.false;
+      // Answered with nothing, once the work of the stored event is done.
+      expect(reply).to.deep.equal({ status: 204 });
+      expect(r.order).to.deep.equal(["register-username", ...steps]);
+      // Only the completion was added to the account's store.
+      expect(r.events("core.account").length).to.equal(before + 1);
+      expect(r.signed).to.deep.equal([]);
+      // It was the registering session that was given the account.
+      expect([...r.upgrades.values()]).to.deep.equal([
+        { account, principal: r.register().payload.principal },
+      ]);
+
+      // Asked again for a finished account, it writes nothing.
+      const counts = await r.counts();
+      await r.request(other, payload, { options: { finish: true } });
+      expect(await r.counts()).to.deep.equal(counts);
+    });
+    it("finishes the account of a session that was given another account before its upgrade, and signs it nothing", async () => {
+      const r = runtime();
+      r.taken.add(session.root);
+
+      // The session's own stored account is not this one, so `session.access`
+      // refuses it, the first time and when it asks again.
+      for (const _ of [1, 2])
+        expect((await thrownBy(() => r.request())).statusCode).to.equal(403);
+
+      expect(r.order).to.deep.equal([
+        "register-username",
+        "principal-setup",
+        "complete",
+      ]);
+      const [completion] = r.kept.get(`${r.register().hash} complete`);
+      expect(completion.payload.outcome).to.equal("registered");
+      expect(r.upgrades.size).to.equal(0);
+      expect(r.signed).to.deep.equal([]);
+      // The notice finds the work done.
+      expect(await r.runEvent({ rule, event: r.register() })).to.deep.equal(
+        completion
+      );
+    });
+    it("leaves an upgrade that fails for any other reason to be tried again, a 400 with no reason too", async () => {
+      for (const statusCode of [500, 400]) {
+        const r = runtime();
+        r.fail.step = "session-upgrade";
+        r.fail.error = Object.assign(new Error("some-error"), { statusCode });
+
+        const error = await thrownBy(() => r.request());
+
+        expect(error).to.equal(r.fail.error);
+        expect(r.kept.has(`${r.register().hash} complete`)).to.be.false;
+      }
     });
     it("writes the same steps when the work is run again", async () => {
       const r = runtime();

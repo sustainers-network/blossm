@@ -1,7 +1,8 @@
 import { hash } from "@blossm/crypt";
-import { badRequest } from "@blossm/errors";
+import { badRequest, conflict } from "@blossm/errors";
 
 export default {
   hash,
   badRequestError: badRequest,
+  conflictError: conflict,
 };

@@ -1,10 +1,12 @@
 // How many request times a count keeps. The issue command's highest limit, the
-// one on an email whoever asks, must not be more than this.
+// one on an email whoever asks, must not be more than this, and neither must
+// the password command's limit.
 const KEPT_REQUESTS = 20;
 
 export default {
-  // A count of challenge requests. Its aggregate is keyed by the email, or by
-  // the email and the caller's address, not by a challenge.
+  // A count of challenge requests or of passwords tried. Its aggregate is
+  // keyed by the email or the username's account, alone or with the caller's
+  // address, not by a challenge.
   request: (state, payload) => {
     return {
       ...state,
@@ -25,14 +27,29 @@ export default {
       ...payload,
     };
   },
+  // A password found right, for one session. It can be found right again
+  // after a proof whose merge went stale, and the new proof is then the
+  // current one: how the one before ended, and what it carried, are dropped,
+  // so that the state never says a proof ended that has not. Everything else
+  // is kept, the count of pickups among it.
+  authenticate: (
+    // eslint-disable-next-line no-unused-vars
+    { source, outcome, session, principal, account, events, ...state },
+    payload
+  ) => {
+    return {
+      ...state,
+      ...payload,
+    };
+  },
   complete: (state, payload) => {
     return {
       ...state,
       ...payload,
     };
   },
-  // A try at picking up an accepted answer, counted before its code is
-  // compared.
+  // A try at picking up an accepted answer or password, counted before the
+  // code or password is compared.
   pickup: (state) => {
     return {
       ...state,

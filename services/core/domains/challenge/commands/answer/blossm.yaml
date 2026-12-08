@@ -401,6 +401,110 @@ testing:
           service: some-service
           network: some.network
       code: 204
+    # The same for a session that was given another account since the
+    # challenge was issued: 204 all the same. `session.upgrade` refuses to
+    # give it this one, and that is stored as how the answer ended, so the
+    # notice is not sent again.
+    - pre:
+        # The session the answer came from.
+        - domain: session
+          service: core
+          root: some-taken-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+        # It is given another account.
+        - domain: session
+          service: core
+          root: some-taken-session-root
+          action: upgrade
+          payload:
+            account:
+              root: some-other-account-root
+              service: core
+              network: some.network
+      event:
+        action: answer
+        domain: challenge
+        service: core
+      root: some-taken-root
+      payload:
+        answered: "2020-01-03T00:02:13.000Z"
+        answerNumber: 0
+        upgrade:
+          account:
+            root: some-account-root
+            service: core
+            network: some.network
+          principal:
+            root: some-taken-principal-root
+            service: core
+            network: some.principal-network
+        claims:
+          iss: some-iss
+          aud: some-aud
+          exp: 9999-12-31T00:00:00.000Z
+      context:
+        challenge:
+          root: some-taken-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-taken-session-root
+          service: some-service
+          network: some.network
+      code: 204
+    # The same for a session that ended after its answer was saved: 204 all
+    # the same. `session.upgrade` refuses an ended session for good, and that
+    # is stored as how the answer ended, so the notice is not sent again.
+    - pre:
+        # The session the answer came from.
+        - domain: session
+          service: core
+          root: some-ended-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+        # Its end.
+        - domain: session
+          service: core
+          root: some-ended-session-root
+          action: terminate
+          payload:
+            terminated: 2019-12-31T00:00:00.000Z
+      event:
+        action: answer
+        domain: challenge
+        service: core
+      root: some-ended-root
+      payload:
+        answered: "2020-01-03T00:02:13.000Z"
+        answerNumber: 0
+        upgrade:
+          account:
+            root: some-ended-account-root
+            service: core
+            network: some.network
+          principal:
+            root: some-ended-principal-root
+            service: core
+            network: some.principal-network
+        claims:
+          iss: some-iss
+          aud: some-aud
+          exp: 9999-12-31T00:00:00.000Z
+      context:
+        challenge:
+          root: some-ended-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-ended-session-root
+          service: some-service
+          network: some.network
+      code: 204
 
 #don't change
 procedure: command

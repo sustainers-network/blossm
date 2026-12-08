@@ -163,6 +163,60 @@ testing:
           service: core
           network: dianet.work
       code: 400
+    # A started session is given an account: 202.
+    - pre:
+        # A started session.
+        - domain: session
+          service: core
+          root: some-account-session-root
+          action: start
+          payload: {}
+      payload:
+        account:
+          root: some-account-root
+          service: some-account-service
+          network: some.account-network
+      context:
+        session:
+          root: some-account-session-root
+          service: core
+          network: dianet.work
+      response:
+        context:
+          account:
+            root: some-account-root
+            service: some-account-service
+            network: some.account-network
+      code: 202
+    # The same session is asked to take another account: 409, and nothing is
+    # written. A session that has an account keeps it.
+    - payload:
+        account:
+          root: some-other-account-root
+          service: some-account-service
+          network: some.account-network
+      context:
+        session:
+          root: some-account-session-root
+          service: core
+          network: dianet.work
+      code: 409
+    # The same account again, with the principal the session lacked: 202.
+    - payload:
+        account:
+          root: some-account-root
+          service: some-account-service
+          network: some.account-network
+        principal:
+          root: some-principal-root
+          service: some-principal-service
+          network: some.principal-network
+      context:
+        session:
+          root: some-account-session-root
+          service: core
+          network: dianet.work
+      code: 202
 
 #don't change
 procedure: command

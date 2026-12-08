@@ -2,7 +2,6 @@ import { create as createJwt } from "@blossm/jwt";
 import gcpKms from "@blossm/gcp-kms";
 import randomIntOfLength from "@blossm/random-int-of-length";
 import { invalidArgument, badRequest } from "@blossm/errors";
-import { compare } from "@blossm/crypt";
 import { hash } from "@blossm/crypt";
 import hmac from "@blossm/hmac";
 import gcpSecret from "@blossm/gcp-secret";
@@ -21,6 +20,5 @@ export default {
   invalidArgumentError: invalidArgument,
   badRequestError: badRequest,
   secret: gcpSecret.get,
-  compare,
   domain: validator.domain,
 };

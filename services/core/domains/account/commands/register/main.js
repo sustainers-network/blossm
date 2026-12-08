@@ -157,9 +157,11 @@ const setUp = async ({ operation: { id, source }, commandFn, logEventsFn }) => {
   );
 
   // Writes the account and its principal to the session that registered. It
-  // signs nothing. A session that ended before it was given them is refused
-  // with a 400 on every try, so the account is finished without it: left
-  // unfinished, its username could never be used by anyone.
+  // signs nothing. A session that ended before it was given them, or that
+  // was given another account in the meantime, is refused on every try, so
+  // the account is finished without it: left unfinished, its username could
+  // never be used by anyone. The account is then signed in to with its
+  // password, from another session.
   try {
     await commandFn({
       domain: "session",
@@ -168,7 +170,12 @@ const setUp = async ({ operation: { id, source }, commandFn, logEventsFn }) => {
       step: "session-upgrade",
     });
   } catch (error) {
-    if (error.statusCode != 400) throw error;
+    if (
+      !["session-terminated", "session-has-account"].includes(
+        error.publicInfo?.reason
+      )
+    )
+      throw error;
   }
 
   return {
@@ -192,6 +199,11 @@ export default async ({
   context,
   // The caller's address, when the request came through a gateway.
   ip,
+  // `finish` is for the command that signs in with a password, once it has
+  // found this account's password right and its setup unfinished: the setup
+  // is finished, and nothing is registered, counted or signed. A gateway
+  // passes on no options, so no request from outside can ask for it.
+  options: { finish } = {},
   commandFn,
   aggregateFn,
   logEventsFn,
@@ -221,8 +233,9 @@ export default async ({
 
   // A username has one account, and a session registers one username. Each
   // is a root of its own, worked out from the username and from the session.
-  // The session's claim knows only of registrations here: a session given an
-  // account by a sign-in with an email has none, see RISKS.md.
+  // The session's claim knows only of registrations here. It keeps a session
+  // from taking a second username; what keeps a session to one account,
+  // however it came by it, is `session.upgrade`.
   const initiator = hashOf(context.session);
   const accountRoot = rootFor(["account.identity", "username", username]);
   const claimRoot = rootFor(["account.identity", "session", initiator]);
@@ -258,6 +271,8 @@ export default async ({
     thenFn,
   };
 
+  if (finish) return { afterCommit: registered.afterCommit };
+
   // What is there already for this username and this session. Registering
   // again is answered with the account that is there, to the session it was
   // registered from, which may never have got the token that names it. The
@@ -284,7 +299,8 @@ export default async ({
   // A session that has a principal keeps it, as when it is saved to an email.
   // One whose principal is already an account's, by a sign-in with an email
   // say, can't become another's. This reads the token, so a token from
-  // before that sign-in is not refused here.
+  // before that sign-in is not refused here: it claims the username, and
+  // `session.upgrade` then refuses to give that session the account.
   if (context.principal) {
     const { state } = await aggregateFn(context.principal.root, {
       domain: "principal",

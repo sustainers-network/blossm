@@ -39,6 +39,48 @@ it is closed.
   refused it reads the session again, answers if what it was asked for is
   there, and otherwise writes at the next number. A third refusal in a row
   is passed on.
+- **A session is given one account, and its principal can still change.**
+  `session.upgrade` refuses an account other than the one the session
+  holds, with `reason: session-has-account`, whoever asks and whatever
+  token they hold; that is what every sign-in and registration goes
+  through. It does not compare principals: a scene registered with a token
+  from before a sign-in can still write that token's principal over the
+  account's in the stored session. The session's tokens are then refused
+  by `session.access`. Answering a new email code for the same account
+  writes the account's principal back; a session signed in with a password
+  has to be started anew. Nobody else's session or account is touched.
+- **A password sign-in's merge is worked out before the password is
+  compared.** `session.save` reads the username's account and the two
+  principals to work out which roles the session's own principal hands
+  over, and passes the events on. It writes nothing and refuses nothing,
+  but for a session with a principal of its own a username that has an
+  account costs two reads more than one that has none. Whether a username
+  is taken is public anyway, see Account.
+- **Some password sign-ins hand nothing over.** An account whose setup has
+  not finished is signed in to with the session's own roles left where
+  they are, since its principal may not exist yet. The roles stay on a
+  principal no session holds.
+- **A merge that goes stale costs a password sign-in one of its five
+  pickups.** The session's principal changed between the merge being
+  worked out and written. The sign-in is answered 409 `stale-merge`, and
+  the same password sent again is proved again with a new merge. Five such
+  in a row, or with other repeats, and the session can no longer be signed
+  in with a password.
+- **A session signed in to an account can tell whether an email is that
+  account's own.** `session.save` answers its own account's email 202, as
+  it answers a session with no account, and any other address 400, "The
+  session already belongs to a different subject." Only the holder of that
+  session's token can ask. Answering every address 202 means issuing a
+  challenge whose upgrade `session.upgrade` then refuses, and deciding
+  what a new address sent by a signed-in session registers: that belongs
+  with the change that lets an account claim an email.
+- **A sign-in refused because the session has another account has already
+  written what it carried.** An email's code answered, or a password found
+  right, on a session that was given another account in the meantime ends
+  as `session-has-account`, after the carried events: a new email's account
+  is registered, or roles are handed to the account's principal. The
+  account is whole and is signed in to from a new session. The same holds
+  for a session that ended in the meantime, see Challenge.
 - **`terminate` and `change-scene` skip the gateway's session checks.** They
   are routed with `protection: context` so that a session in a deleted scene
   can still leave it and log out. Each refuses a terminated session itself; a
@@ -48,7 +90,9 @@ it is closed.
   that its principal and account are the session's. A scene, a group or any
   other field is signed as sent, and so are the issuer, audience and subject
   of the claims. It is on no gateway: whoever may invoke it can mint a token
-  for a live session. Keep its invokers to the commands that call it.
+  for a live session. Keep its invokers to the commands that call it:
+  `challenge.answer`, `challenge.password`, `account.register`,
+  `scene.register` and `node.register`.
 
 ## Scene
 
@@ -89,16 +133,34 @@ it is closed.
 
 ## Challenge
 
-- **A caller can tell whether an email has an account.** `challenge.issue`
-  answers "This email isn't recognized." for an unknown email. Hiding that
-  means answering unknown emails exactly as known ones, which changes sign-in
-  and sign-up.
+- **`session.save` says the same for an email with an account and one
+  without, and does not do the same work.** The answer names only the
+  challenge. A known email costs a read of its principal that a new one
+  does not, and a new one an encryption, so the time taken can differ. It
+  is not measured. `challenge.issue` is on no gateway.
+- **A password can be guessed five times per caller per username in 15
+  minutes, and a caller is an address.** The username has no limit of its
+  own, by decision: one would let anyone lock its owner out. So someone
+  with many addresses gets five guesses from each. Everyone's tries at a
+  username are counted together on one root, and nothing reads that count
+  or alerts on it yet. What bounds a spread-out guess is the password's
+  length and a rate limit at the edge. Tries with no usable address share
+  one count of five per username.
+- **That an unknown username is refused like a wrong password is read from
+  the code, not measured.** Each does one read of the account and one
+  bcrypt comparison of the same cost, the unknown one against a fixed hash.
+  A right password for an account whose setup stopped partway takes longer,
+  which only its holder sees.
+- **Someone who holds a session's token can use up its five pickups.** A
+  password found right can be asked for again five times, right or wrong,
+  by the same session. A holder of that session's token who does not know
+  the password can spend them, each also counted against their address,
+  and the person then has to start a new session. They are signed nothing.
 - **Sign-in codes are limited per caller, and a caller is an address.**
   One address gets five requests per email in fifteen minutes; an email gets
   twenty from everyone together. Someone with four or more addresses can
-  still use up an email's twenty and lock its owner out for the window, have
-  it sent twenty codes, or try twenty passwords against it. A rate limit at
-  the edge is what bounds that.
+  still use up an email's twenty and lock its owner out for the window, or
+  have it sent twenty codes. A rate limit at the edge is what bounds that.
 - **The per-caller limit only works behind a gateway that passes on one
   address.** A gateway that passes on a whole forwarding header gives this
   command a list, which it treats as no address: the limit is then five per
@@ -127,15 +189,12 @@ it is closed.
   project's dead letters, where nothing alerts anyone yet, until an operator
   mends the fault and sends it again. The same code sent again also tries
   again, up to five times while the challenge token lasts.
-- **A session terminated between an accepted answer and its upgrade leaves
-  that answer unfinished for good.** `session.upgrade` refuses a terminated
-  session with 400, so the answer never gets its `complete`. The request is
-  answered that 400. So is each repeat of the code, which also uses one of
-  the five pickups; after five a repeat is answered 409 without reaching the
-  upgrade, and one that loses its number to another gets 412. The notice is
-  retried and ends in the dead letters, and the user starts again with a new session and
-  a new code. Recording it as a finished outcome, as a stale merge is, would
-  stop the retries.
+- **A code answered for a session that has ended has already written what
+  its challenge carried.** `session.upgrade` refuses an ended session for
+  good, and the answer ends as `session-terminated`, after the carried
+  events: a new email's account is registered, or roles are handed to the
+  account's principal. The person starts a new session and asks for a new
+  code.
 - **Someone who holds the challenge token of an accepted answer gets five
   guesses at its six-digit code.** An accepted answer can be picked up with
   the same code, by a caller that never got its response. Each try, right or
@@ -157,19 +216,19 @@ it is closed.
 
 ## Account
 
-- **Whoever holds a session on an account with no password can set one, for
-  good.** `set-password` acts on the account in the caller's token and needs
-  nothing else. Treat a stolen session on such an account as a stolen account.
-- **A password can't be changed or reset.** No command does either.
+- **Whoever holds a session on a username account can replace its
+  password, without knowing the old one.** `set-password` acts on the
+  account in the caller's token and asks for nothing else, so that a person
+  who got back in another way can choose a new one. Treat a stolen session
+  as a stolen account.
+- **Replacing a password ends no session.** One signed in before the change
+  stays signed in until it expires or is ended.
+- **A forgotten password can't be reset.** Replacing one needs a session on
+  the account.
 - **An account made with a username is lost with its password.** It has no
   email, and none can be added yet, so nothing can prove who owns it once the
   password is forgotten and its sessions have ended. There is no support
   override.
-- **For now, an account made with a username can't be signed in to again.**
-  `account.register` signs in the session that made it, and no command yet
-  takes a username and password to sign in. Once that session ends the
-  account is out of reach until that command exists. This is the state
-  between two changes, not the design.
 - **Anyone can learn whether a username is taken**, by trying to register
   it: the answer has to say, and asking about a taken name is not counted. A
   username is public and can't be changed, so it can be used to tell that
@@ -197,31 +256,16 @@ it is closed.
   kept whole: its claim is written in one transaction with the account, on a
   root worked out from the session's hash, and stays for good. Someone who
   wants a second username starts a new session.
-- **Open: a session can still be pointed at a second account by mixing a
-  token from before a sign-in with an email sign-in.** The claim above
-  knows only of username registrations, and `session.save` does not read
-  it. Three ways, each needing the session's own tokens:
-  a session signed in with an email, then `account.register` sent with the
-  token it had before, which names no principal: a username account is made
-  and the session is given it. A session that registered a username, then
-  `session.save` and the code's answer sent with the token from before: the
-  session is given the email account. And the two at one moment: the
-  username is claimed and its account finished, the email sign-in's upgrade
-  lands last, and the registration is answered 403 by `session.access`,
-  again each time it asks. In all three both accounts are whole and nobody
-  else's account or session is touched. The email account is reached by
-  signing in with the email from a new session. The username account is
-  reached with its password once a command signs in with one, and until
-  then is out of reach like any username account whose session ended. A
-  token the session already holds for the older account keeps working until
-  it expires. `session.access` refuses it a new one; `session.change-scene`
-  does not compare the token to the stored session and can sign it again,
-  with the expiry it already had. To close: one guard on every assignment
-  of an account to a session (username registration, the code's answer,
-  password sign-in), written with the assignment and read again after a
-  lost number: the same account is accepted again, another is refused. It
-  belongs with the change to `session.save` that brings password sign-in
-  and email claims.
+- **The session's claim is not what keeps a session to one account.**
+  `session.upgrade` is, see Session. The claim does something else: it
+  stops a session from taking a second username at all, where the guard
+  would let it be claimed and its account made before refusing to hand it
+  over. A registration sent with a token from before an email sign-in is
+  such a case, since the claim knows only of registrations: the username
+  is claimed, its account is finished, the session keeps the account it
+  had, and the request is answered 403 by `session.access`. The username
+  account is whole and is signed in to with its password from a new
+  session.
 - **Registration counts are never removed.** There is one small aggregate
   per address, and one claim per session that registered. Every counted
   request stays as an event: an address that registers without pause adds
@@ -231,16 +275,20 @@ it is closed.
   carries the context of the request that wrote it, and `register-username`
   and `claim-session` carry the session's reference there. The store is
   private, and a reference is not a token.
-- **An ended session is known by the status of `session.upgrade`'s
-  refusal.** Registration finishes the account without its session on any
-  400 from that command, which today has one cause. A second cause added
-  there would be taken for an ended session and not tried again. The
-  upgrade should name its reason and registration match it.
-- **Two helpers are copied between commands**, since a command's build holds
+- **Four rules are copied between commands**, since a command's build holds
   only its own files: the shaping of a hash into a uuid root, in
-  `scene.register`, `node.register` and `account.register`, and the part of
-  an address that names a caller, in `challenge.issue` and
-  `account.register`. A change to one copy has to be made in the others.
+  `scene.register`, `node.register`, `account.register`,
+  `challenge.password` and `session.save`; the part of an address that
+  names a caller, in `challenge.issue`, `account.register` and
+  `challenge.password`; the length a password must have, in
+  `account.register` and `account.set-password`, with its 72 bytes also in
+  `challenge.password`; and the writing of carried events as steps, with
+  what makes a merge stale and how a refused session ends, in
+  `challenge.answer` and `challenge.password`. `challenge.password` and
+  `session.save` also work out an account's root from its username as
+  `account.register` does, by the same words. The merge itself is worked
+  out in one place, `session.save`. A
+  change to one copy has to be made in the others.
   Sharing them means a Toolbox package, which should come before the next
   root worked out from an identity.
 - **No password is checked against known breaches**, and nothing but its
