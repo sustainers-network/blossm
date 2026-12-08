@@ -861,6 +861,42 @@ describe("Command handler unit tests", () => {
           );
         }
       });
+      it("counts all of four registrations from one address at the same moment, and refuses none on a number", async () => {
+        replace(deps, "hash", fake.resolves("some-hash"));
+        const r = runtime();
+
+        const results = await Promise.allSettled(
+          [1, 2, 3, 4].map((number) => ask(r, number, ip))
+        );
+
+        expect(results.map((result) => result.value?.status)).to.deep.equal([
+          202, 202, 202, 202,
+        ]);
+        expect(r.requests().map((e) => e.headers.number)).to.deep.equal([0, 1, 2, 3]);
+      });
+      it("answers with the limit, and not a refused number, when the limit is reached while a count is tried again", async () => {
+        replace(deps, "hash", fake.resolves("some-hash"));
+        const r = runtime();
+        await ask(r, 1, ip);
+
+        // Six at once, with four left.
+        const results = await Promise.allSettled(
+          [2, 3, 4, 5, 6, 7].map((number) => ask(r, number, ip))
+        );
+
+        expect(
+          results.map((result) => result.value?.status).filter(Boolean)
+        ).to.deep.equal([202, 202, 202, 202]);
+        for (const { reason } of results.filter((result) => result.reason)) {
+          expect(reason.statusCode).to.equal(409);
+          expect(reason.toJSON().info.reason).to.equal("requests");
+        }
+        expect(r.requests()).to.have.lengthOf(5);
+        // The two refused claimed nothing.
+        expect(
+          r.events("core.account").filter((e) => e.headers.action == "register-username")
+        ).to.have.lengthOf(5);
+      });
       it("counts both of two registrations from one address at the same moment", async () => {
         replace(deps, "hash", fake.resolves("some-hash"));
         const r = runtime();

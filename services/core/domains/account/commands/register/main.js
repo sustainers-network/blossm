@@ -8,8 +8,6 @@ const rule = "register-username.account.core";
 // request times the store keeps, see the event store's handlers.
 const MAX_REQUESTS = 5;
 const REQUEST_WINDOW = 15 * 60 * 1000;
-// How many times a count is tried when its number keeps being taken.
-const tries = 3;
 
 // Names nobody can register. Some are too short to pass the pattern anyway.
 const reserved = [
@@ -79,11 +77,12 @@ const caller = (ip) => {
 // the count is then written, numbered, before a password is hashed or a
 // username claimed. So a refused request counts nowhere and claims nothing.
 // A count that loses its number to another at the same moment is read and
-// checked again.
+// checked again, until it is written or the limit is reached. Each lost
+// number is one more counted, so the limit ends the tries.
 const countRequest = async ({ ip, aggregateFn, logEventsFn, generateRootFn }) => {
   const root = rootFor(["account.register", "caller", caller(ip) ?? ""]);
 
-  for (let attempt = 1; ; attempt++) {
+  for (;;) {
     const count = await aggregateFn(root, { notFoundThrows: false });
     const recent = (count?.state.requests || []).filter(
       (requested) => Date.now() - new Date(requested).getTime() < REQUEST_WINDOW
@@ -110,7 +109,7 @@ const countRequest = async ({ ip, aggregateFn, logEventsFn, generateRootFn }) =>
       ]);
       return;
     } catch (error) {
-      if (error.statusCode != 412 || attempt == tries) throw error;
+      if (error.statusCode != 412) throw error;
     }
   }
 };
