@@ -962,11 +962,13 @@ the caller sees for such an error is unknown.
   another session with the same value, registers another node. The command
   writes the value nowhere. The runtime keeps it in the idempotency key of
   the `register` event, see "Idempotency" above.
-- Concurrency: of two requests with the same value and network, one writes
-  `register`. The other is dropped by the store as a repeat and finishes the
-  same work, or is refused when both write at the same instant, and asking
-  again answers the node. With different networks one is answered 412. The
-  request and the notice of one node write the same steps.
+- Concurrency: of two requests with the same value at once, one writes
+  `register`. The other reads the node again and is answered as it would be
+  had it asked later: with that node for the same network, and 409 for
+  another. The request and the notice of one node write the same steps, and
+  both ask `scene.register` for the node's scene, which answers both with
+  the one scene. Run both ways at one moment in
+  `tools/test/concurrent_runs.test.mjs`.
 - Failure: if `register` is not written, nothing is. If anything after it
   fails, the request fails with nothing answered; the notice is sent again
   until `complete` is stored, or until about 20 failed tries move it to the

@@ -142,15 +142,26 @@ export default async ({
   const existing = await aggregateFn(nodeRoot, { notFoundThrows: false });
   if (existing) return pickUp(existing);
 
-  // The node, written before anything else.
-  await logEventsFn([
-    {
-      action: "register",
-      root: nodeRoot,
-      payload: { network: payload.network },
-      correctNumber: 0,
-    },
-  ]);
+  try {
+    // The node, written before anything else. Written here and not handed
+    // back to be written, so that a refused number can be answered below.
+    await logEventsFn([
+      {
+        action: "register",
+        root: nodeRoot,
+        payload: { network: payload.network },
+        correctNumber: 0,
+      },
+    ]);
+  } catch (error) {
+    if (error.statusCode != 412) throw error;
+    // The same session sent the same value twice at one moment, and the
+    // other request wrote the node between the read above and this write.
+    // This one is answered as it would be had it asked a moment later.
+    const winner = await aggregateFn(nodeRoot, { notFoundThrows: false });
+    if (!winner) throw error;
+    return pickUp(winner);
+  }
 
   return registered;
 };

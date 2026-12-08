@@ -14,7 +14,7 @@ const session = { root: "some-session-root", service: "core", network };
 const context = { session, network };
 const claims = { iss: "some-iss", aud: "some-aud", exp: "some-exp" };
 
-const start = async (options) => {
+const start = async () => {
   const r = await runtime({
     network,
     stores: [
@@ -39,7 +39,6 @@ const start = async (options) => {
         _tokens: [{ type: "access", value: "some-signed-token" }],
       }),
     },
-    ...options,
   });
   await r.store("core.session").seed([{ root: session.root, action: "start" }]);
   return r;
@@ -96,7 +95,7 @@ test("key.create: the request and the notice both set up the key's principal", a
 });
 
 test("key.create: two notices of one key both run its work for the first time", async () => {
-  const r = await start({ publishing: false });
+  const r = await start();
   const [create] = await r.store("system.key").seed([
     {
       root: "some-key-root",
@@ -267,7 +266,7 @@ test("scene.register: the request and the notice both upgrade the session", asyn
 });
 
 test("scene.register: two notices of one scene both run its work for the first time", async () => {
-  const r = await start({ publishing: false });
+  const r = await start();
   const [register] = await r.store("core.scene").seed([
     {
       root: "some-scene-root",
@@ -358,6 +357,66 @@ test("node.register: the request and the notice both ask for the scene before ei
   assert.deepEqual(reply.body.context, { ...context, principal });
 });
 
+test("node.register: two notices of one node both ask for the scene before either has written it", async () => {
+  const r = await start();
+  const [register] = await r.store("system.node").seed([
+    {
+      root: node.root,
+      action: "register",
+      payload: { network: "some.node-network" },
+      context,
+    },
+  ]);
+  r.store("core.scene").before.transaction = rendezvous(2);
+
+  await Promise.all([...r.notify(register), ...r.notify(register)]);
+  const notices = await r.settled();
+
+  assert.deepEqual(statuses(notices), [204, 204, 204]);
+  assert.deepEqual(actions(r, "system.node"), ["register", "complete"]);
+  oneScene(r);
+});
+
+const registerNode = (r, to = "some.node-network") =>
+  r.request("register.node.system", {
+    payload: { network: to },
+    context,
+    claims,
+    idempotency: "some-idempotency",
+  });
+
+test("node.register: one value sent twice at one moment registers one node and answers both with it", async () => {
+  const r = await start();
+  r.store("system.node").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([registerNode(r), registerNode(r)]);
+  const notices = await r.settled();
+
+  assert.deepEqual(statuses(replies), [202, 202]);
+  assert.deepEqual(replies[0].body.receipt, replies[1].body.receipt);
+  assert.deepEqual(statuses(notices), [204, 204]);
+  assert.deepEqual(actions(r, "system.node"), ["register", "complete"]);
+  assert.deepEqual(actions(r, "core.scene"), ["register", "complete"]);
+});
+
+test("node.register: one value sent for two networks at one moment registers one, and the other is refused as it would be later", async () => {
+  const r = await start();
+  r.store("system.node").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([
+    registerNode(r),
+    registerNode(r, "some.other-network"),
+  ]);
+  await r.settled();
+
+  assert.deepEqual(statuses(replies).sort(), [202, 409]);
+  assert.equal(
+    replies.find(({ error }) => error).error.message,
+    "This idempotency value registered another network."
+  );
+  assert.deepEqual(actions(r, "system.node"), ["register", "complete"]);
+});
+
 // The released store reads a step by looking for each of its events on its
 // own. A run that looks while another run commits the step can find one
 // event and not the other, and is then refused with 409 as if the step had
@@ -371,7 +430,7 @@ test(
     todo: "@blossm/event-store-commit-step reads a step again before refusing it",
   },
   async () => {
-    const r = await start({ publishing: false });
+    const r = await start();
     const [register] = await r.store("core.scene").seed([
       {
         root: "some-scene-root",

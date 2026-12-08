@@ -92,16 +92,8 @@ const matches = (event, query) =>
 
 // `stores` and `commands` are directories of the repository. `standIns` are
 // commands that are not run for real, each a function from the body it is
-// sent to the body it answers, keyed like `access.session.core`. `publishing`
-// off keeps a committed event's notice from being sent, for a test that
-// sends notices itself.
-export default async ({
-  network,
-  stores,
-  commands,
-  standIns = {},
-  publishing = true,
-}) => {
+// sent to the body it answers, keyed like `access.session.core`.
+export default async ({ network, stores, commands, standIns = {} }) => {
   const storeOf = {};
   const commandOf = Object.fromEntries(
     Object.entries(standIns).map(([id, answer]) => [
@@ -113,7 +105,6 @@ export default async ({
     ])
   );
   const notices = [];
-  const options = { publishing };
 
   // The notice a store publishes for an event, pushed to every command with
   // a rule for its topic. Nothing waits for it, as nothing does for Pub/Sub.
@@ -205,7 +196,7 @@ export default async ({
       publishPendingFn: async () => {
         const events = unpublished;
         unpublished = [];
-        if (options.publishing && !seeding) events.forEach(notify);
+        if (!seeding) events.forEach(notify);
       },
     };
 
@@ -309,7 +300,6 @@ export default async ({
           service: to = service,
           payload = {},
           root,
-          options,
           context: sentContext = context,
           claims: sentClaims = claims,
         }) =>
@@ -318,7 +308,6 @@ export default async ({
             headers: { issued: new Date().toISOString(), idempotency },
             tx: { ip, id: txId, path },
             root,
-            options,
             context: sentContext,
             claims: sentClaims,
           }),
@@ -386,7 +375,6 @@ export default async ({
   }
 
   return {
-    options,
     // A store by its service and domain, as `core.scene`.
     store: (name) => storeOf[name],
     // A request to a command. Answers its status and body, or the error.

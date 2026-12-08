@@ -106,6 +106,22 @@ describe("Command handler unit tests", () => {
       })
     ).to.not.equal(root);
   });
+  it("should pass on a refused number when no node is there, and any other failure", async () => {
+    for (const statusCode of [412, 500]) {
+      const failure = Object.assign(new Error("some-error"), { statusCode });
+      expect(
+        await thrownBy(() =>
+          main({
+            payload,
+            context,
+            idempotency,
+            aggregateFn,
+            logEventsFn: fake.rejects(failure),
+          })
+        )
+      ).to.equal(failure);
+    }
+  });
   it("should refuse a request with no idempotency value, before anything is read or written", async () => {
     const aggregateFake = fake();
     const error = await thrownBy(() =>
@@ -459,6 +475,30 @@ describe("Command handler unit tests", () => {
       expect(error.message).to.not.include(idempotency);
       expect(await r.counts()).to.deep.equal(before);
       expect(r.signed).to.have.lengthOf(1);
+    });
+    it("registers one node when the same value is sent twice at the same moment, and answers both with it", async () => {
+      const r = runtime();
+
+      const replies = await Promise.all([r.request(), r.request()]);
+
+      expect(replies.map((reply) => reply.status)).to.deep.equal([202, 202]);
+      expect(replies[1].body.receipt).to.deep.equal(replies[0].body.receipt);
+      expect(await r.counts()).to.deep.equal({ "system.node": 2, scenes: 1 });
+    });
+    it("refuses the one of two at the same moment that asks for another network", async () => {
+      const r = runtime();
+
+      const results = await Promise.allSettled([
+        r.request(),
+        r.request(context, { payload: { network: "some.other-network" } }),
+      ]);
+
+      expect(results.map((result) => result.status)).to.deep.equal([
+        "fulfilled",
+        "rejected",
+      ]);
+      expect(results[1].reason.statusCode).to.equal(409);
+      expect(await r.counts()).to.deep.equal({ "system.node": 2, scenes: 1 });
     });
     it("refuses a request with no idempotency value, and writes nothing", async () => {
       const r = runtime();
