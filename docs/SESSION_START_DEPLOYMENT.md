@@ -40,8 +40,8 @@ are not there:
 - For `save`, a strict route: the `session.terminated` fact, and the
   `scene.deleted` fact for a token that carries a scene, with invoker on each
   for the gateway. With `privileges: none` no role or permission is looked up.
-- What `save` calls: `challenge.issue`, `challenge.answer` and its gateway,
-  `session.upgrade`, the email command, and the account, principal, group and
+- What `save` calls: `challenge.issue`, `challenge.password`,
+  `challenge.answer` and its gateway, `session.upgrade`, `session.access`, the email command, and the account, principal, group and
   challenge event stores. `save` and `challenge.issue` read the
   `email-hmac-key` secret and use Cloud KMS for the email and for signing the
   challenge.
