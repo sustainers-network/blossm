@@ -32,7 +32,10 @@ export default async ({ payload, context, aggregateFn, logEventsFn }) => {
 
     // Make sure the session isn't terminated.
     if (state.terminated)
-      throw deps.badRequestError.message("This session is terminated.");
+      throw deps.badRequestError.message("This session is terminated.", {
+        // What a caller tells this refusal by.
+        info: { reason: "session-terminated" },
+      });
 
     try {
       await logEventsFn([

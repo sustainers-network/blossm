@@ -98,6 +98,7 @@ describe("Command handler unit tests", () => {
 
     expect(error.statusCode).to.equal(400);
     expect(error.message).to.equal("This session is terminated.");
+    expect(error.toJSON().info).to.deep.equal({ reason: "session-terminated" });
     expect(logEventsFnFake).to.not.have.been.called;
   });
   it("should write nothing when the session already holds what is asked for, even once terminated", async () => {

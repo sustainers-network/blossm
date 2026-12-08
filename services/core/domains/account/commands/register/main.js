@@ -158,8 +158,8 @@ const setUp = async ({ operation: { id, source }, commandFn, logEventsFn }) => {
 
   // Writes the account and its principal to the session that registered. It
   // signs nothing. A session that ended before it was given them is refused
-  // with a 400 on every try, so the account is finished without it: left
-  // unfinished, its username could never be used by anyone.
+  // on every try, so the account is finished without it: left unfinished,
+  // its username could never be used by anyone.
   try {
     await commandFn({
       domain: "session",
@@ -168,7 +168,7 @@ const setUp = async ({ operation: { id, source }, commandFn, logEventsFn }) => {
       step: "session-upgrade",
     });
   } catch (error) {
-    if (error.statusCode != 400) throw error;
+    if (error.publicInfo?.reason != "session-terminated") throw error;
   }
 
   return {

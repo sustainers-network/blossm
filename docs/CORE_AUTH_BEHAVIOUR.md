@@ -245,7 +245,7 @@ the caller sees for such an error is unknown.
 - Preconditions: an empty payload does nothing and answers 204. A session
   that already holds every reference asked for is answered 202 and nothing
   is written, also once it is terminated. Otherwise the session is not
-  terminated, or 400.
+  terminated, or 400 with `reason: session-terminated`.
 - Result: 202. Body: the new `context`, which is the context sent with the
   references laid over it. No token: it signs nothing and holds no key. Its
   callers ask `session.access` for the token afterwards.
@@ -582,7 +582,8 @@ the caller sees for such an error is unknown.
   about 20 failed tries move it to the dead letters, and the same session
   asking again also carries on from where it stopped. A session that ended
   before it was given the account is left as it is and the account is
-  finished all the same: any 400 from `session.upgrade` is read as that. An
+  finished all the same: `session.upgrade` refuses it with
+  `reason: session-terminated`, and any other failure is tried again. An
   ended session is refused at the gateway, and by `session.access` with 400.
   If signing fails, everything is written and asking again gets the token. A
   request refused after it was counted stays counted.

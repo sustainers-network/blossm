@@ -368,6 +368,7 @@ describe("Command handler unit tests", () => {
       const terminated = () =>
         Object.assign(new Error("This session is terminated."), {
           statusCode: 400,
+          publicInfo: { reason: "session-terminated" },
         });
 
       const none = () => () => undefined;
@@ -983,15 +984,17 @@ describe("Command handler unit tests", () => {
       expect((await thrownBy(() => r.request(other))).statusCode).to.equal(409);
       expect(r.signed).to.deep.equal([]);
     });
-    it("leaves an upgrade that fails for any other reason to be tried again", async () => {
-      const r = runtime();
-      r.fail.step = "session-upgrade";
-      r.fail.error = Object.assign(new Error("some-error"), { statusCode: 500 });
+    it("leaves an upgrade that fails for any other reason to be tried again, a 400 with no reason too", async () => {
+      for (const statusCode of [500, 400]) {
+        const r = runtime();
+        r.fail.step = "session-upgrade";
+        r.fail.error = Object.assign(new Error("some-error"), { statusCode });
 
-      const error = await thrownBy(() => r.request());
+        const error = await thrownBy(() => r.request());
 
-      expect(error).to.equal(r.fail.error);
-      expect(r.kept.has(`${r.register().hash} complete`)).to.be.false;
+        expect(error).to.equal(r.fail.error);
+        expect(r.kept.has(`${r.register().hash} complete`)).to.be.false;
+      }
     });
     it("writes the same steps when the work is run again", async () => {
       const r = runtime();

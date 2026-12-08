@@ -231,11 +231,6 @@ it is closed.
   carries the context of the request that wrote it, and `register-username`
   and `claim-session` carry the session's reference there. The store is
   private, and a reference is not a token.
-- **An ended session is known by the status of `session.upgrade`'s
-  refusal.** Registration finishes the account without its session on any
-  400 from that command, which today has one cause. A second cause added
-  there would be taken for an ended session and not tried again. The
-  upgrade should name its reason and registration match it.
 - **Two helpers are copied between commands**, since a command's build holds
   only its own files: the shaping of a hash into a uuid root, in
   `scene.register`, `node.register` and `account.register`, and the part of
