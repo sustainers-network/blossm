@@ -141,7 +141,8 @@ testing:
     - payload: {}
       code: 400
 
-    # 1. Should return an empty response if saving isn't necessary.
+    # 1. The email of the account the session already has: 202 with a
+    # challenge, as any other address is answered.
     - pre:
         # Make sure there is an account registered.
         - domain: account
@@ -166,7 +167,17 @@ testing:
           root: some-principal-root
           service: some-service
           network: some.network
-      code: 204
+      response:
+        receipt:
+          challenge:
+            root:
+            service:
+            network:
+      tokens:
+        - network:
+          type: challenge
+          value:
+      code: 202
 
     # 2. Returns successfully if saving a new account.
     - pre:

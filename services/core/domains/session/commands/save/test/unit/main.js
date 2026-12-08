@@ -837,9 +837,10 @@ describe("Command handler unit tests", () => {
       },
     });
   });
-  it("should return nothing if context principal is the account's principal", async () => {
+  it("answers the session's own account's email as any other, with a challenge that carries nothing and gives the session the account it has", async () => {
     const queryAggregatesFnFake = fake.returns([
       {
+        root: accountRoot,
         state: {
           principal: {
             root: contextPrincipalRoot,
@@ -857,13 +858,37 @@ describe("Command handler unit tests", () => {
     const hmacCreateFake = fake.returns(hmacEmail);
     replace(deps, "hmacCreate", hmacCreateFake);
 
+    const commandFnFake = fake.returns({
+      body: { _tokens, receipt: { challenge } },
+      statusCode,
+    });
+    const aggregateFnFake = fake();
+
     const result = await main({
       payload,
       context,
+      commandFn: commandFnFake,
+      aggregateFn: aggregateFnFake,
       queryAggregatesFn: queryAggregatesFnFake,
     });
 
-    expect(result).to.deep.equal();
+    // What a new address and another account's are answered.
+    expect(result).to.deep.equal({
+      response: { receipt: { challenge } },
+      statusCode,
+      tokens: _tokens,
+    });
+    expect(commandFnFake).to.have.been.calledOnceWith({
+      name: "issue",
+      domain: "challenge",
+      payload: { email },
+      options: {
+        // No roles are handed from the principal to itself.
+        events: [],
+        upgrade: { account: { root: accountRoot, service, network } },
+      },
+    });
+    expect(aggregateFnFake).to.not.have.been.called;
   });
   it("should throw correctly if the session is saved to a different account", async () => {
     const queryAggregatesFnFake = stub()

@@ -219,22 +219,21 @@ export default async ({
     }],
   });
 
-  // Don't log an event or issue a challange if
-  // the context already has the account's principal.
-  if (
-    account && 
+  // Whether the session already has the account's principal. It is answered
+  // as any other address is, with a challenge: one that carries no events,
+  // and whose upgrade gives the session the account it has.
+  const own =
+    account &&
     context.principal &&
     account.state.principal.root == context.principal.root &&
     account.state.principal.service == context.principal.service &&
-    account.state.principal.network == context.principal.network
-  )
-    return;
-     
+    account.state.principal.network == context.principal.network;
+
   // Keep a reference to the context's principal aggregate.
   let sessionPrincipalAggregate;
 
   // Check to see if the principal of the current session is already associated with an account.
-  if (context.principal) {
+  if (context.principal && !own) {
     // Get the subject associated with the principal of the current session.
     sessionPrincipalAggregate = await aggregateFn(context.principal.root, {
       domain: "principal",
@@ -252,7 +251,9 @@ export default async ({
   // If an account is found, merge the roles given to the principal already in the context
   // to the account's principal.
   // If not found, register a new account and set the principal to be the principal in the context.
-  const { events, principal, accountRoot } = account
+  const { events, principal, accountRoot } = own
+    ? { events: [], principal: account.state.principal, accountRoot: account.root }
+    : account
     ? await getEventsForPermissionsMerge({
         principal: account.state.principal,
         accountRoot: account.root,
