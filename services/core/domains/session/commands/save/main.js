@@ -173,8 +173,14 @@ export default async ({
 }) => {
   // A session is saved one of two ways: to an email, proved by a code mailed
   // to it, or to a username, proved by its password. Anything else is neither.
+  // Which is decided by the fields that were sent, whatever they hold: an
+  // empty username beside an email is still both.
   const { email, username, password } = payload;
-  if (email ? username || password : !username || !password)
+  const sent = (field) => field !== undefined;
+  if (
+    [email, username, password].includes(null) ||
+    (sent(email) ? sent(username) || sent(password) : !sent(username) || !sent(password))
+  )
     throw deps.badRequestError.message(
       "Send an email, or a username and its password.",
       { info: { reason: "sign-in-form" } }
@@ -182,7 +188,7 @@ export default async ({
 
   // The command that owns passwords does all of a password sign-in, and what
   // it answers is passed on as it is. The caller's address goes with the call.
-  if (username) {
+  if (sent(username)) {
     const {
       body: { _tokens, receipt, context: signedIn },
       statusCode,

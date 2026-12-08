@@ -121,6 +121,12 @@ testing:
         password: some-password
       code: 400
 
+    # An email sent with an empty username is still both: 400.
+    - payload:
+        email: some@accountemail.com
+        username: ""
+      code: 400
+
     # A username sent with no password: 400.
     - payload:
         username: some-username
