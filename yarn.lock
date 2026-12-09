@@ -588,6 +588,18 @@
     enabled "2.0.x"
     kuler "^2.0.0"
 
+"@dagrejs/dagre@3.1.4":
+  version "3.1.4"
+  resolved "https://registry.yarnpkg.com/@dagrejs/dagre/-/dagre-3.1.4.tgz#cc06b45c18ec0872851e35c66bd3202001275736"
+  integrity sha512-tW3fsvXxSteGpBHgT/hqPxBxTibPw409mH97S6LzXe+ddak2/RtPtYkYPo5gfvzBtnjxrZnoh8ft62zA3LDAZQ==
+  dependencies:
+    "@dagrejs/graphlib" "4.0.8"
+
+"@dagrejs/graphlib@4.0.8":
+  version "4.0.8"
+  resolved "https://registry.yarnpkg.com/@dagrejs/graphlib/-/graphlib-4.0.8.tgz#47fb755d9230981730765bf67e8cbec2aad5e2e2"
+  integrity sha512-B3G85dH8UebW+r2leKKmYp+YwzJnjCqT1eqDq04BtAbRa5ULgCQuVfsqEQsw+s4dvC01QEw9PE2QX1g7KWDATQ==
+
 "@google-cloud/common@^8.2.2":
   version "8.2.2"
   resolved "https://registry.npmjs.org/@google-cloud/common/-/common-8.2.2.tgz#60f9eed23431df051f9b36ed50a68c4d139ab241"
@@ -4100,6 +4112,11 @@ prettier@^2.0.4:
   version "2.8.8"
   resolved "https://registry.yarnpkg.com/prettier/-/prettier-2.8.8.tgz#e8c5d7e98a4305ffe3de2e1fc4aca1a71c28b1da"
   integrity sha512-tdN8qQGvNjw4CHbY+XXk0JgCXn9QiF21a55rBe5LJAU+kDyC4WQn4+awm2Xfk2lQMk5fKup9XgzTZtGkjBdP9Q==
+
+prismjs@1.30.0:
+  version "1.30.0"
+  resolved "https://registry.yarnpkg.com/prismjs/-/prismjs-1.30.0.tgz#d9709969d9d4e16403f6f348c63553b19f0975a9"
+  integrity sha512-DEvV2ZF2r2/63V+tK8hQvrR2ZGn10srHbXviTlcv7Kpzw8jWiNTqbVgjO3IY8RxrrOUF8VPMQQFysYYYv0YZxw==
 
 process-nextick-args@~2.0.0:
   version "2.0.1"

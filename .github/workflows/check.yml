@@ -23,4 +23,5 @@ jobs:
       - run: yarn check-imports
       - run: yarn check-behaviour
       - run: yarn check-comments
+      - run: yarn check-architecture
       - run: yarn test-units
