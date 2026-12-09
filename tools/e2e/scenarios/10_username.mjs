@@ -273,7 +273,7 @@ export default async (world) => {
     });
   let withoutEmail;
 
-  await step("asks to recover the password of an account with no email, is answered as for any username, and no code answers it", async () => {
+  await step("asks to recover the password of an account with no email, is answered as for any username, and a wrong guess is refused", async () => {
     const lost = actor("username-lost");
     await start(world, lost);
     const body = expect(

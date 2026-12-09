@@ -21,6 +21,7 @@ import {
   loadProcedures,
   readSource,
   SOURCE_FILES,
+  stripComments,
 } from "../check_wiring.mjs";
 import { KINDS, same } from "../deploy_all.mjs";
 import {
@@ -32,8 +33,9 @@ import {
 import { OUT_OF_SCOPE } from "../gate.mjs";
 import { unsafe } from "./safety.mjs";
 import { GUIDE, readGuide } from "./guide.mjs";
+import { JOURNEYS, readJourneys } from "./journeys.mjs";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 // The end-to-end scenarios. Only the words of each step are read from them.
 const SCENARIOS = "tools/e2e/scenarios";
@@ -284,7 +286,10 @@ const layout = (nodes, edges, { width, height }) => {
 // something the site cannot show truthfully, and fails the build. `denied`
 // lists what may appear in shown source and nowhere else: this deployment's
 // cloud coordinates.
-export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
+export const model = (
+  root,
+  { doc = DOC, guide: guideFile = GUIDE, journeys: journeysFile = JOURNEYS } = {}
+) => {
   const findings = [];
   const fail = (message) => {
     if (!findings.includes(message)) findings.push(message);
@@ -395,6 +400,8 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
         found.evidence.push(evidence);
       for (const action of detail?.actions || [])
         if (!found.actions.includes(action)) found.actions.push(action);
+      for (const action of detail?.inline || [])
+        if (!(found.inline ||= []).includes(action)) found.inline.push(action);
     }
   };
   const contracts = {};
@@ -479,13 +486,20 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
     // declare.
     if (config.procedure == "command") {
       const src = readSource(root, p.dir, "main.js");
-      const { events, skipped } = src
+      const { events, skipped, unread } = src
         ? emittedEvents(src, config)
-        : { events: [], skipped: 0 };
+        : { events: [], skipped: 0, unread: [] };
       contract.emits = [];
       contract.undeclared = [];
       contract.emitsUnread = skipped;
-      for (const { action, service, domain } of events) {
+      contract.carries = [];
+      // Events whose action is worked out as the code runs: the pattern each
+      // fits and the store it is for.
+      contract.unread = unread.flatMap(({ pattern, service, domain }) => {
+        const store = find({ service, domain, procedure: "event-store" });
+        return store ? [{ pattern, store: store.id }] : [];
+      });
+      for (const { action, service, domain, carried } of events) {
         const store = find({ service, domain, procedure: "event-store" });
         const at = `${p.dir} ${action}->${service}.${domain}`;
         if (
@@ -496,6 +510,14 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
           const named = `${service}.${domain}`;
           if (!contract.undeclared.some((e) => e.action == action && e.store == named))
             contract.undeclared.push({ action, store: named });
+          continue;
+        }
+        // An event written out inside a call to another command is handed
+        // to that command, which writes it or passes it on. It is listed,
+        // and no write is drawn from here.
+        if (carried) {
+          if (!contract.carries.some((e) => e.action == action && e.store == store.id))
+            contract.carries.push({ action, store: store.id });
           continue;
         }
         if (!contract.emits.some((e) => e.action == action && e.store == store.id))
@@ -535,6 +557,11 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
         procedure: "event-store",
       });
       contract.consumes.push({ action: rule.action, store: store.id });
+      // A command that answers with `afterCommit` for this rule has the
+      // request that saved the event run its work too, and wait for it.
+      const own = config.procedure == "command" && readSource(root, p.dir, "main.js");
+      const inline =
+        own && /\bafterCommit\b/.test(own) && own.includes(`"${rule.id}"`);
       edge({
         type: "subscribes",
         from: store.id,
@@ -542,7 +569,7 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
         mode: "pubsub",
         label: "delivers events",
         evidence: { file: `${p.dir}/blossm.yaml`, selector: `events: ${rule.id}` },
-        detail: { actions: [rule.action] },
+        detail: { actions: [rule.action], ...(inline && { inline: [rule.action] }) },
       });
     }
 
@@ -644,8 +671,10 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
     .filter((file) => path.dirname(file) == SCENARIOS && file.endsWith(".mjs"))
     .map((file) => {
       const [, number, name] = path.basename(file).match(/^(?:(\d+)_)?(.*)\.mjs$/);
-      const text = read(file);
-      included(file, text);
+      const raw = read(file);
+      included(file, raw);
+      // A step that is commented out is not a step.
+      const text = stripComments(raw);
       const steps = [
         ...text.matchAll(/\bstep\(\s*("(?:[^"\\\n]|\\.)*")\s*,/g),
       ].map((found) => ({
@@ -662,6 +691,17 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
   // Where things are drawn. Worked out here so the page ships no layout code.
   const byId = new Map(components.map((c) => [c.id, c]));
   const all = [...edges.values()].sort((a, b) => order(a.id, b.id));
+
+  // The authored journeys, held to the scenarios, edges and code above.
+  const { journeys, findings: untraced } = readJourneys(root, journeysFile, {
+    components,
+    edges: all,
+    contracts,
+    scenarios,
+    sources,
+  });
+  untraced.forEach(fail);
+  if (exists(journeysFile)) included(journeysFile, read(journeysFile));
   const drawn = all.filter((e) => !e.quiet);
   const groupList = [...groups.values()].sort((a, b) => order(a.id, b.id));
   const groupOfComponent = new Map(components.map((c) => [c.id, c.group]));
@@ -718,6 +758,7 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
       kinds: kindOrder,
       ...(guide && { guide }),
       scenarios,
+      ...(journeys && { journeys }),
       groups: groupList,
       components: components.sort((a, b) => order(a.id, b.id)),
       edges: all,

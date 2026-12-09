@@ -107,6 +107,8 @@ svg a:focus-visible { outline: none; }
 .arrow.e-writes { fill: var(--centre-ink); }
 @media (prefers-color-scheme: dark) { .arrow.e-writes { fill: var(--centre); } }
 .arrow.e-subscribes { fill: var(--plum-ink); }
+.e-external { stroke: var(--ink); stroke-width: 2.2; }
+.arrow.e-external { fill: var(--ink); }
 svg a:hover .edge, svg a:focus .edge { stroke-width: 3.6; }
 svg a.dim { opacity: 0.18; }
 
@@ -152,6 +154,45 @@ a.stage:hover, a.stage:focus, .domain:hover, .domain:focus { background: var(--p
 .domain.f-network { border-color: var(--branch-ink); }
 .scenario { background: var(--card); border: 1px solid var(--line); padding: 0.5rem 0.9rem; margin-bottom: 0.4rem; }
 .scenario summary { cursor: pointer; }
+
+/* A journey: one row to a hop, its words on the left and its arrow between
+   the lanes on the right. */
+.aim { max-width: 52rem; margin: 0.6rem 0; }
+.aim dd { font-size: 1.08rem; }
+.seq { overflow-x: auto; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); margin-top: 0.8rem; }
+.seq .defs { position: absolute; }
+.row { display: flex; width: max-content; min-width: 100%; }
+.words { flex: none; width: 22.5rem; position: sticky; left: 0; z-index: 1; display: flex; gap: 0.7rem; padding: 0.55rem 0.9rem; background: var(--card); border-right: 1px solid var(--line); }
+.hop { color: var(--ink); text-decoration: none; border-top: 1px solid var(--line); }
+.hop:hover .words, .hop:focus .words { background: var(--petal); }
+.hop .num { flex: none; width: 1.7rem; height: 1.7rem; font-size: 0.88rem; font-weight: 700; }
+.says { margin: 0; font-weight: 650; }
+.says em { font-weight: 400; }
+.says code, .v-journey h1 code { font-size: 0.92em; }
+.because { margin: 0.15rem 0 0; font-size: 0.9rem; color: var(--muted); }
+.tags { margin: 0.25rem 0 0; display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.tags:empty { display: none; }
+.tag { font-size: 0.72rem; font-weight: 600; padding: 0.05rem 0.5rem; border: 1px solid var(--line); color: var(--muted); }
+.tag.w-commit { border-color: var(--centre-ink); color: var(--centre-ink); background: var(--centre); }
+.tag.w-completion, .tag.w-nothing { border-color: var(--plum-ink); color: var(--plum-ink); }
+.tag.w-response { border-color: var(--petal-deep); color: var(--ink); }
+.lanes { position: relative; display: flex; align-items: center; }
+.lanes svg { display: block; position: relative; }
+.lanes svg { overflow: visible; }
+.end { text-anchor: middle; font-size: 10px; fill: var(--muted); }
+.lanes .life { position: absolute; inset: 0; height: 100%; }
+.life path { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; fill: none; }
+.aside { background: var(--ground); border-top: 1px solid var(--line); }
+.aside p { position: sticky; left: 0; margin: 0; padding: 0.45rem 0.9rem; font-size: 0.9rem; font-weight: 650; max-width: 62rem; }
+.heads { border-top: 1px solid var(--line); background: var(--card); }
+.heads .words { border-right-color: transparent; }
+.lane { flex: none; width: 83px; display: flex; flex-direction: column; justify-content: center; margin: 0.45rem 4px; padding: 0.3rem 0.35rem; border: 1.5px solid var(--petal-deep); background: var(--petal); text-align: center; font-size: 0.74rem; line-height: 1.25; overflow-wrap: anywhere; }
+.lane small { color: var(--muted); font-size: 0.66rem; }
+.lane.outside { border-style: dashed; border-color: var(--ink); background: var(--card); }
+.lane.k-command-gateway { border-color: var(--rose); background: var(--card); }
+.lane.k-event-store { border-color: var(--centre-ink); background: var(--centre); color: var(--centre-ink); }
+.lane.k-event-store small { color: var(--centre-ink); }
+a.open { font-weight: 700; }
 
 .node rect { fill: var(--petal); stroke: var(--petal-deep); stroke-width: 1.5; }
 .node .dot { fill: var(--centre); stroke: var(--card); stroke-width: 2; }
