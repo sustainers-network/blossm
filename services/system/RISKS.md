@@ -190,14 +190,17 @@ it is closed.
   - The file is made, checked and removed by its path, since Node opens no
     file relative to an open directory. The tool checks that the path still
     leads to the file it made before it writes and before it removes, and
-    writes only to the file it holds open. Something that replaces the file
-    or its directory in the moment between a check and a removal can still
-    have an empty file of its own removed. Only someone who can write to the
-    owner's own directory can do that.
-  - Only the file's own directory has to be the owner's alone. A directory
-    above it that someone else can write to lets them replace it, which the
-    tool finds out when it looks again and stops, with a key to revoke if
-    one was already made.
+    writes only to the file it holds open. The removal itself is by path, after
+    the last check. Something that replaces the file or its directory in the
+    moment between that check and the removal has whatever now sits at the
+    path removed instead, empty or not.
+  - Only the file's own directory has to be the owner's alone. Someone who
+    can write to that directory, or to any directory above it (which lets
+    them rename the owner's directory aside and put another in its place),
+    can make that replacement. The tool finds a replacement out when it
+    looks again and stops, with a key to revoke if one was already made,
+    but not one made in the moment before a removal. Run it with an output
+    path whose every parent directory is the owner's alone.
   - The mailed code is read from the terminal in raw mode. A terminal that
     records its input, or a screen share, is outside the tool.
 - **A key nobody holds the secret of stays.** Nothing lists a node's keys or
