@@ -65,7 +65,7 @@ export const loadProcedures = (root) =>
     });
 
 // Blanks out comments, keeping offsets and line breaks.
-const stripComments = (src) =>
+export const stripComments = (src) =>
   src
     .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
     .replace(
@@ -186,10 +186,13 @@ const handedOn = (src, open) => {
 // sent to, and the fields of its payload when that is written out. `skipped`
 // counts the ones whose action, domain or service is not a literal. One
 // written out inside a call to another command is `carried`: this command
-// hands it on and does not write it. `src` has
+// hands it on and does not write it. `unread` lists the skipped ones whose
+// action is a template and whose store is known: each with the pattern its
+// action fits, the parts worked out as the code runs left open. `src` has
 // its comments blanked out, and `config` is the command's blossm.yaml.
 export const emittedEvents = (src, config) => {
   const events = [];
+  const unread = [];
   let skipped = 0;
   const re = /(?:^|[,{\s])action\s*(?::\s*(?:"([^"]*)"|'([^']*)'))?/g;
   let m;
@@ -214,6 +217,16 @@ export const emittedEvents = (src, config) => {
     const service = property(flat, "service", config.service);
     if (!action || domain === null || service === null) {
       skipped++;
+      const [, template] = src.slice(at).match(/^action\s*:\s*`([^`]*)`/) || [];
+      if (template != undefined && domain !== null && service !== null)
+        unread.push({
+          pattern: template
+            .split(/\$\{[^}]*\}/)
+            .map((fixed) => fixed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+            .join(".+"),
+          service: service ?? config.service,
+          domain: domain ?? config.domain,
+        });
       continue;
     }
     const payloadAt = event.search(/[,{]\s*payload\s*:\s*\{/);
@@ -233,7 +246,7 @@ export const emittedEvents = (src, config) => {
             ) || [],
     });
   }
-  return { events, skipped };
+  return { events, skipped, unread };
 };
 
 // A file of a procedure with its comments blanked out, or null without one.

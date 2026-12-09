@@ -14,11 +14,11 @@ export const JOURNEYS = "docs/architecture/journeys.yaml";
 const EXTERNALS = ["person", "mail server"];
 // A hop the model has no edge for is one of these, with its line as evidence.
 const AUTHORED = ["calls", "reads", "writes"];
-// What waits for a hop. The first two are of a call that is waited for, the
-// last two of an event delivered through Pub/Sub: `completion` when the
-// request itself runs the event's work and waits, `nothing` when nobody does.
-const SYNC = ["response", "commit"];
-const ASYNC = ["completion", "nothing"];
+// What waits for a hop. A write is waited for until it is committed and a
+// call, route or read until it answers. An event delivered through Pub/Sub
+// is waited for by nothing, unless the request that saved it runs its work
+// too: the request then waits for its completion.
+const WAITS = ["response", "commit", "completion", "nothing"];
 const KEYS = [
   "edge",
   "external",
@@ -118,16 +118,20 @@ export const readJourneys = (
             if ("from" in hop || "to" in hop)
               wrong("an edge has its own ends, so the hop names none");
             // An event the edge does not list can still be named when its
-            // action is worked out as the code runs: the writer has events
-            // the model could not read, and the store declares the action.
-            // The hop then says so, and needs a line to show for it.
+            // action is worked out as the code runs: the writer has an event
+            // for this store whose action the model could not read and whose
+            // written-out part the name fits, and the store declares it. The
+            // hop then says so, and needs a line to show for it.
             const unread = list(hop.actions).filter(
               (action) => !(edge.actions || []).includes(action)
             );
             for (const action of unread)
               if (
                 edge.type != "writes" ||
-                !contracts[edge.from]?.emitsUnread ||
+                !(contracts[edge.from]?.unread || []).some(
+                  ({ pattern, store }) =>
+                    store == edge.to && new RegExp(`^${pattern}$`).test(action)
+                ) ||
                 !(contracts[edge.to]?.actions || []).includes(action)
               )
                 wrong(`${hop.edge} has no event "${action}"`);
@@ -139,6 +143,7 @@ export const readJourneys = (
               from: edge.from,
               to: edge.to,
               mode: edge.mode,
+              ...(edge.inline && { inline: edge.inline }),
               ...((hop.actions || edge.actions) && {
                 actions: list(hop.actions || edge.actions),
               }),
@@ -173,6 +178,17 @@ export const readJourneys = (
               );
             if (!("focus" in hop))
               wrong("an authored hop has no line to show for it");
+            // A write is of events its store declares, each named.
+            if (hop.authored == "writes") {
+              const declared = contracts[hop.to]?.actions || [];
+              if (byId.get(hop.to).kind != "event-store")
+                wrong(`${hop.to} is not an event store, so nothing is written to it`);
+              else if (!list(hop.actions).length)
+                wrong("an authored write names the events it writes");
+              for (const action of list(hop.actions))
+                if (!declared.includes(action))
+                  wrong(`${hop.to} declares no event "${action}"`);
+            }
             out = {
               authored: true,
               type: hop.authored,
@@ -193,17 +209,29 @@ export const readJourneys = (
 
           // What it says of waiting, held to how the edge is delivered.
           const { waitsFor } = hop;
-          const delivered = out.mode == "pubsub";
-          if (waitsFor != undefined && ![...SYNC, ...ASYNC].includes(waitsFor))
-            wrong(`"${waitsFor}" is not one of: ${[...SYNC, ...ASYNC].join(", ")}`);
-          else if (delivered && !ASYNC.includes(waitsFor))
-            wrong(
-              `${out.edge} is delivered through Pub/Sub, so it waits for one of: ${ASYNC.join(", ")}`
+          const what = out.edge || "the hop";
+          if (waitsFor != undefined && !WAITS.includes(waitsFor))
+            wrong(`"${waitsFor}" is not one of: ${WAITS.join(", ")}`);
+          else if (out.mode == "pubsub") {
+            // Whether the request runs the work too is read from the code
+            // of the command the event runs.
+            const inline = (out.actions || []).every((action) =>
+              (out.inline || []).includes(action)
             );
-          else if (!delivered && ASYNC.includes(waitsFor))
-            wrong(
-              `waits for "${waitsFor}", and ${out.edge || "the hop"} is not delivered through Pub/Sub`
-            );
+            const must = inline ? "completion" : "nothing";
+            if (waitsFor != must)
+              wrong(
+                inline
+                  ? `${what} is of work the request that saved the event runs too, so it waits for "completion"`
+                  : `${what} is delivered through Pub/Sub and no request runs its work, so it waits for "nothing"`
+              );
+          } else if (waitsFor != undefined) {
+            const must = out.type == "writes" ? "commit" : "response";
+            if (waitsFor != must)
+              wrong(
+                `waits for "${waitsFor}", and ${what} is a ${out.type == "writes" ? "write" : "call"}, which is waited for as "${must}"`
+              );
+          }
           for (const key of ["condition", "why"])
             if (key in hop && !said(hop[key])) wrong(`${key} has no text`);
 

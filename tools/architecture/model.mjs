@@ -21,6 +21,7 @@ import {
   loadProcedures,
   readSource,
   SOURCE_FILES,
+  stripComments,
 } from "../check_wiring.mjs";
 import { KINDS, same } from "../deploy_all.mjs";
 import {
@@ -399,6 +400,8 @@ export const model = (
         found.evidence.push(evidence);
       for (const action of detail?.actions || [])
         if (!found.actions.includes(action)) found.actions.push(action);
+      for (const action of detail?.inline || [])
+        if (!(found.inline ||= []).includes(action)) found.inline.push(action);
     }
   };
   const contracts = {};
@@ -483,13 +486,19 @@ export const model = (
     // declare.
     if (config.procedure == "command") {
       const src = readSource(root, p.dir, "main.js");
-      const { events, skipped } = src
+      const { events, skipped, unread } = src
         ? emittedEvents(src, config)
-        : { events: [], skipped: 0 };
+        : { events: [], skipped: 0, unread: [] };
       contract.emits = [];
       contract.undeclared = [];
       contract.emitsUnread = skipped;
       contract.carries = [];
+      // Events whose action is worked out as the code runs: the pattern each
+      // fits and the store it is for.
+      contract.unread = unread.flatMap(({ pattern, service, domain }) => {
+        const store = find({ service, domain, procedure: "event-store" });
+        return store ? [{ pattern, store: store.id }] : [];
+      });
       for (const { action, service, domain, carried } of events) {
         const store = find({ service, domain, procedure: "event-store" });
         const at = `${p.dir} ${action}->${service}.${domain}`;
@@ -548,6 +557,11 @@ export const model = (
         procedure: "event-store",
       });
       contract.consumes.push({ action: rule.action, store: store.id });
+      // A command that answers with `afterCommit` for this rule has the
+      // request that saved the event run its work too, and wait for it.
+      const own = config.procedure == "command" && readSource(root, p.dir, "main.js");
+      const inline =
+        own && /\bafterCommit\b/.test(own) && own.includes(`"${rule.id}"`);
       edge({
         type: "subscribes",
         from: store.id,
@@ -555,7 +569,7 @@ export const model = (
         mode: "pubsub",
         label: "delivers events",
         evidence: { file: `${p.dir}/blossm.yaml`, selector: `events: ${rule.id}` },
-        detail: { actions: [rule.action] },
+        detail: { actions: [rule.action], ...(inline && { inline: [rule.action] }) },
       });
     }
 
@@ -657,8 +671,10 @@ export const model = (
     .filter((file) => path.dirname(file) == SCENARIOS && file.endsWith(".mjs"))
     .map((file) => {
       const [, number, name] = path.basename(file).match(/^(?:(\d+)_)?(.*)\.mjs$/);
-      const text = read(file);
-      included(file, text);
+      const raw = read(file);
+      included(file, raw);
+      // A step that is commented out is not a step.
+      const text = stripComments(raw);
       const steps = [
         ...text.matchAll(/\bstep\(\s*("(?:[^"\\\n]|\\.)*")\s*,/g),
       ].map((found) => ({

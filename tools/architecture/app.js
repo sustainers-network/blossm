@@ -700,6 +700,7 @@
           "Delivery",
           undefined,
           h("p", {}, hop.external ? "To or from outside the network." : hop.authored ? "Made in the code of the procedure it leaves from." : MODE[hop.mode], " ", badge(hop.external || hop.authored ? "authored" : "derived")),
+          hop.inline && h("p", {}, "The command answers with ", h("code", {}, "afterCommit"), " for this event, so the request that saved it runs this work too, before it answers. ", badge("derived")),
           hop.waitsFor && h("p", {}, `What waits: ${WAIT[hop.waitsFor]}. `, badge("authored")),
           hop.condition && h("p", {}, `Happens when ${hop.condition}. `, badge("authored"))
         ),
@@ -713,8 +714,8 @@
           "Evidence",
           edge ? "derived" : "authored",
           edge && [h("p", {}, "The edge ", h("code", {}, edge.id), ", read from:"), readFrom(edge)],
-          hop.unread && h("p", {}, "The model reads no ", events({ actions: hop.unread }), " from this code: the action is worked out when it runs. The store declares it, and a person named it here, with the lines below as evidence. ", badge("authored")),
-          hop.authored && h("p", {}, "The model has no edge for this hop: what it writes is worked out when the code runs. A person wrote the hop, with the lines below as its evidence."),
+          hop.unread && h("p", {}, "The model reads no ", events({ actions: hop.unread }), " from this code: the action is worked out when it runs. The name fits the part of it that is written out and the store declares it. A person named it here, with the lines below as evidence. ", badge("authored")),
+          hop.authored && h("p", {}, "The model has no edge for this hop: what it writes is worked out when the code runs. A person wrote the hop, with the lines below as its evidence. The store declares each event it names."),
           hop.external && h("p", {}, "One end is outside the network, so the model has no edge for it."),
           h("p", { class: "muted" }, "That this hop happens here, in this order, is ", h("code", {}, D.journeys.file), ".")
         ),

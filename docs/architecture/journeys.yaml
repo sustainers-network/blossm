@@ -17,10 +17,11 @@
 # and may add only:
 #
 #   actions    which of the edge's events this hop is
-#   waitsFor   `response` or `commit` for a call that is waited for;
-#              `completion` or `nothing` for an event delivered through
-#              Pub/Sub: `completion` when the request runs the event's work
-#              itself and waits for it, `nothing` when nobody waits
+#   waitsFor   `commit` for a write that is waited for and `response` for a
+#              call, route or read. For an event delivered through Pub/Sub,
+#              `completion` when the command it runs answers with
+#              `afterCommit` for it, so the request that saved it runs the
+#              work too and waits, and `nothing` otherwise
 #   condition  when the hop happens
 #   why        one sentence: what it is for, and so what follows
 #   focus      words that are once in the code the hop leaves from (for a
@@ -31,10 +32,16 @@
 # scenario, a hop's edge is not in the model, a hop starts where no earlier
 # hop of its step arrived, what it waits for disagrees with how its edge is
 # delivered, or its focus is not once in the code. `actions` may name an event
-# the edge does not list only when the store declares it and its action is
-# worked out as the code runs: the page then says it was not read from the code. It cannot tell whether the
-# order is the true one, or whether a sentence is: every journey is shown as
-# an authored trace, and is changed in the same pull request as the behaviour.
+# the edge does not list when the code writes one for that store whose action
+# is worked out as it runs, the name fits the part that is written out, and
+# the store declares it: the page then says it was not read from the code. An
+# authored write names its events, each one its store declares.
+#
+# The gate cannot tell whether the order is the true one: a hop only has to
+# start where an earlier hop arrived, so hops written in another order can
+# pass. Nor can it tell whether a sentence is true. So every journey is shown
+# as an authored trace, and is changed in the same pull request as the
+# behaviour.
 # A trace follows the requests that succeed and leaves out most reads.
 version: 1
 
@@ -79,7 +86,7 @@ shared:
     - edge: writes:C.core.challenge.password>S.core.challenge
       actions: [authenticate]
       waitsFor: commit
-      why: The proof is written before anything else. It names the account and the second proof the account asks for, and never the username or the password.
+      why: With the try given back, the proof is written. It names the account and the second proof the account asks for, and neither the username nor the password.
       focus: await logEventsFn([prove(0)]);
     - edge: subscribes:S.core.challenge>C.core.challenge.password
       actions: [authenticate]
@@ -121,7 +128,7 @@ shared:
       focus: 'const account = await aggregateFn(accountRoot, { notFoundThrows: false });'
     - edge: calls:C.core.account.recover-password>C.core.challenge.issue
       waitsFor: response
-      why: A challenge is asked for in every case. Only an account with an email gives it an address to mail and a password to write when it is answered.
+      why: A challenge is asked for whatever was found. An account with an email gives it an address to mail and a password to write when it is answered. Without one it is given neither.
       focus: 'name: "issue",'
     - edge: writes:C.core.challenge.issue>S.core.challenge
       actions: [request]
@@ -135,7 +142,7 @@ shared:
       focus: 'action: "issue",'
     - external: person
       from: command-gateway.core.account
-      why: The answer is the same in every case, a 202 with one message and a token for answering the challenge. It does not say whether the username has an account or an email.
+      why: The answer is the same whatever the username has, a 202 with one message and a token for answering the challenge. It does not say whether the username has an account or an email.
 
 journeys:
   - id: username-sign-up
@@ -180,7 +187,7 @@ journeys:
             focus: '{ step: "principal-setup" }'
           - edge: calls:C.core.account.register>C.core.session.upgrade
             waitsFor: response
-            why: The session that registered is given the account and its principal, by the one command that gives a session an account.
+            why: The session that registered is given the account and its principal, by the command that writes an account into a session.
             focus: 'step: "session-upgrade",'
           - edge: writes:C.core.session.upgrade>S.core.session
             actions: [upgrade]
@@ -194,7 +201,7 @@ journeys:
             focus: 'action: "complete",'
           - edge: calls:C.core.account.register>C.core.session.access
             waitsFor: response
-            why: Only now is a token signed, for the session as it is stored.
+            why: With the work stored as done, a token is signed for the session as it is stored.
             focus: 'name: "access",'
           - external: person
             from: command-gateway.core.account
@@ -230,7 +237,7 @@ journeys:
           - edge: subscribes:S.core.challenge>C.comms.email.send-auth-code
             actions: [issue]
             waitsFor: nothing
-            why: The mail command is run for every challenge that is saved. Nobody waits for it.
+            why: Saving a challenge runs the mail command, whether or not it holds a mail. Nobody waits for it.
             focus: export default async ({ operation, context }) => {
           - edge: writes:C.comms.email.send-auth-code>S.comms.email
             actions: [complete]
@@ -261,7 +268,7 @@ journeys:
           - edge: writes:C.core.challenge.answer>S.core.challenge
             actions: [answer]
             waitsFor: commit
-            why: The answer is written before anything else. It holds what the work after it needs, and never the code.
+            why: With the count taken back, the answer is written. It holds what the work after it needs, and not the code.
             focus: 'action: "answer",'
           - edge: subscribes:S.core.challenge>C.core.challenge.answer
             actions: [answer]
@@ -272,7 +279,7 @@ journeys:
             from: C.core.challenge.answer
             to: S.core.account
             actions: [record-totp-step]
-            why: The use of the code is written to the account first, so the same code is not accepted again.
+            why: The work starts by writing the use of the code to the account, so the same code is not accepted again.
             focus: 'await logEventsFn([use], { step: `factor:${use.correctNumber}` });'
           - edge: calls:C.core.challenge.answer>C.core.session.upgrade
             waitsFor: response
@@ -355,7 +362,7 @@ journeys:
           - edge: writes:C.core.challenge.answer>S.core.challenge
             actions: [answer]
             waitsFor: commit
-            why: The answer is written before anything else. It holds what the work after it needs, and never the code.
+            why: With the count taken back, the answer is written. It holds what the work after it needs, and not the code.
             focus: 'action: "answer",'
           - edge: subscribes:S.core.challenge>C.core.challenge.answer
             actions: [answer]
@@ -393,7 +400,7 @@ journeys:
         title: The account has an email
       - id: unavailable
         title: No email, or no account
-        ends: The answer is the one any username gets. Nobody is mailed, so no code answers the challenge and nothing is replaced.
+        ends: The answer is the one any username gets. No code is delivered, and a wrong guess replaces nothing.
     steps:
       - label: recovers the password with a code mailed to that address, answered as before the address was added, and is signed in
         branch: available
@@ -425,7 +432,7 @@ journeys:
             actions: [answer]
             waitsFor: commit
             condition: the code is right
-            why: The answer is written before anything else. It carries the event that replaces the password, and never the code.
+            why: The answer is written before any of the work it sets off. It carries the event that replaces the password, and not the code.
             focus: 'action: "answer",'
           - edge: subscribes:S.core.challenge>C.core.challenge.answer
             actions: [answer]
@@ -477,7 +484,7 @@ journeys:
           - external: person
             to: command-gateway.core.challenge
             waitsFor: response
-            why: Nobody was sent the code. Whoever asked can only guess one, and sends it with the challenge token.
+            why: No code was delivered. The scenario sends a guess, with the challenge token.
           - edge: routes:command-gateway.core.challenge>C.core.challenge.answer
             waitsFor: response
             why: The gateway checks the challenge token and passes the code on.

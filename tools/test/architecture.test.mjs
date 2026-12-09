@@ -654,25 +654,53 @@ test("a hop has to be an edge of the model, and can say nothing the model says",
     model(journeyed(with_(2, (h) => ({ ...h, payload: { colour: "string" } })))).findings,
     at(2, 'a hop cannot say "payload"')
   );
-  // An action worked out as the code runs can be named when the store
-  // declares it, with a line to show for it.
+  // An action worked out as the code runs can be named when it fits the
+  // part of it that is written out and the store declares it, with a line to
+  // show for it. Another action the store declares cannot.
+  const store = (actions) =>
+    `procedure: event-store\ndomain: thing\nservice: a\nactions:\n${actions.map((a) => `  - ${a}\n`).join("")}schema:\n  colour: String\n${"runtimeServiceAccounts"}:\n  development: identity-3\n`;
   const worked = {
     [`${MAKE}/main.js`]:
       'export default async ({ payload }) => ({\n  events: [\n    { action: "make", root: "r", payload: {} },\n    { action: `${payload.colour}-mend`, root: "r", payload: {} },\n  ],\n});\n',
     [`${MAKE}/helper.js`]: null,
-    [`${THING}/event_store/blossm.yaml`]: `procedure: event-store\ndomain: thing\nservice: a\nactions:\n  - make\n  - mend\nschema:\n  colour: String\n${"runtimeServiceAccounts"}:\n  development: identity-3\n`,
-    [`${THING}/event_store/handlers.js`]: "export default { make: (state) => state, mend: (state) => state };\n",
+    [`${THING}/event_store/blossm.yaml`]: store(["make", "re-mend", "melt"]),
+    [`${THING}/event_store/handlers.js`]: 'export default { make: (state) => state, "re-mend": (state) => state, melt: (state) => state };\n',
   };
-  const mended = model(journeyed(with_(3, (h) => ({ ...h, actions: ["mend"], focus: "-mend" })), worked));
+  const mended = model(journeyed(with_(3, (h) => ({ ...h, actions: ["re-mend"], focus: "-mend" })), worked));
   assert.deepEqual(mended.findings, []);
-  assert.deepEqual(mended.data.journeys.list[0].steps[0].hops[2].unread, ["mend"]);
+  assert.deepEqual(mended.data.contracts["C.a.thing.make"].unread, [{ pattern: ".+-mend", store: "S.a.thing" }]);
+  assert.deepEqual(mended.data.journeys.list[0].steps[0].hops[2].unread, ["re-mend"]);
   assert.deepEqual(
     model(journeyed(with_(3, (h) => ({ ...h, actions: ["melt"], focus: "-mend" })), worked)).findings,
     at(3, 'writes:C.a.thing.make>S.a.thing has no event "melt"')
   );
+  assert.deepEqual(
+    model(journeyed(with_(3, (h) => ({ ...h, actions: ["re-mend"], focus: undefined })), worked)).findings.slice(0, 1),
+    at(3, '"re-mend" is not read from the code, so the hop has no line to show for it')
+  );
+  // An authored write is to an event store, of events it declares, each named.
+  const unwritten = {
+    ...worked,
+    [`${MAKE}/main.js`]:
+      'export default async ({ payload }) => ({\n  events: [{ action: `${payload.colour}`, root: "r", payload: {} }],\n});\n',
+  };
+  const write = (more) => with_(3, () => ({ authored: "writes", from: "C.a.thing.make", to: "S.a.thing", focus: "payload.colour", ...more }));
+  assert.deepEqual(model(journeyed(write({ actions: ["melt"] }), unwritten)).findings, []);
+  assert.deepEqual(
+    model(journeyed(write({ actions: ["mlet"] }), unwritten)).findings,
+    at(3, 'S.a.thing declares no event "mlet"')
+  );
+  assert.deepEqual(
+    model(journeyed(write({}), unwritten)).findings,
+    at(3, "an authored write names the events it writes")
+  );
+  assert.deepEqual(
+    model(journeyed(write({ to: "V.thing.things", actions: ["melt"] }), unwritten)).findings.slice(0, 1),
+    at(3, "V.thing.things is not an event store, so nothing is written to it")
+  );
   // A hop the model has an edge for is that edge, not an authored one.
   assert.deepEqual(
-    model(journeyed(with_(3, () => ({ authored: "writes", from: "C.a.thing.make", to: "S.a.thing", focus: 'action: "make"' })))).findings,
+    model(journeyed(with_(3, () => ({ authored: "writes", from: "C.a.thing.make", to: "S.a.thing", actions: ["make"], focus: 'action: "make"' })))).findings,
     at(3, "the model has the edge writes:C.a.thing.make>S.a.thing, so the hop is that edge")
   );
   const authored = model(journeyed(with_(3, () => ({ authored: "reads", from: "C.a.thing.make", to: "S.a.thing", focus: 'action: "make"' }))));
@@ -689,6 +717,16 @@ test("a hop has to be an edge of the model, and can say nothing the model says",
   );
 });
 
+test("a step that is commented out is not a step of its scenario", () => {
+  const commented = {
+    [SCENARIO]:
+      'export default async ({ step }) => {\n  // await step("makes one", async () => {});\n  /* await step("makes one", async () => {}); */\n  await step("twice", async () => {});\n};\n',
+  };
+  const { data, findings } = model(journeyed(undefined, commented));
+  assert.deepEqual(findings, [`${JOURNEYS}: journey "make-a-thing": "makes one" is not a step of ${SCENARIO}`]);
+  assert.deepEqual(data.scenarios[0].steps, [{ label: "twice", line: 4 }]);
+});
+
 test("a hop has to start where an earlier hop of its step arrived", () => {
   const at = (n, message) => [`${JOURNEYS}: journey "make-a-thing": step "makes one", hop ${n}: ${message}`];
   // Without the route, nothing reached the command that writes.
@@ -702,22 +740,51 @@ test("a hop has to start where an earlier hop of its step arrived", () => {
   );
 });
 
-test("what a hop waits for has to agree with how its edge is delivered", () => {
+test("what a hop waits for has to be what its edge is waited for as", () => {
   const at = (n, message) => [`${JOURNEYS}: journey "make-a-thing": step "makes one", hop ${n}: ${message}`];
   const waits = (n, waitsFor) => hops((all) => all.map((h, i) => (i == n - 1 ? { ...h, waitsFor } : h)));
+  // A projection is reached only through Pub/Sub: no request runs its work.
+  const delivered = 'subscribes:S.a.thing>P.thing.things is delivered through Pub/Sub and no request runs its work, so it waits for "nothing"';
+  for (const wait of ["response", "completion", undefined])
+    assert.deepEqual(model(journeyed(waits(4, wait))).findings, at(4, delivered));
+  // A write is waited for as a write, and a route as an answer.
+  for (const wait of ["nothing", "response", "completion"])
+    assert.deepEqual(
+      model(journeyed(waits(3, wait))).findings,
+      at(3, `waits for "${wait}", and writes:C.a.thing.make>S.a.thing is a write, which is waited for as "commit"`)
+    );
   assert.deepEqual(
-    model(journeyed(waits(4, "response"))).findings,
-    at(4, "subscribes:S.a.thing>P.thing.things is delivered through Pub/Sub, so it waits for one of: completion, nothing")
+    model(journeyed(waits(2, "commit"))).findings,
+    at(2, 'waits for "commit", and routes:command-gateway.a.thing>C.a.thing.make is a call, which is waited for as "response"')
   );
+  assert.deepEqual(model(journeyed(waits(3, undefined))).findings, []);
+});
+
+test("an event's work is waited for only where its command answers with afterCommit for it", () => {
+  const at = (n, message) => [`${JOURNEYS}: journey "make-a-thing": step "makes one", hop ${n}: ${message}`];
+  // The command runs on its own event, and has the request wait for that work.
+  const inline = {
+    [`${MAKE}/blossm.yaml`]: `procedure: command\nname: make\ndomain: thing\nservice: a\nevents:\n  - domain: thing\n    service: a\n    actions:\n      - make\n${"runtimeServiceAccounts"}:\n  development: identity-2\n`,
+    [`${MAKE}/main.js`]:
+      'const rule = "make.thing.a";\nexport default async ({ operation }) =>\n  operation\n    ? { events: [{ action: "mend", root: "r", payload: {} }] }\n    : { events: [{ action: "make", root: "r", payload: {} }], afterCommit: { rule } };\n',
+    [`${MAKE}/helper.js`]: null,
+    [`${THING}/event_store/blossm.yaml`]: `procedure: event-store\ndomain: thing\nservice: a\nactions:\n  - make\n  - mend\nschema:\n  colour: String\n${"runtimeServiceAccounts"}:\n  development: identity-3\n`,
+    [`${THING}/event_store/handlers.js`]: "export default { make: (state) => state, mend: (state) => state };\n",
+  };
+  const run = (waitsFor) =>
+    hops((all) => [...all.slice(0, 3), { edge: "subscribes:S.a.thing>C.a.thing.make", waitsFor }, all[4]]);
+  const waited = model(journeyed(run("completion"), inline));
+  assert.deepEqual(waited.findings, []);
+  assert.deepEqual(waited.data.edges.find((e) => e.id == "subscribes:S.a.thing>C.a.thing.make").inline, ["make"]);
   assert.deepEqual(
-    model(journeyed(waits(4, undefined))).findings,
-    at(4, "subscribes:S.a.thing>P.thing.things is delivered through Pub/Sub, so it waits for one of: completion, nothing")
+    model(journeyed(run("nothing"), inline)).findings,
+    at(4, 'subscribes:S.a.thing>C.a.thing.make is of work the request that saved the event runs too, so it waits for "completion"')
   );
+  // Without afterCommit for the rule, the request does not run it.
   assert.deepEqual(
-    model(journeyed(waits(3, "nothing"))).findings,
-    at(3, 'waits for "nothing", and writes:C.a.thing.make>S.a.thing is not delivered through Pub/Sub')
+    model(journeyed(run("completion"), { ...inline, [`${MAKE}/main.js`]: inline[`${MAKE}/main.js`].replace(", afterCommit: { rule }", "") })).findings,
+    at(4, 'subscribes:S.a.thing>C.a.thing.make is delivered through Pub/Sub and no request runs its work, so it waits for "nothing"')
   );
-  assert.deepEqual(model(journeyed(waits(4, "completion"))).findings, []);
 });
 
 test("a branch has a step, and a step's branch is one the journey has", () => {
