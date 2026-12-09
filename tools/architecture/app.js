@@ -258,6 +258,16 @@
     ];
   };
 
+  // Where an edge was read from.
+  const readFrom = (edge) =>
+    h(
+      "ul",
+      {},
+      edge.evidence.map((e) =>
+        h("li", {}, D.sources[e.file] ? link(toCode(e.file), e.file, "code") : h("code", {}, e.file), h("br"), h("span", { class: "muted" }, e.selector))
+      )
+    );
+
   // Evidence for one edge, in the drawer.
   const openDrawer = (edge) => {
     const [from, to] = [byId.get(edge.from), byId.get(edge.to)];
@@ -268,13 +278,7 @@
       edge.actions && h("p", {}, "Events: ", edge.actions.map((a, i) => [i ? ", " : "", h("code", {}, a)])),
       h("p", { class: "muted" }, MODE[edge.mode] || edge.mode),
       h("h3", {}, "Read from"),
-      h(
-        "ul",
-        {},
-        edge.evidence.map((e) =>
-          h("li", {}, D.sources[e.file] ? link(toCode(e.file), e.file, "code") : h("code", {}, e.file), h("br"), h("span", { class: "muted" }, e.selector))
-        )
-      )
+      readFrom(edge)
     );
     drawer.hidden = false;
     drawer.querySelector(".close").addEventListener("click", () => (drawer.hidden = true));
@@ -356,6 +360,26 @@
   const ref = (id) => link(toProcedure(id), id);
   const shape = (value) => h("pre", { class: "shape" }, JSON.stringify(value, null, 2));
 
+  // What a procedure's contract says, in the pieces more than one page shows.
+  const routeRow = (r) => [
+    h("code", {}, r.name),
+    r.protection,
+    r.privileges ? [].concat(r.privileges).join(", ") : "",
+    [r.context, r.subject && `subject ${r.subject}`, r.key && `token signed with the ${r.key} key`, r.root === true && "needs a root", r.root === false && "takes no root", r.vouched === true && "vouched", r.vouched === false && "not vouched", r.basic && "takes Basic credentials", r.passedTo && `passed to ${r.passedTo}`, r.local && "served by the gateway itself"].filter(Boolean).join(", "),
+  ];
+  const inputOf = (k) => [
+    k.root === true && h("p", {}, "Needs a ", h("code", {}, "root"), ": the one thing it acts on."),
+    k.root === false && h("p", {}, "Takes no ", h("code", {}, "root"), "."),
+    k.contexts && h("p", {}, "Needs in the token: ", k.contexts.map((x, i) => [i ? ", " : "", h("code", {}, x)])),
+    k.payload && table(["Field", "Type", "Optional"], Object.entries(k.payload).map(([name, f]) => [h("code", {}, name), typeof f == "object" && f ? String(f.type ?? "object") : String(f), typeof f == "object" && f && f.optional ? "yes" : "no"])),
+  ];
+  const answersOf = (k) => [
+    k.responseShapes && h("p", { class: "muted" }, "Field names and types of the answers the build's tests expect, with the values left out. Examples, not every answer there can be."),
+    k.responseShapes && k.responseShapes.map(shape),
+  ];
+  const parts = (b, names) =>
+    h("dl", {}, names.filter((part) => b.parts[part]).map((part) => [h("dt", {}, part == "Failure" ? "Errors and failure" : part), h("dd", {}, prose(b.parts[part]))]));
+
   const BEHAVIOUR = ["Caller", "Input", "Preconditions", "Result", "Events", "Timing", "Idempotency", "Concurrency", "Failure", "Assumed", "Tests"];
   const contract = (id) => {
     const c = byId.get(id);
@@ -367,12 +391,6 @@
     const publicRoutes = D.components.flatMap((g) =>
       (D.contracts[g.id].routes || []).filter((r) => r.target == id).map((r) => ({ ...r, gateway: g.id }))
     );
-    const routeRow = (r) => [
-      h("code", {}, r.name),
-      r.protection,
-      r.privileges ? [].concat(r.privileges).join(", ") : "",
-      [r.context, r.subject && `subject ${r.subject}`, r.key && `token signed with the ${r.key} key`, r.root === true && "needs a root", r.root === false && "takes no root", r.vouched === true && "vouched", r.vouched === false && "not vouched", r.basic && "takes Basic credentials", r.passedTo && `passed to ${r.passedTo}`, r.local && "served by the gateway itself"].filter(Boolean).join(", "),
-    ];
     const edgeList = (edges, other) =>
       h(
         "ul",
@@ -409,10 +427,7 @@
         card(
           "Input",
           "derived",
-          k.root === true && h("p", {}, "Needs a ", h("code", {}, "root"), ": the one thing it acts on."),
-          k.root === false && h("p", {}, "Takes no ", h("code", {}, "root"), "."),
-          k.contexts && h("p", {}, "Needs in the token: ", k.contexts.map((x, i) => [i ? ", " : "", h("code", {}, x)])),
-          k.payload && table(["Field", "Type", "Optional"], Object.entries(k.payload).map(([name, f]) => [h("code", {}, name), typeof f == "object" && f ? String(f.type ?? "object") : String(f), typeof f == "object" && f && f.optional ? "yes" : "no"]))
+          inputOf(k)
         ),
         card(
           "Events",
@@ -430,14 +445,13 @@
           "Behaviour",
           "authored",
           b && h("p", { class: "muted" }, "From ", h("code", {}, b.file), ". Reviewed, not measured."),
-          b && h("dl", {}, BEHAVIOUR.filter((part) => b.parts[part]).map((part) => [h("dt", {}, part == "Failure" ? "Errors and failure" : part), h("dd", {}, prose(b.parts[part]))])),
+          b && parts(b, BEHAVIOUR),
           b && b.risks.map((r) => h("details", {}, h("summary", {}, `Risk: ${r.section}`), h("p", { class: "muted" }, h("code", {}, r.file)), h("div", { class: "risk" }, r.text.split(/\n\s*\n/).map((p) => h("p", {}, prose(p))))))
         ),
         card(
           "Answers seen in tests",
           "derived",
-          k.responseShapes && h("p", { class: "muted" }, "Field names and types of the answers the build's tests expect, with the values left out. Examples, not every answer there can be."),
-          k.responseShapes && k.responseShapes.map(shape)
+          answersOf(k)
         ),
         card(
           "Code",
