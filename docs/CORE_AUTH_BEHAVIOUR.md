@@ -103,8 +103,10 @@ timestamp on each call is not made idempotent by the header: each row says.
 
 **After an event is written.** Its store publishes it, at least once, and may
 publish it twice. A projection reads the whole aggregate again on each notice,
-so the two views converge on the current state. ASSUMED: no test delivers a
-notice twice, late or out of order to a projection.
+so a notice played twice, late or out of order leaves the row a clean replay
+gives, as long as no two plays of one root are between their read and their
+write at once (`tools/test/projection_stress.test.mjs`). When two are, the
+row is the one written last, not the one read last: see `views/RISKS.md`.
 
 **A command that runs on an event.** A command that lists `events` in its
 `blossm.yaml`, as a projection does, is also run for each such event that is
@@ -2540,8 +2542,11 @@ the caller sees for such an error is unknown.
   in this repository.
 - Tests: `views/stores/sessions/projection/blossm.yaml`,
   `tools/e2e/scenarios/9_views.mjs`
-- Assumed: a notice delivered twice or late. A replay while sessions start.
-  A row is never removed, also after its session ends.
+- Assumed: how Pub/Sub and the replay's queue order and repeat what they
+  deliver: `tools/test/projection_stress.test.mjs` moves each notice and
+  queued task itself. A row is never
+  removed, also after its session ends. A row's trace names the requests up
+  to the start that was played and no later ones, which a replay adds.
 - Risks: `views/RISKS.md`
 
 ### V.session.sessions
@@ -2575,8 +2580,11 @@ the caller sees for such an error is unknown.
   delete pushes nothing.
 - Tests: `views/stores/scenes/projection/blossm.yaml`,
   `tools/e2e/scenarios/9_views.mjs`
-- Assumed: a notice delivered twice, late or out of order. A group so large
-  that listing and pushing outlast the 60 seconds Pub/Sub waits.
+- Assumed: how Pub/Sub and the replay's queue order and repeat what they
+  deliver, as for `P.session.sessions`. A group so large that listing and
+  pushing outlast the 60 seconds Pub/Sub waits. Not held: a play that read
+  the scene before it was deleted and writes after the deletion was played
+  leaves the deleted scene its row (`views/RISKS.md`).
 - Risks: `views/RISKS.md`
 
 ### V.scenes
