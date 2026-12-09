@@ -2399,8 +2399,9 @@ the caller sees for such an error is unknown.
 - Procedure: `services/system/domains/key/facts/valid`
 - Caller: internal only, no gateway route. `session.start` asks it about the
   key in its caller's token, or the `origin` of that token's session, sent
-  as the context's `key`.
-- Input: the context's `key`. A root in the path and a query are not read.
+  as the context's `origin`.
+- Input: the context's `origin`. A root in the path, a query and the
+  context's `key` are not read.
 - Result: 200, `valid: true` or `valid: false` and nothing else. A key is
   valid when the `state` fact answers for its root, which is what a strict
   route's key check asks, so a key is refused here exactly when it is there:

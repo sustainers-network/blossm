@@ -20,7 +20,7 @@ testing:
   # `code` is the status expected, 200 when none is stated. `response` expects
   # a body holding at least what is listed.
   steps:
-    # A created key in a scene that is there, named by the context: valid.
+    # A created key in a scene that is there, named as the context's origin: valid.
     - pre:
         # A registered scene in some-group-root.
         - domain: scene
@@ -68,12 +68,21 @@ testing:
               network: local.network
             network: some-network
       context:
-        key:
+        origin:
           root: some-key-root
           service: system
           network: local.network
       response:
         valid: true
+    # That key, still good, named as the context's `key`, as a connection's token names
+    # it, and no origin: not valid. Only the origin is read.
+    - context:
+        key:
+          root: some-key-root
+          service: system
+          network: local.network
+      response:
+        valid: false
     # A revoked key: not valid.
     - pre:
         # A second key.
@@ -100,7 +109,7 @@ testing:
           payload:
             revoked: 2020-01-01T00:00:00.000Z
       context:
-        key:
+        origin:
           root: some-revoked-key-root
           service: system
           network: local.network
@@ -116,7 +125,7 @@ testing:
           payload:
             deleted: 2020-01-03T00:02:12.000Z
       context:
-        key:
+        origin:
           root: some-key-root
           service: system
           network: local.network
@@ -137,7 +146,7 @@ testing:
           network: local.network
       response:
         valid: false
-    # A root in the path is not read. With no key in the context: not valid.
+    # A root in the path is not read. With no origin in the context: not valid.
     - root: some-key-root
       response:
         valid: false

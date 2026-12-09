@@ -8,7 +8,7 @@ chai.use(sinonChai);
 const { expect } = chai;
 
 const root = "some-key-root";
-const context = { key: { root, service: "system", network: "some-network" } };
+const context = { origin: { root, service: "system", network: "some-network" } };
 const refusal = (statusCode) =>
   Object.assign(new Error("some-message"), { statusCode });
 
@@ -29,12 +29,17 @@ describe("Fact unit tests", () => {
     });
     expect(result).to.deep.equal({ response: { valid: true } });
   });
-  it("should read the context's key and never a root or query that was sent", async () => {
+  it("should read the context's origin and never a root or query that was sent", async () => {
     const readFactFake = fake.resolves({ body: {} });
     await main({
       root: "some-other-root",
-      query: { root: "some-other-root", key: { root: "some-other-root" } },
-      context,
+      query: {
+        root: "some-other-root",
+        origin: { root: "some-other-root" },
+        context: { origin: { root: "some-other-root" } },
+      },
+      // A connection's own key is not what is asked about.
+      context: { ...context, key: { root: "some-other-root" } },
       readFactFn: readFactFake,
     });
     expect(readFactFake).to.have.been.calledOnceWith({
@@ -62,16 +67,18 @@ describe("Fact unit tests", () => {
     for (const malformed of [
       undefined,
       {},
-      { key: undefined },
-      { key: null },
-      { key: "" },
-      { key: root },
-      { key: {} },
-      { key: { root: "" } },
-      { key: { root: null } },
-      { key: { root: 1 } },
-      { key: { root: { root } } },
-      { key: { root: [root] } },
+      // A connection's token: it names a key, and came from none.
+      { key: { root, service: "system", network: "some-network" } },
+      { origin: undefined },
+      { origin: null },
+      { origin: "" },
+      { origin: root },
+      { origin: {} },
+      { origin: { root: "" } },
+      { origin: { root: null } },
+      { origin: { root: 1 } },
+      { origin: { root: { root } } },
+      { origin: { root: [root] } },
     ]) {
       const readFactFake = fake();
       const result = await main({
