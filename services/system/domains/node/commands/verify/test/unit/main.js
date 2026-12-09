@@ -67,7 +67,7 @@ describe("Command handler unit tests", () => {
         payload: { verified: new Date().toISOString() },
       },
     ]);
-    expect(result).to.deep.equal({ statusCode: 202 });
+    expect(result).to.deep.equal({ statusCode: 202, response: { network } });
   });
   it("should refuse when the DNS names another node, nothing, or fails", async () => {
     for (const records of [
@@ -86,11 +86,11 @@ describe("Command handler unit tests", () => {
       restore();
     }
   });
-  it("should return nothing if the node is already verified", async () => {
+  it("should answer the network alone, and write nothing, if the node is already verified", async () => {
     const { result, resolveTxt, logEventsFn } = await run([], {
       state: { verified: "2020-01-01T00:00:00.000Z" },
     });
-    expect(result).to.be.undefined;
+    expect(result).to.deep.equal({ response: { network } });
     expect(resolveTxt).to.not.have.been.called;
     expect(logEventsFn).to.not.have.been.called;
   });
@@ -119,7 +119,7 @@ describe("Command handler unit tests", () => {
           logEventsFn: fake.rejects(stale()),
         },
       });
-      expect(result).to.be.undefined;
+      expect(result).to.deep.equal({ response: { network } });
       expect(logEventsFn).to.have.been.calledOnce;
     });
     it("should ask the DNS again and write again when the node is still not verified", async () => {
@@ -127,7 +127,7 @@ describe("Command handler unit tests", () => {
       const { result, resolveTxt } = await run([["blossm-node=some-node-root"]], {
         args: { logEventsFn },
       });
-      expect(result).to.deep.equal({ statusCode: 202 });
+      expect(result).to.deep.equal({ statusCode: 202, response: { network } });
       expect(resolveTxt).to.have.been.calledTwice;
       expect(logEventsFn).to.have.been.calledTwice;
     });

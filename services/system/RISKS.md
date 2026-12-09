@@ -249,6 +249,12 @@ it is closed.
   principal and a group. It deletes each node's scene. The node, its
   principal and its group stay, as nothing removes one. An unverified node
   makes no keys.
+- **`node.verify` tells a node's admins the network it was registered
+  for.** Its answer names the network, verified or not. Only an admin of the
+  group of the node's own scene reaches the command, the same caller its
+  refusal already names the DNS record to, and the record that names the
+  node is public under that network. Nobody else is told, and nothing but
+  the network is.
 - **A node's verification never expires.** `node.verify` checks the DNS
   record once. A domain that changes hands keeps its old node verified, and
   that node keeps making keys, until someone removes it.

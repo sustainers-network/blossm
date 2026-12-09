@@ -8,6 +8,12 @@ const tries = 3;
 // its own root in that domain's DNS, which only the domain's owner can do:
 //
 //   _blossm.<network>  TXT  "blossm-node=<node root>"
+//
+// The answer names the network the node was registered for, verified now or
+// before. The caller is an admin of the node's own scene, who is told the
+// same network by the refusal below, and it is what the DNS record that
+// names the node is published under. It lets a caller that is about to make
+// a key check that the node in its token is the one it means.
 export default async ({ context, aggregateFn, logEventsFn }) => {
   const node = context.node;
 
@@ -18,8 +24,10 @@ export default async ({ context, aggregateFn, logEventsFn }) => {
   for (let attempt = 1; ; attempt++) {
     const nodeAggregate = await aggregateFn(node.root);
 
-    // If the node has already been verified, return.
-    if (nodeAggregate.state.verified) return;
+    const response = { network: nodeAggregate.state.network };
+
+    // If the node has already been verified, there is nothing to write.
+    if (nodeAggregate.state.verified) return { response };
 
     // A node that `node.register` has written and not yet finished can't be
     // verified: its `complete` is numbered right after its `register`, and a
@@ -56,7 +64,7 @@ export default async ({ context, aggregateFn, logEventsFn }) => {
           payload: { verified: deps.stringDate() },
         },
       ]);
-      return { statusCode: 202 };
+      return { statusCode: 202, response };
     } catch (error) {
       if (error.statusCode != 412 || attempt == tries) throw error;
     }
