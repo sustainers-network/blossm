@@ -1,0 +1,25 @@
+domain: key
+service: system
+
+# The facts this gateway serves, each at GET /<name>. `protection: context`
+# asks for no token, and reads the context of one that is sent and is good:
+# signed by this network's access key, for this network among its audiences,
+# and not expired. The build calls the route once, with no token, and it must
+# come back neither 401 nor 500 and up.
+facts:
+  # GET /valid: whether the key that the caller's own session comes from still
+  # stands. Another network's gateway asks it with its visitor's token. The
+  # fact reads only that token's `origin`, never the path or the query, and
+  # answers `valid: false` to a request with no token or a token with no
+  # origin. None of a strict route's checks run here: a token whose session
+  # is terminated or whose scene is deleted is answered about its key too.
+  - name: valid
+    protection: context
+
+#don't change
+procedure: fact-gateway
+
+# Runtime identity of this service only. Invokes the `valid` fact. No key or
+# database access.
+runtimeServiceAccounts:
+  development: blossm-key-fact-gateway@blossm-network-development.iam.gserviceaccount.com

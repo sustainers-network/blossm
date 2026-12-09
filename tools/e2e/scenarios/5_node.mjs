@@ -176,6 +176,29 @@ export default async (world) => {
     );
   });
 
+  // What another network's gateway asks for each request of its visitor: the
+  // visitor's own token, and nothing that names a key.
+  const stands = (auth, sent) =>
+    alice.fact("key.system", "valid", { ...sent, ...(auth && { auth }) });
+  const only = (reply, valid) => {
+    const body = expect(reply, 200);
+    check(
+      body.valid === valid && Object.keys(body).length == 1,
+      `the answer is ${JSON.stringify(body)}`
+    );
+  };
+
+  await step("the session is told the key it came from stands", async () => {
+    only(await stands({ cookies: visitor }), true);
+    // Alice's own session came from no key, and the connection names its
+    // key as something else. Naming the key in the path or the query asks
+    // about nothing.
+    const named = { root: key.root, query: { root: key.root } };
+    only(await stands(undefined, named), false);
+    only(await stands({ bearer: connection }, named), false);
+    only(await stands({ none: true }, named), false);
+  });
+
   await step("the node revokes the key, and it stops working", async () => {
     expect(
       await alice.command("key.system", "revoke", {}, { root: key.root }),
@@ -208,5 +231,7 @@ export default async (world) => {
     // connection started before.
     expect(await startAsNode(), 401);
     expect(await startAsVisitor(), 401);
+    // And the session it started is told so, the next time it is asked.
+    only(await stands({ cookies: visitor }), false);
   });
 };

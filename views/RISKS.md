@@ -92,7 +92,19 @@ What the views setup leaves open, so nobody has to rediscover it.
   stands and names the later ones too. A client that waits to see its own
   request in a session row's trace, for anything but the start, waits for
   nothing. Only the trace differs, never what a row holds or who sees it.
-- **Nothing ends a notice that can never be played.** No retry or
-  dead-letter policy is set for a projection's subscription in this
-  repository, and nothing here tests what Pub/Sub does with a play that
-  fails every time, or what Cloud Tasks does with a queued write that does.
+- **A notice that can never be played ends in the dead letters, once its
+  projection is deployed with `@blossm/cli` `0.0.1998`.** From that deploy
+  its subscription sends a failing notice again after 10 to 600 seconds and
+  moves it to `event-dead-letters` after about 20 attempts, where nothing
+  alerts anyone. It is closed by replaying the projection and then
+  `yarn dead-letters replayed` (`docs/DEVELOPMENT_SETUP.md`, "Dead
+  letters"). The row it was for stays as it was until that replay. A
+  subscription made by an earlier CLI has no such policy until the deploy.
+  Nothing here tests what Pub/Sub does with a play that fails every time:
+  Toolbox tests the subscription it asks for, not the cloud's delivery.
+- **A queued write or replay task that fails every time is deleted.** Its
+  queue tries it 200 times over about 8 days. Cloud Tasks keeps no dead
+  letters, so the write is then gone and its row is as it was. The service
+  writes one `cloud_task_terminal_failure` line to its log, which nothing
+  reads or alerts on, and which shows the loss without bringing the task
+  back. A replay of the projection does.

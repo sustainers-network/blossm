@@ -78,15 +78,29 @@ it is closed.
   until `key.revoke` is called. A scene cannot be restored, and no command
   deletes a node, so the node stays registered and verified with no scene
   to make a key in.
-- **Sessions that came from a key outlive it on strict routes.** Revoking
-  the key or deleting its node's scene stops new starts, as above. A
-  session already started through it carries the key's root as `origin`,
-  and the gateways' strict checks, read from `@blossm/cli` `0.0.1997`, look
-  at a token's `session`, `scene` and `key` and not at its `origin`. So such
-  a session goes on passing strict routes until its token expires, up to 90
-  days, unless it is terminated itself. Closing this is a Toolbox change:
-  the strict key check applied to `origin`. Until it ships, ending a node's
-  access does not end its visitors' sessions.
+- **Sessions that came from a key outlive it on a gateway that has not been
+  deployed again.** Revoking the key or deleting its node's scene stops new
+  starts, as above. A session already started through it carries the key's
+  root as `origin`. A gateway built with `@blossm/cli` `0.0.1998` checks
+  that origin on every strict route, by `key.state` on this network and by
+  the `key.valid` route from another, and refuses the session with a 401
+  from the next request after the key is gone. A gateway built with an
+  earlier CLI looks at a token's `session`, `scene` and `key` and not at its
+  `origin`, so there such a session goes on passing strict routes until its
+  token expires, up to 90 days, unless it is terminated itself. The check
+  holds gateway by gateway, from each one's own deploy, on this network and
+  on every other. What stays open after that:
+  - Routes that are not strict check no origin: `session.terminate`,
+    `session.change-scene` and `key.valid` itself. `session.start` checks it
+    in the command.
+  - The check is proven by Toolbox's own tests and by no test here: there
+    is no second network to run it from, and `tools/e2e/scenarios/5_node.mjs`
+    asks the `key.valid` route itself, not a strict route with a visitor's
+    token after the key is revoked.
+  - Each strict request of such a session costs the key's three internal
+    calls, and from another network one request to this one's gateway
+    first. While the key facts are down those sessions are refused on every
+    strict route, with a 500.
 - **Each start for another network costs three internal calls.**
   `session.start` asks `key.valid`, which asks `key.state`, which reads the
   key's events and asks `scene.deleted`, which reads the scene and the
@@ -100,10 +114,33 @@ it is closed.
   `key.state` fact returns the stored hash of the secret, so it is on no
   gateway: a node sees its secret once, in the answer to `key.create`.
   Putting the fact on a gateway again would hand that hash to anyone the
-  route lets in. `key.valid` answers only whether the key in the caller's own
-  token is good, and is on no gateway either. A gateway whose core network
-  is another network has no way to read `key.state`, so key sign-in there
-  does not work.
+  route lets in. A gateway whose core network is another network has no way
+  to read `key.state`, so key sign-in there does not work.
+- **`key.valid` is on a public route, and anyone can ask it.**
+  `GET f.key.system.<network>/valid` asks for no token. It answers only
+  whether the key that the caller's own session came from still stands:
+  the key is the `origin` of a token this network signed, written by
+  `session.start` alone, and never the path, the query or a connection's
+  `key`. So nobody learns of a key but their own session's, and a node's
+  visitor does learn, by asking, when the node's key has gone. What it
+  leaves open:
+  - Nothing limits how often it is asked, and this repository has no
+    limiter to put in front of it. A request with no token or no origin
+    costs the gateway and the fact and reads nothing. A request with a
+    session token of another network costs the three internal calls below,
+    each time, for the 90 days the token lasts and after its key is gone.
+    The stream path of the route, `/valid/stream`, costs the same.
+  - None of a strict route's checks run on it. A token whose session is
+    terminated, or whose scene is deleted, is still answered about its key.
+    The gateway that asks has run its own checks first.
+  - A token that names a connection's own key is answered `false`, not
+    whether that key is good. A machine token of another network is not
+    checked through this route.
+  - When the key or scene facts cannot be reached the answer is a 500, and
+    a gateway that asks lets nothing through: another network's visitors
+    are refused on its strict routes while this one's key facts are down.
+    The same holds when this gateway cannot check a token that was sent,
+    such as when the public key cannot be fetched: a 5xx, and no answer.
 - **A request to `key.create` can be answered 409 when its notice runs at
   the same moment.** Its step `principal-setup` writes two events, and the
   released store can take a step it reads while the other run commits it
@@ -148,7 +185,7 @@ it is closed.
 - **A dead letter is found only when the owner looks.** `yarn dead-letters
   check`, run by the owner after every deploy and once a day
   (`docs/DEVELOPMENT_SETUP.md`, "Dead letters"), is all that finds one, for
-  every command of every service. A day missed is a day a notice sits
+  every command and projection of every service. A day missed is a day a notice sits
   unseen, and after 31 days it is dropped. The check is one pull, and
   Pub/Sub may give a pull nothing while something is there, so one check
   that finds nothing does not show the dead letters to be empty: the
@@ -169,11 +206,13 @@ it is closed.
   cannot read the view's rows: they are behind a gateway that answers a
   signed-in session of the row's groups, and nothing gives the owner's
   `gcloud` a read of a view. Empty queues also do not show that every play
-  was done: a task that ran out of tries is deleted and leaves its queue
-  empty too. So a replay that lost work looks done to the tool, and the
-  owner's own look at the view is what would find it. A read of a view for
-  the owner, or a count of the tasks that ran out of tries, would close
-  this.
+  was done: a task that ran out of its 200 tries is deleted and leaves its
+  queue empty too. A service built with `@blossm/cli` `0.0.1998` writes one
+  `cloud_task_terminal_failure` line to its log when that happens, which
+  the tool does not read. So a replay that lost work looks done to the
+  tool, and the owner's own look at the view, or at the log for that line,
+  is what would find it. A read of a view for the owner, or the tool
+  reading that line, would close this.
 - **Sending `key.create` or `connection.open` again makes another.** Each call
   makes a new key or a new connection token, whatever idempotency value is
   sent. A caller who never got its answer and asks again leaves an unused key

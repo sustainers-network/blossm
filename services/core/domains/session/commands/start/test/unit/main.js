@@ -149,7 +149,7 @@ describe("Command handler unit tests", () => {
       name: "valid",
       domain: "key",
       service: "system",
-      context: { key: origin },
+      context: { origin },
     });
 
     expect(result).to.deep.equal({
@@ -340,7 +340,7 @@ describe("Command handler unit tests", () => {
       name: "valid",
       domain: "key",
       service: "system",
-      context: { key },
+      context: { origin: key },
     });
     expect(result.tokens).to.deep.equal([
       { network: nodeNetwork, type: "access", value: token },
@@ -398,7 +398,7 @@ describe("Command handler unit tests", () => {
         name: "valid",
         domain: "key",
         service: "system",
-        context: { key: malformed },
+        context: { origin: malformed },
       });
       expect(error.statusCode).to.equal(401);
     }
@@ -494,7 +494,7 @@ describe("Command handler unit tests", () => {
         name: "valid",
         domain: "key",
         service: "system",
-        context: { key: context.origin },
+        context: { origin: context.origin },
       });
       expect(error.statusCode).to.equal(401);
       expect(error.message).to.equal("This key isn't valid.");
@@ -509,7 +509,7 @@ describe("Command handler unit tests", () => {
       context: { network: nodeNetwork, key, origin: { root: "some-other-key-root" } },
       readFactFn: readFactFake,
     });
-    expect(readFactFake.firstCall.args[0].context).to.deep.equal({ key });
+    expect(readFactFake.firstCall.args[0].context).to.deep.equal({ origin: key });
     expect(result.response.context.origin).to.deep.equal({ root: key.root });
   });
   it("should throw correctly", async () => {

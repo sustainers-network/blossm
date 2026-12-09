@@ -29,8 +29,10 @@ name the procedure has. The check works the id out from the procedure.
 
 ## Rules every row shares
 
-Read from the Toolbox packages that `@blossm/cli` 0.0.1997 builds with. None of
+Read from the Toolbox packages that `@blossm/cli` 0.0.1998 builds with. None of
 this is tested in this repository except where an end-to-end scenario is named.
+A rule holds for a service once it is deployed with that CLI: what is
+deployed is not recorded here.
 
 **Addresses.** A command route is `POST https://c.<domain>.<service>.<network>/<name>`
 with a JSON body of `payload`, `headers.issued`, and optionally
@@ -46,11 +48,28 @@ with no context.
   (`access` unless the row says otherwise) as a cookie or a bearer header, or
   it is answered 401. Then, on every request and with nothing remembered: a
   terminated session is answered 401, a deleted scene or a principal no longer
-  in the scene's group 401, a revoked key 401. Proven for sessions, scenes and
-  keys by `tools/e2e/scenarios/1_visitor.mjs`, `4_team.mjs` and `5_node.mjs`.
+  in the scene's group 401, a revoked key 401. A session that came from a
+  key, whose token names it as `origin`, is answered 401 once that key is no
+  longer good: on this network the gateway reads the key's `state` fact, as
+  for a token that holds a key, and a gateway of another network asks this
+  one's `key.valid` route with the caller's own token. Only a 200 holding
+  `valid: true` and nothing else lets the request through, only
+  `valid: false` is a 401, and any other answer or a failure to ask is a
+  500. Proven for sessions, scenes and keys by
+  `tools/e2e/scenarios/1_visitor.mjs`, `4_team.mjs` and `5_node.mjs`. The
+  origin check is proven by none of them.
+- A signed token whose claims are missing or of the wrong type, such as no
+  audience, is refused as bad credentials, 401.
 - `context`: a token is read if one is sent and valid, and is never required.
-  None of the three checks above run. `session.start` checks a token's key
-  itself, see its row.
+  None of the checks above run. A token that is refused (none, malformed,
+  forged, expired, for another audience: every 401) is left out and the
+  request goes on with no caller. A token that could not be checked, such as
+  when the public key cannot be fetched, fails the request with that error,
+  5xx, and it does not go on as if nobody had called. `session.start` checks
+  a token's key itself, see its row.
+- `vouched`: beside the user's token the request carries one this network
+  issued to a node. That token must hold a connection and a key and name a
+  network, and the user's token the same network, or 403.
 - `none`: no token is read.
 - `privileges` other than `none`: the caller's roles are looked up and weighed
   against the role files, and a caller without the privilege is answered 403.
@@ -95,6 +114,17 @@ Numbered stores are written first, and the queued ones only after those
 succeed. Nothing undoes one store's write when another fails. What a command
 does after its events (`thenFn`) is not retried if the service stops.
 
+**A queued task.** Every queue a deployment makes, of a command, an event
+store, a projection or a view store, is given one policy when it is made and
+again at each deploy: a task that fails is sent again after 10 seconds, then
+double that each time up to an hour, 200 times in all, about 8 days, and is
+then deleted. Every attempt is in the queue's log. Cloud Tasks keeps no dead
+letters. When the last attempt fails, a service that is not public writes one
+line of JSON to its log, `cloud_task_terminal_failure`, with the queue, the
+task, the status and the route's pattern, and no body, query, token or
+address. It shows the loss and brings nothing back, and it is a hint: whoever
+may call the service can write the headers it goes by.
+
 **Idempotency.** An event's key is a hash made from the caller's
 `headers.idempotency`, the event's root when the command gives one, its action,
 domain and service, the procedures on its path and its payload. A store drops
@@ -122,7 +152,9 @@ as the step `complete` for that source event and keeps once; a notice that
 arrives after it is stored is answered 204 without the command's code running.
 A notice is answered 204 only once `complete` is stored. Until then it is sent
 again, after 10 to 600 seconds, and after about 20 failed attempts it is moved
-to the `event-dead-letters` topic, where nothing alerts anyone. A failure is
+to the `event-dead-letters` topic, where nothing alerts anyone. A projection's
+notices are delivered the same way, and a deploy sets that delivery again on
+a subscription that is already there. A failure is
 logged with the rule, the event's hash, the status and the error's type and
 code, never its message. The build of such a command saves the event of each
 `event` step, pushes its notice four times, two of them at once, and then runs
@@ -181,7 +213,9 @@ the caller sees for such an error is unknown.
 - Concurrency: does not arise, the root is new.
 - Failure: if signing fails nothing is written. If the store refuses, the
   token was signed and is never sent. If the key cannot be checked the error
-  is thrown, and nothing is signed or written.
+  is thrown, and nothing is signed or written. If a token was sent and the
+  gateway cannot check it, the request fails with a 5xx and starts nothing:
+  it is not started as if no token had been sent.
 - Tests: `services/core/domains/session/commands/start/test/unit/main.js`,
   `services/core/domains/session/commands/start/blossm.yaml`,
   `tools/e2e/scenarios/1_visitor.mjs`, `tools/e2e/scenarios/5_node.mjs`,
@@ -288,7 +322,8 @@ the caller sees for such an error is unknown.
 - Route: `services/core/domains/session/command_gateway#terminate`
 - Caller: a session. `protection: context`, so the gateway does not check that
   the session is live or its scene still there. Needs `session` in the token,
-  or 403.
+  or 403. A token the gateway cannot check fails the request with a 5xx, not
+  that 403.
 - Input: none.
 - Preconditions: the session is not terminated, or 400.
 - Result: 202. The `access` cookie is cleared. From the next request every
@@ -310,7 +345,8 @@ the caller sees for such an error is unknown.
 - Procedure: `services/core/domains/session/commands/change_scene`
 - Route: `services/core/domains/session/command_gateway#change-scene`
 - Caller: a session with a principal. `protection: context`, as for
-  `terminate`. Needs `session` and `principal` in the token, or 403.
+  `terminate`, a token that cannot be checked included. Needs `session` and
+  `principal` in the token, or 403.
 - Input: `scene` (the scene's root).
 - Preconditions: the principal holds a role in the scene's group, or 403. The
   scene is not deleted and the session not terminated, or 400. The scene's
@@ -2026,7 +2062,8 @@ the caller sees for such an error is unknown.
 - Route: `services/core/domains/scene/command_gateway#register`
 - Caller: through the route (`strict`, `privileges: none`, `vouched`): a
   user's token together with a token this network issued to a node of the
-  user's network, or 403. Inside the deployment: a command that owns the
+  user's network, or 403. Both tokens must name that network: two that name
+  none do not agree. Inside the deployment: a command that owns the
   subject, such as `node.register`.
 - Input: `subject` (`root`, `domain`, `service`, and `network`, which must be
   the caller's network). An internal caller may pass the option
@@ -2397,23 +2434,41 @@ the caller sees for such an error is unknown.
 ### F.system.key.valid
 
 - Procedure: `services/system/domains/key/facts/valid`
-- Caller: internal only, no gateway route. `session.start` asks it about the
-  key in its caller's token, or the `origin` of that token's session, sent
-  as the context's `key`.
-- Input: the context's `key`. A root in the path and a query are not read.
-- Result: 200, `valid: true` or `valid: false` and nothing else. A key is
-  valid when the `state` fact answers for its root, which is what a strict
-  route's key check asks, so a key is refused here exactly when it is there:
-  `false` when `state` answers 401 (revoked, or its scene deleted or closed
-  to it) or 404 (no such key), and for a
-  key with no root, an empty one or one that is not a string, without asking.
-  Nothing is remembered between requests.
-- Failure: any other failure of `state` is thrown, and the caller does not
-  take it for an answer.
+- Route: `services/system/domains/key/fact_gateway#valid`
+- Caller: a session of another network, or that network's gateway with its
+  visitor's token, at `GET f.key.system.<this network>/valid`.
+  `protection: context`: no token is asked for, and one that is sent is read
+  when this network signed it, names this network among its audiences and
+  has not expired, which a token `session.start` signs for another network
+  does. Inside the deployment `session.start` asks it about the key in its
+  caller's token, or the `origin` of that token's session, sent as the
+  context's `origin`.
+- Input: the `origin` of the token's context, which only `session.start`
+  writes. A root in the path, a query and the context's `key` are not read,
+  so a caller names no key but the one its own session came from.
+- Result: 200, `valid: true` or `valid: false` and nothing else, with
+  `Cache-Control: no-store`. A key is valid when the `state` fact answers for
+  its root, which is what a strict route's key check asks, so a key is
+  refused here exactly when it is there: `false` when `state` answers 401
+  (revoked, or its scene deleted or closed to it) or 404 (no such key), and
+  for an origin with no root, an empty one or one that is not a string,
+  without asking. The same `false` answers a request with no token, with a
+  token that is not good, with a session that came from no key and with a
+  connection's own token. Nothing is remembered between requests.
+- Failure: any other failure of `state` is thrown, 500 at the gateway, and
+  the caller does not take it for an answer. A token the gateway cannot
+  check is a 5xx too, never `valid: false`. A gateway of another network
+  that asks takes only a 200 holding `valid`, a boolean, and nothing else:
+  anything different refuses its request with a 500.
 - Tests: `services/system/domains/key/facts/valid/test/unit/main.js`,
   `services/system/domains/key/facts/valid/blossm.yaml`,
   `tools/e2e/scenarios/5_node.mjs`
-- Assumed: none noted.
+- Assumed: the gateway itself, and the gateways that ask. That it sends the
+  fact the context of a good token and none for a refused one, fails for
+  one it cannot check, and puts a caller's query where the fact
+  does not read a context from, is read from the Toolbox packages and run
+  only by a build and by the e2e scenario. `tools/test/concurrent_runs.test.mjs`
+  asks the fact with the contexts such a gateway would send.
 - Risks: `services/system/RISKS.md` (Key and connection)
 
 ### S.system.key
@@ -2615,9 +2670,13 @@ the caller sees for such an error is unknown.
 - Input: the session's state as it stands when the notice is played.
 - Result: one row for the session, holding its `device`, in the context of
   that session alone.
-- Failure: a failed play is not acknowledged and Pub/Sub delivers it again.
-  How often and for how long: unknown, no retry or dead-letter policy is set
-  in this repository.
+- Failure: a failed play is not acknowledged and Pub/Sub delivers it again
+  after 10 to 600 seconds. After about 20 failed attempts the notice is moved
+  to `event-dead-letters`, and is closed there by a replay and
+  `yarn dead-letters replayed`. A queued write or replay task that fails is
+  tried 200 times over about 8 days and then deleted, with one
+  `cloud_task_terminal_failure` line in the service's log and nothing that
+  brings it back.
 - Tests: `views/stores/sessions/projection/blossm.yaml`,
   `tools/e2e/scenarios/9_views.mjs`
 - Assumed: how Pub/Sub and the replay's queue order and repeat what they
@@ -2652,8 +2711,8 @@ the caller sees for such an error is unknown.
 - Result: a row holding the scene's `subject`, shown to the scene's group. No
   row for a deleted scene, whichever event is being played. After a write, an
   update is pushed to each principal of the row's groups.
-- Failure: a failed play is not acknowledged and Pub/Sub delivers it again:
-  how often is unknown, as for `P.session.sessions`. If a group's principals cannot be
+- Failure: a failed play is not acknowledged and Pub/Sub delivers it again,
+  and ends in the dead letters, as for `P.session.sessions`. If a group's principals cannot be
   listed, or the push fails, the row stays written and that push is lost. A
   delete pushes nothing.
 - Tests: `views/stores/scenes/projection/blossm.yaml`,

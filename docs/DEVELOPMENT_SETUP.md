@@ -44,7 +44,7 @@ re-checked since.
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1993` | Verified locally on 2026-12-08; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1998` | Verified locally on 2026-12-09; run the install in your checkout too |
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
@@ -61,11 +61,15 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.1997`, from Toolbox source
-`68f5c915ff83d351782e3f0b33f462f47547b21c`.
+since is `@blossm/cli` `0.0.1998`, from Toolbox source
+`bf92db043a3e0575a1a58a5e1434663e8031e10f`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.1997` on
-2026-12-09. `0.0.1993` makes a command gateway's build test wait until the
+`package.json` pins `@blossm/cli` to an exact version: `0.0.1998` on
+2026-12-09. It is the first whose strict routes check the key a session
+comes from, whose routes that ask for no token fail when a token cannot be
+checked, whose projection subscriptions have the dead-letter policy and
+whose queues all have one retry and logging policy: each holds for a
+service only once that service is deployed with it. `0.0.1993` makes a command gateway's build test wait until the
 gateway listens: with `0.0.1992` the `system.connection` gateway's build was
 refused a connection twice. Do not deploy with an earlier CLI than `0.0.1992`: from it on a
 command gateway names each caller with a keyed hash of its address, commands
@@ -329,7 +333,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1997` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1998` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
@@ -416,8 +420,8 @@ What each grant is for, from the generated build steps:
 | `artifactregistry.writer` on `blossm` | `docker push` |
 | `cloudkms.viewer` on the ring | Describe the ring and keys, find them present and skip creation |
 | `run.developer`, `serviceAccountUser` on `blossm-session` | `gcloud run deploy --service-account` |
-| `cloudtasks.queueAdmin` | Describe, create and update both queues |
-| `pubsub.admin` | Describe and create the five topics. For a command that runs on events: make its subscription and the project's `event-dead-letters` topic and subscription, and set who may publish to and read from them, which `pubsub.editor` cannot do |
+| `cloudtasks.queueAdmin` | Describe, create and update both queues, and set the retry and logging policy on each at every deploy |
+| `pubsub.admin` | Describe and create the five topics. For a command that runs on events, and for a projection: make its subscription, set its delivery again when it is already there, and make the project's `event-dead-letters` topic and subscription, and set who may publish to and read from them, which `pubsub.editor` cannot do |
 | `cloudscheduler.admin`, `serviceAccountUser` on `executer` | Describe, create and update both jobs with an `executer` OIDC token |
 
 The four roles in the loop are project-wide because the build creates the
@@ -641,7 +645,8 @@ another, on each `create` event of the key store, and so are
 `core.challenge.answer` on each `answer` event of the challenge store,
 `core.scene.register` on each `register` event of the scene store and
 `system.node.register` on each `register` event of the node store. Such a
-command's deployment lets the identity call it, makes its subscription, and makes the project's one
+command's deployment, and a projection's, lets the identity call it, makes
+its subscription or sets the delivery of the one that is there, and makes the project's one
 `event-dead-letters` topic and pull subscription if they are not there, with
 the grants Pub/Sub's own account needs to move a notice to them. How to look
 at a dead letter and send it again is under [Dead letters](#dead-letters)
@@ -649,10 +654,13 @@ below.
 
 ## Dead letters
 
-A notice that a command, or a projection once its subscription has a
-dead-letter policy, could not finish in about 20 tries is moved to the
+A notice that a command or a projection could not finish in about 20 tries
+is moved to the
 project's `event-dead-letters` subscription. It is kept there for 31 days
-and then dropped. Nothing alerts anyone that one has arrived, so the owner
+and then dropped. A projection's subscription has that policy from its
+first deploy with `@blossm/cli` `0.0.1998`: one made by an earlier CLI
+goes on sending a failing notice for as long as Pub/Sub keeps it, until
+its projection is deployed again. Nothing alerts anyone that one has arrived, so the owner
 looks: **after every deploy, and once a day**, until an alert does it.
 
 ```bash

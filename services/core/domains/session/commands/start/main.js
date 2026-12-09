@@ -11,7 +11,7 @@ export default async ({ payload, context = {}, readFactFn }) => {
   // `origin`. This route asks for no token, so none of a strict route's
   // checks have run: the key is checked here, on every such start, with
   // nothing remembered. `key.valid` owns what a good key is and answers only
-  // that. A token for another network that names neither is checked the
+  // that, about the `origin` of the context it is sent. A token for another network that names neither is checked the
   // same, and has no key to be good. One answer for every start refused.
   const inherits = context.network && context.network != process.env.NETWORK;
   const key = "key" in context ? context.key : context.origin;
@@ -20,7 +20,7 @@ export default async ({ payload, context = {}, readFactFn }) => {
       name: "valid",
       domain: "key",
       service: "system",
-      context: { key },
+      context: { origin: key },
     });
     if (read?.body?.valid !== true)
       throw deps.invalidCredentialsError.message("This key isn't valid.");

@@ -2028,6 +2028,117 @@ test("session.start: a key's connection and its sessions start nothing once the 
   }
 });
 
+// `key.valid` as its gateway route asks it: with the context of the token
+// the caller holds, whatever root and query the caller sent. The route asks
+// for no token, so a request with none, or with one that is not good, comes
+// with no context at all.
+const asked = (r, context, sent = {}) => r.fact("valid.key.system", { context, ...sent });
+const stands = { statusCode: 200, body: { valid: true } };
+const gone = { statusCode: 200, body: { valid: false } };
+// A session the key's connection started for the node's network, as the
+// node's visitor holds it.
+const visitorOf = async (r, root, key) =>
+  (
+    await r.request("start.session.core", {
+      payload: { device: { type: "desktop", platform: "browser", agent: "some-agent" } },
+      context: { network: key.network, key: { root, service: "system", network } },
+    })
+  ).body.context;
+
+test("key.valid: a session of another network is told whether the key it came from stands, and nothing of any other key", async () => {
+  const { r, key, revoke } = await madeKey();
+  const root = r.store("system.key").events()[0].headers.root;
+  const visitor = await visitorOf(r, root, key);
+  assert.deepEqual(visitor.origin, { root });
+  assert.equal(visitor.network, "some.node-network");
+
+  // The whole answer is the one word, signed in or not.
+  assert.deepEqual(await asked(r, visitor), stands);
+  assert.deepEqual(
+    await asked(r, { ...visitor, principal: { root: "some-founder-root", service: "core", network } }),
+    stands
+  );
+
+  // A second key of the same node, and its own visitor.
+  const second = await r.request("create.key.system", {
+    payload: { name: "some-other-name", roles: ["NodeNetwork"] },
+    context: inNode,
+    claims,
+  });
+  await r.settled();
+  const other = await visitorOf(r, second.body.root, key);
+  assert.deepEqual(await asked(r, other), stands);
+
+  // Naming a good key anywhere but in the token's origin asks about no key:
+  // in the path, in the query, as a connection's `key`, with no token, with
+  // a session of this network, and with an origin that is not a reference.
+  const named = {
+    root,
+    query: { root, key: { root }, origin: { root }, context: { origin: { root } } },
+  };
+  for (const context of [
+    undefined,
+    {},
+    { network, session },
+    { network: key.network, session: visitor.session },
+    { network: key.network, key: { root, service: "system", network } },
+    { ...visitor, origin: root },
+    { ...visitor, origin: [root] },
+    { ...visitor, origin: {} },
+    { ...visitor, origin: { root: { root } } },
+    { ...visitor, origin: { root: "some-key-that-was-never-made" } },
+  ])
+    assert.deepEqual(await asked(r, context, named), gone);
+
+  assert.equal((await revoke()).statusCode, 202);
+
+  // At once, and with nothing more than for a key that was never made.
+  assert.deepEqual(await asked(r, visitor), gone);
+  // The other key's visitor cannot be made to ask about the revoked one, nor
+  // the revoked key's visitor about the good one.
+  assert.deepEqual(await asked(r, other, named), stands);
+  assert.deepEqual(
+    await asked(r, visitor, {
+      root: second.body.root,
+      query: { root: second.body.root, origin: { root: second.body.root } },
+    }),
+    gone
+  );
+  await r.settled();
+
+  // The key's store out of reach is no answer: the request fails, and is
+  // not taken for a key that is gone or one that stands.
+  r.store("system.key").aggregate = async () => {
+    throw Object.assign(new Error("some-outage"), { statusCode: 500 });
+  };
+  const failed = await asked(r, other);
+  assert.equal(failed.statusCode, 500);
+  assert.equal(failed.body, undefined);
+  // A request that names no origin reads nothing, and is still answered.
+  assert.deepEqual(await asked(r, undefined, named), gone);
+});
+
+test("key.valid: the answer is no once the node's scene is deleted, or the key is put out of its group", async () => {
+  for (const end of [
+    (r) => r.request("delete.scene.core", { payload: { scene: inNode.scene }, context: inNode }),
+    (r, key) =>
+      r.request("change-principals.group.core", {
+        root: inNode.group.root,
+        options: { operation: "set", principals: [{ ...key.principal, roles: [] }] },
+        context: inNode,
+        claims,
+      }),
+  ]) {
+    const { r, key } = await madeKey();
+    const visitor = await visitorOf(r, r.store("system.key").events()[0].headers.root, key);
+    assert.deepEqual(await asked(r, visitor), stands);
+    assert.equal((await end(r, key)).statusCode, 202);
+    await r.settled();
+    assert.ok(!actions(r, "system.key").includes("revoke"));
+    assert.deepEqual(await asked(r, visitor), gone);
+  }
+});
+
 // Emails. A session is saved to one, an account is given one, and a password
 // is replaced through one, each by a code that `challenge.issue` makes and
 // `challenge.answer` takes. Both are run for real, with the stand-ins for
