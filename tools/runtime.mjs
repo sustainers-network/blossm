@@ -14,6 +14,25 @@
 // publishes for a committed event, the queue a command leaves a write for
 // (written at once), the time a step's write takes to reach its store (none,
 // or as long as a test holds it), and tokens.
+//
+// Views, when `views` names any. Real: each projection's handlers.js,
+// @blossm/projection-play for a notice and for a replayed root,
+// @blossm/projection-replay for a replay, each event store's aggregate, and
+// @blossm/view-store-mutations for what a write and a removal send a view
+// store. Modelled, each further from what is deployed than the rest here:
+// - The projection's main function, which is a file of the CLI's template
+//   and not a package. Here it does what that file does with an answer of
+//   `id`, `update`, `del` and `context`, and throws on any other key, so it
+//   cannot quietly do less than the real one. It pushes no update to a
+//   channel.
+// - The view store's table: one row per id, a field set whole at its path.
+//   No schema, so no field is dropped or cast, and no lock: a write is one
+//   step here, as the lock on a row's id makes it one step in PostgreSQL.
+// - Pub/Sub: a notice for a view is kept in that view's `notices` until a
+//   test plays it. Nothing delivers, repeats or retries one by itself.
+// - Cloud Tasks: what a replay queues, each root to play and then each
+//   write, is kept in `tasks` until a test delivers it, in the order the
+//   test picks. Nothing retries a task that fails.
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
@@ -28,6 +47,9 @@ import getEvent from "@blossm/event-store-get-event";
 import aggregate from "@blossm/event-store-aggregate";
 import createEvent from "@blossm/create-event";
 import eventRules from "@blossm/merge-cli-template/src/event_rules.js";
+import play from "@blossm/projection-play";
+import replay from "@blossm/projection-replay";
+import { write, remove, plan } from "@blossm/view-store-mutations";
 import { preconditionFailed, resourceNotFound } from "@blossm/errors";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
@@ -96,7 +118,14 @@ const matches = (event, query) =>
 // `stores` and `commands` are directories of the repository. `standIns` are
 // commands that are not run for real, each a function from the body it is
 // sent to the body it answers, keyed like `access.session.core`.
-export default async ({ network, stores, commands, standIns = {} }) => {
+// `views` are pairs of directories, `{ projection, store }`.
+export default async ({
+  network,
+  stores,
+  commands,
+  standIns = {},
+  views = [],
+}) => {
   const storeOf = {};
   const commandOf = Object.fromEntries(
     Object.entries(standIns).map(([id, answer]) => [
@@ -107,6 +136,7 @@ export default async ({ network, stores, commands, standIns = {} }) => {
       },
     ])
   );
+  const viewOf = {};
   const notices = [];
   // Steps on their way to a store, kept here while `holds` says so: work
   // done for an event can stall between two of its writes, so the writes of
@@ -119,7 +149,14 @@ export default async ({ network, stores, commands, standIns = {} }) => {
 
   // The notice a store publishes for an event, pushed to every command with
   // a rule for its topic. Nothing waits for it, as nothing does for Pub/Sub.
-  const notify = (event) =>
+  const notify = (event) => {
+    const { root, action, domain, service } = event.headers;
+    for (const view of Object.values(viewOf))
+      if (view.listensTo({ action, domain, service }))
+        view.notices.push({ root, action, domain, service });
+    return toCommands(event);
+  };
+  const toCommands = (event) =>
     Object.values(commandOf)
       .filter(({ rules }) => rules.some(({ id }) => id == event.headers.topic))
       .map((command) => {
@@ -261,6 +298,21 @@ export default async ({ network, stores, commands, standIns = {} }) => {
           query: { ...(!hash && { root, number }) },
         }),
       aggregate: (root) => scope.run(env, () => state(root)),
+      // Writes events as `seed` does, and publishes them.
+      write: (events) =>
+        call(env, post, {
+          body: {
+            returnEvents: true,
+            eventData: events.map((event) => ({
+              event: createEvent({
+                domain: env.DOMAIN,
+                service: env.SERVICE,
+                network: env.NETWORK,
+                ...event,
+              }),
+            })),
+          },
+        }).then(({ body }) => body.events),
       // Every root whose state holds each pair's value at its key, as the
       // store's query answers: it finds roots by their events and keeps
       // those whose state matches.
@@ -437,9 +489,224 @@ export default async ({ network, stores, commands, standIns = {} }) => {
     };
   }
 
+  const same = (a, b) => JSON.stringify(a) == JSON.stringify(b);
+  const reach = (doc, path) =>
+    path.split(".").reduce((part, key) => part?.[key], doc);
+
+  for (const { projection: projectionDir, store: storeDir } of views) {
+    const { config, module } = load(projectionDir);
+    const { config: kept } = load(storeDir);
+    const handlers = await module("handlers.js");
+    const env = {
+      NAME: config.name,
+      ...(config.context && { CONTEXT: config.context }),
+      NETWORK: network,
+      CORE_NETWORK: network,
+    };
+    const before = {};
+    const tasks = [];
+    let rows = new Map();
+
+    // The table. `plan` is the stores' own reading of a write.
+    const table = (held) => ({
+      writeFn: async ({ query, data }) => {
+        const { update, upsert } = plan({ query, data });
+        const { $set = {}, $setOnInsert = {}, ...others } = update;
+        if (Object.keys(others).length || Object.keys(query).length != 1)
+          throw new Error("This model of a view store only sets fields by id.");
+        const id = query["headers.id"];
+        const found = held.get(id);
+        if (!found && !upsert) return null;
+        const doc = structuredClone(found || { headers: { id } });
+        for (const [path, value] of Object.entries({
+          ...(!found && $setOnInsert),
+          ...$set,
+        })) {
+          const keys = path.split(".");
+          const last = keys.pop();
+          keys.reduce((part, key) => (part[key] ??= {}), doc)[last] =
+            structuredClone(value);
+        }
+        held.set(id, doc);
+        return structuredClone(doc);
+      },
+      removeFn: async (query) => {
+        let deletedCount = 0;
+        for (const [id, doc] of held)
+          if (
+            Object.entries(query).every(([path, value]) =>
+              same(reach(doc, path), value)
+            )
+          )
+            deletedCount += held.delete(id);
+        return { deletedCount };
+      },
+    });
+
+    // What the projection's main function does with a handler's answer.
+    // `send` is how a write or a removal reaches the view store.
+    const mainFn =
+      (send) =>
+      async ({ aggregate, action, push }) => {
+        const { domain, service, root } = aggregate.headers;
+        const handler = handlers[service]?.[domain];
+        if (!handler) return;
+        const { id, update, del, context, ...more } = await handler({
+          state: aggregate.state,
+          id: root,
+          readFactFn: async () => undefined,
+          ...(action && { action }),
+        });
+        if (Object.keys(more).length)
+          throw new Error(
+            `This model of a projection does not cover ${Object.keys(more)}.`
+          );
+        const within = env.CONTEXT && (context || aggregate.context?.[env.CONTEXT]);
+        if ((env.CONTEXT && !within) || !id) return;
+        const sent = within && {
+          [env.CONTEXT]: {
+            root: within.root,
+            service: within.service,
+            network: within.network,
+          },
+        };
+        await send({
+          id,
+          root,
+          del: !!del,
+          push,
+          body: {
+            update,
+            ...(sent && { context: sent }),
+            ...(aggregate.groups && { groups: aggregate.groups }),
+            ...(aggregate.txIds && {
+              trace: { domain, service, txIds: aggregate.txIds },
+            }),
+          },
+        });
+      };
+
+    // A write or a removal as the view store's handlers pass it on.
+    const apply = (held) => {
+      const { writeFn, removeFn } = table(held);
+      const put = write({ writeFn, formatFn: ({ body }) => body });
+      const take = remove({ removeFn });
+      return ({ id, del, body }) =>
+        scope.run(env, () =>
+          del ? take({ id, context: body.context }) : put({ id, body })
+        );
+    };
+
+    // A root's state as its store holds it now, as the projection asks.
+    const reads = (hooked) => async ({ root, domain, service, notFoundThrows = true }) => {
+      if (hooked) await before.aggregate?.({ root, domain, service });
+      const found = await store({ domain, service }).aggregate(root);
+      if (!found && notFoundThrows)
+        throw resourceNotFound.message("This root wasn't found.");
+      return found && JSON.parse(JSON.stringify(found));
+    };
+
+    const queue = async (task) => {
+      await before.queue?.(task);
+      tasks.push(task);
+    };
+    // A play pushed by Pub/Sub writes before it answers. One with no action,
+    // which a replay queues, leaves its write to the queue and answers.
+    const live = apply(rows);
+    const send = async (work) => {
+      if (!work.push)
+        return queue({ kind: "write", root: work.root, run: () => live(work) });
+      await before.write?.(work);
+      await live(work);
+    };
+    const played = play({ mainFn: mainFn(send), aggregateFn: reads(true) });
+    const answer = (req) =>
+      call(env, played, req).then(
+        ({ statusCode }) => ({ statusCode }),
+        (error) => ({ statusCode: error.statusCode, error })
+      );
+    const stores = config.replay || config.events;
+    const replayed = replay({
+      replayStores: stores,
+      rootStreamFn: async ({ fn, domain, service }) => {
+        const roots = new Set(
+          store({ domain, service })
+            .events()
+            .map(({ headers }) => headers.root)
+        );
+        for (const root of roots) await fn({ root });
+      },
+      playFn: ({ root, domain, service }) =>
+        queue({
+          kind: "play",
+          root,
+          run: () => answer({ body: { root, domain, service } }),
+        }),
+    });
+
+    viewOf[config.name] = {
+      before,
+      // Notices not played yet, each `{ root, action, domain, service }`.
+      notices: [],
+      listensTo: ({ action, domain, service }) =>
+        config.events.some(
+          (events) =>
+            events.domain == domain &&
+            events.service == service &&
+            events.actions.includes(action)
+        ),
+      // Who a row is for, as the view store's blossm.yaml says.
+      grouped: !!kept.group,
+      // A notice as Pub/Sub pushes it. Answers the play's status.
+      play: (notice) =>
+        answer({
+          body: {
+            message: {
+              data: Buffer.from(JSON.stringify(notice)).toString("base64"),
+            },
+          },
+        }),
+      // A replay: every root of the stores it replays is queued to be
+      // played. Answers the replay's status.
+      replay: () =>
+        call(env, replayed, {}).then(
+          ({ statusCode }) => ({ statusCode }),
+          (error) => ({ statusCode: error.statusCode, error })
+        ),
+      // What a replay has queued and nobody has delivered: `{ kind, root }`.
+      tasks: () => tasks.map(({ kind, root }) => ({ kind, root })),
+      // Runs the queued task at `index` and answers what it answered.
+      deliver: (index = 0) => tasks.splice(index, 1)[0].run(),
+      rows: () => structuredClone([...rows.values()]),
+      // A view store that lost these rows, or every row.
+      lose: (ids) =>
+        (ids || [...rows.keys()]).forEach((id) => rows.delete(id)),
+      // What a view is to hold: the rows an empty view store has once every
+      // root of the replayed stores is played once, one after another, each
+      // write landing before the next root is read.
+      rebuilt: async () => {
+        const clean = new Map();
+        const once = play({
+          mainFn: mainFn(apply(clean)),
+          aggregateFn: reads(false),
+        });
+        for (const { domain, service } of stores)
+          for (const root of new Set(
+            store({ domain, service })
+              .events()
+              .map(({ headers }) => headers.root)
+          ))
+            await call(env, once, { body: { root, domain, service } });
+        return structuredClone([...clean.values()]);
+      },
+    };
+  }
+
   return {
     // A store by its service and domain, as `core.scene`.
     store: (name) => storeOf[name],
+    // A view by its name, as `scenes`.
+    view: (name) => viewOf[name],
     // A request to a command. Answers its status and body, or the error.
     // `callerHmac` is the caller's name, as a gateway passes it on.
     request: (

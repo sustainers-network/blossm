@@ -91,3 +91,58 @@ export const apart = (events, actions) => {
     .filter(([, held]) => actions.some((action) => !held.includes(action)))
     .map(([id, held]) => `request ${id} wrote only ${held.join(", ")}`);
 };
+
+// What a view shows that it should not, and what it lacks, set against the
+// rows a clean replay of the committed events gives (the runtime's
+// `rebuilt`). Each difference is named by its direction:
+// MORE: a row, or someone a row is shown to, that the events do not give.
+// LESS: a row the events give that is not there, or not shown to someone.
+// OTHER: a row for the right people that holds something else.
+// When a row was made and changed is not compared, nor which requests it is
+// traced to: `traces` sets those apart.
+const shownTo = ({ headers }) => [
+  ...(headers.groups || []).map(
+    ({ root, service, network }) => `group ${root}:${service}:${network}`
+  ),
+  ...(headers.context
+    ? [`context ${Object.values(headers.context).join(":")}`]
+    : []),
+];
+export const differences = (rows, rebuilt) => {
+  const found = [];
+  const held = new Map(rows.map((row) => [row.headers.id, row]));
+  const due = new Map(rebuilt.map((row) => [row.headers.id, row]));
+  for (const [id, row] of held) {
+    const wanted = due.get(id);
+    if (!wanted) {
+      found.push(`MORE: a row for ${id}, which the events give no row`);
+      continue;
+    }
+    const [to, dueTo] = [shownTo(row), shownTo(wanted)];
+    for (const who of to)
+      if (!dueTo.includes(who)) found.push(`MORE: ${id} is shown to ${who}`);
+    for (const who of dueTo)
+      if (!to.includes(who)) found.push(`LESS: ${id} is not shown to ${who}`);
+    if (JSON.stringify(row.body) != JSON.stringify(wanted.body))
+      found.push(
+        `OTHER: ${id} holds ${JSON.stringify(row.body)}, not ${JSON.stringify(wanted.body)}`
+      );
+  }
+  for (const id of due.keys())
+    if (!held.has(id)) found.push(`LESS: no row for ${id}`);
+  return found.sort();
+};
+
+// The rows whose trace, the requests a row says it came from, is not the one
+// a clean replay gives.
+export const traces = (rows, rebuilt) => {
+  const due = new Map(rebuilt.map((row) => [row.headers.id, row.trace]));
+  return rows
+    .filter(
+      (row) =>
+        due.has(row.headers.id) &&
+        JSON.stringify(row.trace) != JSON.stringify(due.get(row.headers.id))
+    )
+    .map((row) => row.headers.id)
+    .sort();
+};
