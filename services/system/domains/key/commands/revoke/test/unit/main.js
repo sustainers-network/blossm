@@ -33,9 +33,32 @@ describe("Command handler unit tests", () => {
     clock.restore();
     restore();
   });
-  it("should revoke the key and take away its role", async () => {
+  const removeRole = {
+    domain: "principal",
+    service: "core",
+    action: "remove-roles",
+    root: principal.root,
+    payload: {
+      roles: [{ id: "NodeNetwork", subject: { ...node, domain: "node" } }],
+    },
+  };
+  // What the owner of a group's principals is asked once the events are
+  // written: that the key's principal hold nothing in the scene's group.
+  const reconciled = async (thenFn, commandFn) => {
+    expect(commandFn).to.not.have.been.called;
+    expect(await thenFn()).to.be.undefined;
+    expect(commandFn).to.have.been.calledOnceWith({
+      domain: "group",
+      service: group.service,
+      name: "change-principals",
+      root: group.root,
+      options: { operation: "set", principals: [{ ...principal, roles: [] }] },
+    });
+  };
+  it("should revoke the key, take away its role over the node, and then its place in the group", async () => {
     const aggregateFn = fake.resolves(key());
-    const result = await main({ root, context, aggregateFn });
+    const commandFn = fake.resolves({ statusCode: 202 });
+    const { thenFn, ...result } = await main({ root, context, aggregateFn, commandFn });
 
     expect(aggregateFn).to.have.been.calledWith(root);
     expect(result).to.deep.equal({
@@ -46,41 +69,35 @@ describe("Command handler unit tests", () => {
           correctNumber: 1,
           payload: { revoked: new Date().toISOString() },
         },
-        {
-          domain: "principal",
-          service: "core",
-          action: "remove-roles",
-          root: principal.root,
-          payload: {
-            roles: [
-              { id: "NodeNetwork", subject: { ...node, domain: "node" } },
-              { id: "GroupMember", subject: { ...group, domain: "group" } },
-              { id: "GroupAdmin", subject: { ...group, domain: "group" } },
-            ],
-          },
-        },
-        {
-          domain: "group",
-          service: group.service,
-          network: group.network,
-          action: "remove-admins",
-          root: group.root,
-          payload: { admins: [principal.root] },
-        },
+        removeRole,
       ],
     });
+    await reconciled(thenFn, commandFn);
   });
-  it("should only resend the role removal if the key is already revoked", async () => {
+  it("should take away what the key held again if the key is already revoked", async () => {
     // An earlier attempt can have revoked the key and failed before the
-    // removal was queued.
+    // rest was done.
     const aggregateFn = fake.resolves(key({ revoked: "2020-01-01T00:00:00.000Z" }));
-    const { events } = await main({ root, context, aggregateFn });
-    expect(events.map((event) => event.action)).to.deep.equal([
-      "remove-roles",
-      "remove-admins",
-    ]);
-    expect(events[0].payload.roles[0].id).to.equal("NodeNetwork");
-    expect(events[0].correctNumber).to.be.undefined;
+    const commandFn = fake.resolves({ statusCode: 204 });
+    const { thenFn, events } = await main({ root, context, aggregateFn, commandFn });
+    expect(events).to.deep.equal([removeRole]);
+    await reconciled(thenFn, commandFn);
+  });
+  it("should fail when the group's owner does, so that revoking again finishes it", async () => {
+    const refusal = Object.assign(new Error("Event number incorrect."), { statusCode: 412 });
+    const { thenFn } = await main({
+      root,
+      context,
+      aggregateFn: fake.resolves(key()),
+      commandFn: fake.rejects(refusal),
+    });
+    let thrown;
+    try {
+      await thenFn();
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).to.equal(refusal);
   });
   it("should refuse a key of another node", async () => {
     expect(

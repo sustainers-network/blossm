@@ -35,8 +35,13 @@ testing:
         - domain: principal
           service: core
           root: some-principal-root
-          action: add-roles
+          action: set-group-roles
           payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: local.network
             roles:
               - id: GroupMember
                 subject:
@@ -50,6 +55,7 @@ testing:
                   domain: group
                   service: core
                   network: local.network
+            revision: 0
       context:
         principal:
           root: some-principal-root

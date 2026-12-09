@@ -68,7 +68,7 @@ testing:
         - domain: group
           service: core
           root: some-group-root
-          action: add-admins
+          action: set-admins
           payload:
             admins:
               - some-admin-root

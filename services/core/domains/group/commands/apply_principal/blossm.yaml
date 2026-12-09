@@ -1,0 +1,109 @@
+name: apply-principal
+domain: group
+service: core
+
+# The events this command also runs on. `group.change-principals` saves a
+# `set-principal-roles` event for each principal it changes, and the command
+# is then run for that event to write the principal what it says: by the call
+# `group.change-principals` makes before it answers, and by the event's
+# notice, pushed until that work is stored as done.
+events:
+  - domain: group
+    service: core
+    actions:
+      - set-principal-roles
+
+# The command takes no payload fields. Which record to write to its principal
+# is named in `options` by `group.change-principals`, and is never a caller's
+# to choose: no gateway has a route here.
+payload: {}
+
+dependencies:
+  "@blossm/errors": "*"
+
+devDependencies:
+  "mocha": "^11.6.0"
+
+# What the build runs against this command before deploying it.
+testing:
+  # Payloads for the validation made from `payload` above.
+  validate:
+    # Each of these must pass validation.
+    ok:
+      # An empty payload. No `bad` list is given, so the build tries no payload
+      # that should fail.
+      - {}
+
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
+  dependencies:
+    # The principal store, where what the record says is written.
+    - domain: principal
+      service: core
+      procedure: event-store
+
+  # Requests the build posts to the running command, in order.
+  steps:
+    # A record that is stored is written to its principal: 204 once that is
+    # stored as done.
+    - pre:
+        # The group's record of a principal who is to be a member.
+        - domain: group
+          service: core
+          root: some-slice-root
+          action: set-principal-roles
+          payload:
+            group:
+              root: some-group-root
+              service: core
+              network: local.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            roles:
+              - GroupMember
+            revision: 0
+      options:
+        slice: some-slice-root
+        revision: 0
+      code: 204
+
+    # The same record asked for again: 204, and nothing more is written.
+    - options:
+        slice: some-slice-root
+        revision: 0
+      code: 204
+
+    # No record named: 400.
+    - code: 400
+
+    # A saved `set-principal-roles` event whose request never finished the
+    # work: 204 once the principal holds what it says and
+    # `complete-principal-roles` is stored on the record.
+    - event:
+        action: set-principal-roles
+        domain: group
+        service: core
+      root: some-pushed-slice-root
+      payload:
+        group:
+          root: some-group-root
+          service: core
+          network: local.network
+        principal:
+          root: some-pushed-principal-root
+          service: core
+          network: local.network
+        roles:
+          - GroupMember
+          - GroupAdmin
+        revision: 0
+      code: 204
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-group-apply-principal@blossm-network-development.iam.gserviceaccount.com

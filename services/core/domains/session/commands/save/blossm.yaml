@@ -276,8 +276,13 @@ testing:
         - domain: principal
           service: core
           root: some-principal-root
-          action: add-roles
+          action: set-group-roles
           payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: local.network
             roles:
               - id: GroupMember
                 subject:
@@ -285,6 +290,7 @@ testing:
                   domain: group
                   service: core
                   network: local.network
+            revision: 0
         # Add a role to another principal, these will be merged with the first principal's roles.
         - domain: principal
           service: core
@@ -302,8 +308,13 @@ testing:
         - domain: principal
           service: core
           root: some-other-principal-root
-          action: add-roles
+          action: set-group-roles
           payload:
+            subject:
+              root: some-other-group-root
+              domain: group
+              service: core
+              network: local.network
             roles:
               - id: GroupMember
                 subject:
@@ -311,6 +322,7 @@ testing:
                   domain: group
                   service: core
                   network: local.network
+            revision: 0
         # Make an account for one of the principals. It names itself, as an
         # account registered with an email does.
         - domain: account

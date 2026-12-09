@@ -8,9 +8,15 @@ isPublic: true
 # The actions an event in this store can have. The store refuses an event with
 # any other.
 actions:
+  # Roles over anything but a group. One that names a group is left out:
+  # see `set-group-roles`.
   - add-roles
   - remove-roles
   - set-subject
+  # Everything the principal holds in one group, with the revision of the
+  # group's record of it. `group.apply-principal` writes it, and nothing else
+  # changes a role in a group.
+  - set-group-roles
 
 # The fields a state can hold and the type of each. The store refuses an event
 # whose payload gives one of them a value of the wrong type.
@@ -27,6 +33,17 @@ schema:
         domain: String
         service: String
         network: String
+  # On a `set-group-roles`: the revision it carries, and `subject` above is
+  # then the group. In the state: the last revision written for each group,
+  # kept when nothing is held in it any more.
+  revision: Number
+  groupRoleRevisions:
+    - subject:
+        root: String
+        domain: String
+        service: String
+        network: String
+      revision: Number
 
 # Fields the store can find a root by, besides the root itself.
 indexes:
@@ -245,6 +262,30 @@ testing:
                   domain: some-role-subject-domain
                   service: some-role-subject-service
                   network: some.role-subject-network
+        # A role in a group is not added this way: only the other one is.
+        - state: {}
+          payload:
+            roles:
+              - id: GroupAdmin
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+              - id: some-role
+                subject:
+                  root: some-role-subject-root
+                  domain: some-role-subject-domain
+                  service: some-role-subject-service
+                  network: some.role-subject-network
+          result:
+            roles:
+              - id: some-role
+                subject:
+                  root: some-role-subject-root
+                  domain: some-role-subject-domain
+                  service: some-role-subject-service
+                  network: some.role-subject-network
     - action: remove-roles
       examples:
         # Removing one of two roles: the other stays.
@@ -290,6 +331,243 @@ testing:
                   network: some.role-subject-network
           result:
             roles: []
+        # Nor is a role in a group removed this way.
+        - state:
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+          payload:
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+          result:
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+    - action: set-group-roles
+      examples:
+        # A first revision for a group: its roles are held beside the role
+        # the principal has elsewhere, and the revision is kept.
+        - state:
+            roles:
+              - id: some-role
+                subject:
+                  root: some-role-subject-root
+                  domain: some-role-subject-domain
+                  service: some-role-subject-service
+                  network: some.role-subject-network
+          payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: some.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+              - id: GroupAdmin
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+            revision: 0
+          result:
+            roles:
+              - id: some-role
+                subject:
+                  root: some-role-subject-root
+                  domain: some-role-subject-domain
+                  service: some-role-subject-service
+                  network: some.role-subject-network
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+              - id: GroupAdmin
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+            groupRoleRevisions:
+              - subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+                revision: 0
+        # A higher revision that holds nothing: the roles in the group go and
+        # the revision stays.
+        - state:
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+            groupRoleRevisions:
+              - subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+                revision: 0
+          payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: some.network
+            roles: []
+            revision: 2
+          result:
+            roles: []
+            groupRoleRevisions:
+              - subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+                revision: 2
+        # A lower revision than the one kept, arriving late: nothing changes,
+        # so what was taken away does not come back.
+        - state:
+            roles: []
+            groupRoleRevisions:
+              - subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+                revision: 2
+          payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: some.network
+            roles:
+              - id: GroupAdmin
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+            revision: 0
+          result:
+            roles: []
+            groupRoleRevisions:
+              - subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+                revision: 2
+        # The revision that is kept, sent again: it is written again as it
+        # is, which puts back a role that had gone missing.
+        - state:
+            roles: []
+            groupRoleRevisions:
+              - subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+                revision: 2
+          payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: some.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+            revision: 2
+          result:
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+            groupRoleRevisions:
+              - subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+                revision: 2
+        # Another group's revision and roles are left as they are.
+        - state:
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-other-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+            groupRoleRevisions:
+              - subject:
+                  root: some-other-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+                revision: 5
+          payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: some.network
+            roles: []
+            revision: 0
+          result:
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-other-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+            groupRoleRevisions:
+              - subject:
+                  root: some-other-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+                revision: 5
+              - subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: some.network
+                revision: 0
     - action: set-subject
       examples:
         # A subject set on a principal with no state: the state holds it.

@@ -234,6 +234,7 @@ describe("Command handler unit tests", () => {
       const order = [];
       const sent = [];
       const steps = new Map();
+      const memberships = new Map();
       const creates = [];
       const commitStepFn = fake(async ({ operation, step, eventData }) => {
         sent.push(eventData);
@@ -262,7 +263,22 @@ describe("Command handler unit tests", () => {
         readFactFn: none,
         streamFactFn: none,
         countFn: none,
-        commandFn: none,
+        // The command that owns who is in a group. It finds a key that is a
+        // member and writes nothing, so a second send changes nothing.
+        commandFn: (set) => async (command) => {
+          if (failStep(command.step)) throw new Error("the group was not reached");
+          if (!memberships.has(set.idempotency)) {
+            order.push(command.step);
+            memberships.set(set.idempotency, {
+              domain: command.domain,
+              service: command.service,
+              name: command.name,
+              root: command.root,
+              options: command.options,
+            });
+          }
+          return { statusCode: 202 };
+        },
         // The key's own store, written directly and answering the stored event.
         addFn: async ({ eventData, async }) => {
           sent.push(eventData);
@@ -295,17 +311,27 @@ describe("Command handler unit tests", () => {
       };
       // What every store was sent, as text.
       const stored = () => JSON.stringify([sent, creates, [...steps]]);
-      return { request, runEvent, order, steps, creates, commitStepFn, stored };
+      return {
+        request,
+        runEvent,
+        order,
+        steps,
+        memberships,
+        creates,
+        commitStepFn,
+        stored,
+      };
     };
 
     it("writes the key, then its principal, then answers the secret", async () => {
-      const { request, order, steps, creates, stored } = runtime();
+      const { request, order, steps, memberships, creates, stored } = runtime();
 
       const reply = await request();
 
       expect(order).to.deep.equal([
         "create",
         "principal-setup",
+        "group-member",
         "complete",
         "answer",
       ]);
@@ -329,9 +355,22 @@ describe("Command handler unit tests", () => {
       expect(setup[0].payload).to.deep.equal({
         roles: [
           { id: "NodeNetwork", subject: { ...node, domain: "node" } },
-          { id: "GroupMember", subject: { ...group, domain: "group" } },
         ],
       });
+      // The key's place in the scene's group is the owner's to write, and no
+      // role in a group is written here.
+      expect([...memberships.values()]).to.deep.equal([
+        {
+          domain: "group",
+          service: "core",
+          name: "change-principals",
+          root: group.root,
+          options: {
+            operation: "set",
+            principals: [{ ...principal, roles: ["GroupMember"] }],
+          },
+        },
+      ]);
       expect(setup[1].headers.action).to.equal("set-subject");
       expect(setup[1].payload).to.deep.equal({
         subject: { domain: "key", ...key },
@@ -385,7 +424,12 @@ describe("Command handler unit tests", () => {
         runEvent({ rule, event: create }),
       ]);
 
-      expect(order).to.deep.equal(["create", "principal-setup", "complete"]);
+      expect(order).to.deep.equal([
+        "create",
+        "principal-setup",
+        "group-member",
+        "complete",
+      ]);
       expect(second).to.deep.equal(first);
       expect(third).to.deep.equal(first);
       expect(steps.size).to.equal(2);
@@ -401,14 +445,19 @@ describe("Command handler unit tests", () => {
       });
 
       await thrownBy(request);
-      expect(order).to.deep.equal(["create", "principal-setup"]);
+      expect(order).to.deep.equal(["create", "principal-setup", "group-member"]);
 
       failing = false;
       const completion = await runEvent({ rule, event: creates[0] });
 
       // The step is asked for again with the same events, and its store keeps
       // the ones it has.
-      expect(order).to.deep.equal(["create", "principal-setup", "complete"]);
+      expect(order).to.deep.equal([
+        "create",
+        "principal-setup",
+        "group-member",
+        "complete",
+      ]);
       const content = ({ args: [{ step, eventData }] }) => ({
         step,
         events: eventData.map(({ event: { headers, payload } }) => ({

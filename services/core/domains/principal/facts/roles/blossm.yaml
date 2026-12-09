@@ -97,12 +97,17 @@ testing:
           payload:
             networks:
               - local.network
-        # A principal that is a member of both.
+        # A principal that is a member of the first.
         - domain: principal
           service: core
           root: some-member-root
-          action: add-roles
+          action: set-group-roles
           payload:
+            subject:
+              root: some-open-group-root
+              domain: group
+              service: core
+              network: local.network
             roles:
               - id: GroupMember
                 subject:
@@ -110,12 +115,26 @@ testing:
                   domain: group
                   service: core
                   network: local.network
+            revision: 0
+        # And of the second.
+        - domain: principal
+          service: core
+          root: some-member-root
+          action: set-group-roles
+          payload:
+            subject:
+              root: some-closed-group-root
+              domain: group
+              service: core
+              network: local.network
+            roles:
               - id: GroupMember
                 subject:
                   root: some-closed-group-root
                   domain: group
                   service: core
                   network: local.network
+            revision: 0
       context:
         network: some.network
         principal:

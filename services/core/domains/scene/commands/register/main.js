@@ -27,76 +27,30 @@ const rootFor = ({ root, domain, service, network }) => {
 const hashOf = ({ root, service, network }) =>
   digest([network, service, root]).toString("hex");
 
-// What makes the founder the group's first admin and lets their network
-// reach the group.
-const founding = ({ principal, group, network }) => [
-  // Make the principal the admin of the scene's group, so the group starts
-  // with one.
-  {
-    domain: "principal",
-    service: principal.service,
-    network: principal.network,
-    action: "add-roles",
-    root: principal.root,
-    payload: {
-      roles: [
-        // The founder is the group's first admin. A scene has no roles
-        // of its own: what someone may do in it is their role in its group.
-        ...["GroupMember", "GroupAdmin"].map((id) => ({
-          id,
-          subject: {
-            root: group.root,
-            domain: "group",
-            service: group.service,
-            network: group.network,
-          },
-        })),
-      ],
-    },
-  },
-  // List the founder as the group's admin. The group's own commands read
-  // this list to decide who may change the group.
-  {
-    domain: "group",
-    service: group.service,
-    network: group.network,
-    action: "add-admins",
-    root: group.root,
-    payload: { admins: [principal.root] },
-  },
-  // Let the session's network reach the group.
-  {
-    domain: "group",
-    service: group.service,
-    network: group.network,
-    action: "add-networks",
-    root: group.root,
-    payload: {
-      networks: [network],
-    },
-  },
-];
-
 // Run because a scene's `register` event was saved: by the request that saved
 // it, before it answers, and by that event's notice until the work is stored
 // as done. `operation.source` is the stored event and `operation.id` its hash.
 // Everything written is taken from that event, so a second run writes the
 // same. No token is signed here: a notice has nobody to hand one to.
-const found = async ({
-  operation: { id, source },
-  context,
-  commandFn,
-  logEventsFn,
-}) => {
+const found = async ({ operation: { id, source }, context, commandFn }) => {
   const { group, principal, foundingNetwork } = source.payload;
-  const [roles, ...foundation] = founding({
-    principal,
-    group,
-    network: foundingNetwork,
-  });
 
-  await logEventsFn([roles], { step: "founder-roles" });
-  await logEventsFn(foundation, { step: "group-foundation" });
+  // The scene's group is made with the founder as its first admin, so it
+  // starts with one, and with the founding network let in. A scene has no
+  // roles of its own: what someone may do in it is their role in its group.
+  // `group.change-principals` owns who is in a group and writes all of it. A
+  // second run finds the group as asked and writes nothing.
+  await commandFn({
+    domain: "group",
+    name: "change-principals",
+    root: group.root,
+    options: {
+      operation: "set",
+      network: foundingNetwork,
+      principals: [{ ...principal, roles: ["GroupMember", "GroupAdmin"] }],
+    },
+    step: "group-foundation",
+  });
 
   // A session that had no principal is given the founder's. It signs nothing.
   if (!context.principal)
@@ -140,7 +94,7 @@ export default async ({
   aggregateFn,
   logEventsFn,
 }) => {
-  if (operation) return found({ operation, context, commandFn, logEventsFn });
+  if (operation) return found({ operation, context, commandFn });
 
   // Entering a scene writes its subject into the token under the subject's
   // domain name. A subject called "key" or "connection" would make a

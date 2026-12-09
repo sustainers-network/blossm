@@ -34,6 +34,8 @@ const account = { root: "some-account-root", service, network };
 const principal = { root: "some-principal-root", service, network };
 const upgrade = { account, principal };
 const events = [{ domain: "principal", service, action: "add-roles" }];
+// The groups a sign-in is to move a place in, carried beside its events.
+const groupTransfers = [{ group: { root: "some-group-root", service, network } }];
 const claims = { iss: "some-iss", aud: "some-aud", exp: "some-exp" };
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -51,6 +53,7 @@ const proved = (state) => ({
     required: { method: "email" },
     upgrade,
     events,
+    groupTransfers,
     claims,
     outcome: "next-factor",
     ...state,
@@ -119,6 +122,7 @@ describe("Command handler unit tests", () => {
         flow: options.flow,
         upgrade,
         events,
+        groupTransfers,
       },
     });
     expect(decrypt).to.have.been.calledOnceWith({
@@ -245,6 +249,7 @@ describe("Command handler unit tests", () => {
         account,
         flow: options.flow,
         ...(first.state.upgrade && { upgrade, events }),
+        ...(first.state.groupTransfers && { groupTransfers }),
       });
       expect(commandFn.firstCall.args[0].payload).to.deep.equal({});
       expect(decrypt).to.not.have.been.called;

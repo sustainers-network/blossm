@@ -297,7 +297,7 @@ describe("Command handler unit tests", () => {
     
     expect(encryptFake).to.have.been.calledOnceWith(otherNetworkEnvelope);
   });
-  it("keeps the events and the upgrade its caller passes", async () => {
+  it("keeps the events, the groups to move and the upgrade its caller passes", async () => {
     const encryptFake = fake.resolves(delivery);
     replace(deps, "encrypt", encryptFake);
 
@@ -329,6 +329,7 @@ describe("Command handler unit tests", () => {
     const context = {};
 
     const events = [{ a: 1 }, { b: 2 }];
+    const groupTransfers = [{ group: { root: "some-group-root" } }];
     const upgrade = {
       account: { root: accountRoot, service, network },
       principal: { root: principalRoot },
@@ -338,7 +339,7 @@ describe("Command handler unit tests", () => {
       payload,
       context,
       claims,
-      options: { events, upgrade },
+      options: { events, groupTransfers, upgrade },
       generateRootFn: generateRootFake,
     });
 
@@ -357,6 +358,7 @@ describe("Command handler unit tests", () => {
             issued: new Date().toISOString(),
             expires: deps.moment().add(180, "s").toDate().toISOString(),
             events,
+            groupTransfers,
           },
         },
       ],
