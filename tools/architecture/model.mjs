@@ -32,8 +32,9 @@ import {
 import { OUT_OF_SCOPE } from "../gate.mjs";
 import { unsafe } from "./safety.mjs";
 import { GUIDE, readGuide } from "./guide.mjs";
+import { JOURNEYS, readJourneys } from "./journeys.mjs";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 // The end-to-end scenarios. Only the words of each step are read from them.
 const SCENARIOS = "tools/e2e/scenarios";
@@ -284,7 +285,10 @@ const layout = (nodes, edges, { width, height }) => {
 // something the site cannot show truthfully, and fails the build. `denied`
 // lists what may appear in shown source and nowhere else: this deployment's
 // cloud coordinates.
-export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
+export const model = (
+  root,
+  { doc = DOC, guide: guideFile = GUIDE, journeys: journeysFile = JOURNEYS } = {}
+) => {
   const findings = [];
   const fail = (message) => {
     if (!findings.includes(message)) findings.push(message);
@@ -662,6 +666,16 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
   // Where things are drawn. Worked out here so the page ships no layout code.
   const byId = new Map(components.map((c) => [c.id, c]));
   const all = [...edges.values()].sort((a, b) => order(a.id, b.id));
+
+  // The authored journeys, held to the scenarios, edges and code above.
+  const { journeys, findings: untraced } = readJourneys(root, journeysFile, {
+    components,
+    edges: all,
+    scenarios,
+    sources,
+  });
+  untraced.forEach(fail);
+  if (exists(journeysFile)) included(journeysFile, read(journeysFile));
   const drawn = all.filter((e) => !e.quiet);
   const groupList = [...groups.values()].sort((a, b) => order(a.id, b.id));
   const groupOfComponent = new Map(components.map((c) => [c.id, c.group]));
@@ -718,6 +732,7 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
       kinds: kindOrder,
       ...(guide && { guide }),
       scenarios,
+      ...(journeys && { journeys }),
       groups: groupList,
       components: components.sort((a, b) => order(a.id, b.id)),
       edges: all,

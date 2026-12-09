@@ -1,0 +1,466 @@
+# The journeys of the architecture site: what a person does, as the hops their
+# requests take through the network, in order. This file is the one place
+# that order is written. Everything a hop shows beside it (what is sent, what
+# comes back, who may ask, how it is delivered, the code) is read from the
+# source by the generator and cannot be said again here.
+#
+# A journey names the end-to-end scenario that proves it. Each step is a step
+# of that scenario, by its exact words, with the hops it takes. A hop is one
+# of:
+#
+#   edge: <id>       an edge of the model, by the id its page shows
+#   external: <type> something outside the network, `person` or `mail server`,
+#                    with the one procedure it is `to` or `from`
+#   authored: <type> a call, read or write the model has no edge for, with its
+#                    `from`, its `to` and a `focus` as evidence
+#
+# and may add only:
+#
+#   actions    which of the edge's events this hop is
+#   waitsFor   `response` or `commit` for a call that is waited for;
+#              `completion` or `nothing` for an event delivered through
+#              Pub/Sub: `completion` when the request runs the event's work
+#              itself and waits for it, `nothing` when nobody waits
+#   condition  when the hop happens
+#   why        one sentence: what it is for, and so what follows
+#   focus      words that are once in the code the hop leaves from (for a
+#              delivered event, the code it runs): the line to open. Two
+#              give a first and a last line.
+#
+# `yarn check-architecture` fails when a step is not exactly one step of its
+# scenario, a hop's edge is not in the model, a hop starts where no earlier
+# hop of its step arrived, what it waits for disagrees with how its edge is
+# delivered, or its focus is not once in the code. It cannot tell whether the
+# order is the true one, or whether a sentence is: every journey is shown as
+# an authored trace, and is changed in the same pull request as the behaviour.
+# A trace follows the requests that succeed and leaves out most reads.
+version: 1
+
+# Hops that two steps share, written once.
+shared:
+  # A password found right for an account that asks for a second proof.
+  password-proof: &password-proof
+    - external: person
+      to: command-gateway.core.session
+      waitsFor: response
+      why: The person sends their username and password, with the token of a session that has no account.
+    - edge: routes:command-gateway.core.session>C.core.session.save
+      waitsFor: response
+      why: The gateway checks the session token and passes the request to the command that saves a session to an account.
+    - edge: calls:C.core.session.save>C.core.challenge.password
+      waitsFor: response
+      why: A username was sent, so the command that owns passwords does the whole sign-in and its answer is passed on as it is.
+      focus: 'name: "password",'
+    - edge: writes:C.core.challenge.password>S.core.challenge
+      actions: [request]
+      waitsFor: commit
+      why: The try is counted for this caller and username before any password is compared, so a refused try costs no comparison.
+      focus: 'rootFor(["password-attempts", identity, callerHmac ?? ""])'
+    - edge: reads:C.core.challenge.password>S.core.account
+      waitsFor: response
+      why: The account the username has is read, and the password is compared with the hash it keeps.
+      focus: 'aggregateFn(accountRoot, { domain: "account", notFoundThrows: false }),'
+    - edge: writes:C.core.challenge.password>S.core.challenge
+      actions: [release-request]
+      condition: the password is right
+      why: A right password takes its try back from the count, so only wrong ones use the limit up.
+      focus: 'action: "release-request",'
+    - edge: writes:C.core.challenge.password>S.core.challenge
+      actions: [authenticate]
+      waitsFor: commit
+      why: The proof is written before anything else. It names the account and the second proof the account asks for, and never the username or the password.
+      focus: await logEventsFn([prove(0)]);
+    - edge: subscribes:S.core.challenge>C.core.challenge.password
+      actions: [authenticate]
+      waitsFor: completion
+      why: Because the proof was saved, the command is run for it, by this request, which waits, and by the event's notice from Pub/Sub. Whichever is second finds the work done.
+      focus: if (operation) return complete(
+    - edge: writes:C.core.challenge.password>S.core.challenge
+      actions: [complete]
+      condition: the account asks for a second proof
+      why: The work ends as `next-factor`. Nothing is written to the session, so the password alone signs nobody in.
+      focus: if (required) return done("next-factor");
+    - edge: calls:C.core.challenge.password>C.core.challenge.issue-factor
+      waitsFor: response
+      why: With that stored, the request asks for the challenge of the second proof.
+      focus: 'name: "issue-factor",'
+    - edge: writes:C.core.challenge.issue-factor>S.core.challenge
+      actions: [request]
+      waitsFor: commit
+      why: A second challenge that is not there yet is counted before it is made, for this caller together with the account.
+      focus: 'rootFor(["factor-flows", account, callerHmac ?? ""])'
+
+  # What every request to recover a password does, whatever the username has.
+  recovery-request: &recovery-request
+    - external: person
+      to: command-gateway.core.account
+      waitsFor: response
+      why: The person sends a username and the new password they want, with the token of a session.
+    - edge: routes:command-gateway.core.account>C.core.account.recover-password
+      waitsFor: response
+      why: The gateway checks the session token and passes the request on.
+    - edge: calls:C.core.account.recover-password>S.core.account
+      waitsFor: response
+      why: The account the username would have is read. The new password is hashed whether or not one is there.
+      focus: 'const account = await aggregateFn(accountRoot, { notFoundThrows: false });'
+    - edge: calls:C.core.account.recover-password>C.core.challenge.issue
+      waitsFor: response
+      why: A challenge is asked for in every case. Only an account with an email gives it an address to mail and a password to write when it is answered.
+      focus: 'name: "issue",'
+    - edge: writes:C.core.challenge.issue>S.core.challenge
+      actions: [request]
+      waitsFor: commit
+      why: The request for a code is counted against a root worked out from the username, which is there whether or not an account is.
+      focus: 'action: "request",'
+    - edge: writes:C.core.challenge.issue>S.core.challenge
+      actions: [issue]
+      waitsFor: commit
+      why: The challenge is stored with a hash of its code. With an address it also holds the mail, encrypted. With none it holds no mail.
+      focus: 'action: "issue",'
+    - external: person
+      from: command-gateway.core.account
+      why: The answer is the same in every case, a 202 with one message and a token for answering the challenge. It does not say whether the username has an account or an email.
+
+journeys:
+  - id: username-sign-up
+    title: Sign up with a username
+    wants: A visitor with a session wants an account they can come back to, and picks a username and a password.
+    ends: One answer creates the account, makes the session's principal its admin, and signs the session in to it.
+    scenario: tools/e2e/scenarios/10_username.mjs
+    steps:
+      - label: creates an account with a username and a password, in one answer
+        hops:
+          - external: person
+            to: command-gateway.core.account
+            waitsFor: response
+            why: The person sends a username and a password, with the token of a session that has no account.
+          - edge: routes:command-gateway.core.account>C.core.account.register
+            waitsFor: response
+            why: The gateway checks the session token and passes the request to the command that registers accounts.
+          - edge: calls:C.core.account.register>S.core.account
+            waitsFor: response
+            why: It looks for an account under this username and for a claim by this session. Both are free, so it goes on.
+            focus: const standing = async () => {
+          - edge: writes:C.core.account.register>S.core.account
+            actions: [request]
+            waitsFor: commit
+            why: The registration is counted against the caller before a password is hashed or a username claimed.
+            focus: 'action: "request",'
+          - edge: writes:C.core.account.register>S.core.account
+            actions: [register-username, claim-session]
+            waitsFor: commit
+            why: The account and the session's claim are written in one transaction, each numbered 0, so when either is taken neither is stored. The password is kept only as its hash.
+            focus: ['action: "register-username",', 'action: "claim-session",']
+          - edge: subscribes:S.core.account>C.core.account.register
+            actions: [register-username]
+            waitsFor: completion
+            why: Because the account was saved, the command is run for it, by this request, which waits, and by the event's notice from Pub/Sub. Whichever is second finds the work done.
+            focus: if (operation) return setUp(
+          - authored: writes
+            from: C.core.account.register
+            to: S.core.principal
+            actions: [add-roles, set-subject]
+            why: The principal is made the account's admin and the account its subject, written together.
+            focus: '{ step: "principal-setup" }'
+          - edge: calls:C.core.account.register>C.core.session.upgrade
+            waitsFor: response
+            why: The session that registered is given the account and its principal, by the one command that gives a session an account.
+            focus: 'step: "session-upgrade",'
+          - edge: writes:C.core.session.upgrade>S.core.session
+            actions: [upgrade]
+            waitsFor: commit
+            why: The account and principal are written into the session. Nothing is signed yet.
+            focus: 'action: "upgrade",'
+          - edge: writes:C.core.account.register>S.core.account
+            actions: [complete]
+            waitsFor: commit
+            why: The work is stored as done, numbered 1 on the account. The request that was waiting can now answer.
+            focus: 'action: "complete",'
+          - edge: calls:C.core.account.register>C.core.session.access
+            waitsFor: response
+            why: Only now is a token signed, for the session as it is stored.
+            focus: 'name: "access",'
+          - external: person
+            from: command-gateway.core.account
+            why: The person is answered 202 with the account, its principal and the new context, and the token is set as a cookie.
+
+  - id: username-second-factor
+    title: Sign in with a username and a second proof
+    wants: Someone whose account asks for a second proof wants to sign in from a new session with their username and password.
+    ends: The password alone signs nobody in. It is answered with a challenge, and the session is signed in once that challenge is answered right.
+    scenario: tools/e2e/scenarios/10_username.mjs
+    branches:
+      - id: app
+        title: Authenticator app
+      - id: email
+        title: Emailed code
+    steps:
+      - label: is not signed in by the password alone, and is by the app's code after it, with no mail
+        branch: app
+        hops:
+          - *password-proof
+          - edge: calls:C.core.challenge.issue-factor>C.core.challenge.issue
+            waitsFor: response
+            why: The command that makes challenges makes this one, to be answered with a code of the account's app.
+            focus: 'name: "issue",'
+          - edge: writes:C.core.challenge.issue>S.core.challenge
+            actions: [issue]
+            waitsFor: commit
+            why: The challenge is stored with what the sign-in is to give the session. No code is made for it and it holds no mail.
+            focus: 'action: "issue",'
+          - external: person
+            from: command-gateway.core.session
+            why: The person is answered 202 with where the challenge is, that it asks for the app, and a token for answering it. There is no access token.
+          - edge: subscribes:S.core.challenge>C.comms.email.send-auth-code
+            actions: [issue]
+            waitsFor: nothing
+            why: The mail command is run for every challenge that is saved. Nobody waits for it.
+            focus: export default async ({ operation, context }) => {
+          - edge: writes:C.comms.email.send-auth-code>S.comms.email
+            actions: [complete]
+            condition: the challenge holds no mail
+            why: Nobody is mailed, and that is recorded as how the work ended, so the notice is not sent again.
+            focus: if (!delivery) return done("no-delivery");
+          - external: person
+            to: command-gateway.core.challenge
+            waitsFor: response
+            why: The person reads a code from their authenticator app and sends it, with the challenge token.
+          - edge: routes:command-gateway.core.challenge>C.core.challenge.answer
+            waitsFor: response
+            why: The gateway checks the challenge token and passes the code on.
+          - edge: calls:C.core.challenge.answer>C.core.account.verify-authenticator
+            waitsFor: response
+            why: The command that owns app codes says whether the code is right, and what the account is to keep so that it is accepted once.
+            focus: 'name: "verify-authenticator",'
+          - edge: writes:C.core.challenge.answer>S.core.challenge
+            actions: [release-request]
+            condition: the code is right
+            why: A second proof answered right takes back what was counted when its challenge was made.
+            focus: 'action: "release-request",'
+          - edge: writes:C.core.challenge.answer>S.core.challenge
+            actions: [answer]
+            waitsFor: commit
+            why: The answer is written before anything else. It holds what the work after it needs, and never the code.
+            focus: 'action: "answer",'
+          - edge: subscribes:S.core.challenge>C.core.challenge.answer
+            actions: [answer]
+            waitsFor: completion
+            why: Because the answer was saved, the command is run for it, by this request, which waits, and by the event's notice from Pub/Sub.
+            focus: return complete({ operation, context, aggregateFn, commandFn, logEventsFn });
+          - authored: writes
+            from: C.core.challenge.answer
+            to: S.core.account
+            actions: [record-totp-step]
+            why: The use of the code is written to the account first, so the same code is not accepted again.
+            focus: 'await logEventsFn([use], { step: `factor:${use.correctNumber}` });'
+          - edge: calls:C.core.challenge.answer>C.core.session.upgrade
+            waitsFor: response
+            why: Both proofs are in, so the session is given the account and its principal.
+            focus: 'name: "upgrade",'
+          - edge: writes:C.core.session.upgrade>S.core.session
+            actions: [upgrade]
+            waitsFor: commit
+            why: The account and principal are written into the session. Nothing is signed yet.
+            focus: 'action: "upgrade",'
+          - edge: writes:C.core.challenge.answer>S.core.challenge
+            actions: [complete]
+            why: The work is stored as done. The request that was waiting can now answer.
+            focus: 'action: "complete",'
+          - edge: calls:C.core.challenge.answer>C.core.session.access
+            waitsFor: response
+            why: A token is signed for the session as it is now stored.
+            focus: 'name: "access",'
+          - external: person
+            from: command-gateway.core.challenge
+            why: The person is answered 202 with the signed-in context. The access token is set as a cookie and the challenge cookie is cleared.
+
+      - label: is not signed in by the password alone, and is by the code mailed after it
+        branch: email
+        hops:
+          - *password-proof
+          - edge: reads:C.core.challenge.issue-factor>S.core.account
+            waitsFor: response
+            why: The address the account has is kept encrypted. It is read here for the one use of handing it to the command that mails.
+            focus: '(await aggregateFn(upgrade.account.root, { domain: "account" }))'
+          - edge: calls:C.core.challenge.issue-factor>C.core.challenge.issue
+            waitsFor: response
+            why: The command that makes challenges makes this one, to be answered with a code mailed to that address.
+            focus: 'name: "issue",'
+          - edge: writes:C.core.challenge.issue>S.core.challenge
+            actions: [request]
+            waitsFor: commit
+            why: A mailed code is counted against the address before it is made.
+            focus: 'action: "request",'
+          - edge: writes:C.core.challenge.issue>S.core.challenge
+            actions: [issue]
+            waitsFor: commit
+            why: The challenge is stored with a hash of its code and with the mail to send, encrypted. No code is mailed for a challenge that is not stored.
+            focus: 'action: "issue",'
+          - external: person
+            from: command-gateway.core.session
+            why: The person is answered 202 with where the challenge is, that it asks for a mailed code, and a token for answering it. There is no access token.
+          - edge: subscribes:S.core.challenge>C.comms.email.send-auth-code
+            actions: [issue]
+            waitsFor: nothing
+            why: Because the challenge was saved, Pub/Sub delivers its notice to the mail command. Nobody waits for it.
+            focus: export default async ({ operation, context }) => {
+          - external: mail server
+            from: C.comms.email.send-auth-code
+            waitsFor: response
+            why: The mail is decrypted and handed to the mail server before anything is written, so a run that stops early can send it on the next try.
+            focus: await transporter.sendMail({
+          - edge: writes:C.comms.email.send-auth-code>S.comms.email
+            actions: [complete]
+            waitsFor: commit
+            why: That the mail was accepted is recorded, with no address and no code, so the notice is not sent again.
+            focus: return done("accepted");
+          - external: person
+            to: command-gateway.core.challenge
+            waitsFor: response
+            why: The person reads the code from the mail and sends it, with the challenge token.
+          - edge: routes:command-gateway.core.challenge>C.core.challenge.answer
+            waitsFor: response
+            why: The gateway checks the challenge token and passes the code on.
+          - edge: writes:C.core.challenge.answer>S.core.challenge
+            actions: [release-request]
+            condition: the code is right
+            why: A second proof answered right takes back what was counted when its challenge was made.
+            focus: 'action: "release-request",'
+          - edge: writes:C.core.challenge.answer>S.core.challenge
+            actions: [answer]
+            waitsFor: commit
+            why: The answer is written before anything else. It holds what the work after it needs, and never the code.
+            focus: 'action: "answer",'
+          - edge: subscribes:S.core.challenge>C.core.challenge.answer
+            actions: [answer]
+            waitsFor: completion
+            why: Because the answer was saved, the command is run for it, by this request, which waits, and by the event's notice from Pub/Sub.
+            focus: return complete({ operation, context, aggregateFn, commandFn, logEventsFn });
+          - edge: calls:C.core.challenge.answer>C.core.session.upgrade
+            waitsFor: response
+            why: Both proofs are in, so the session is given the account and its principal.
+            focus: 'name: "upgrade",'
+          - edge: writes:C.core.session.upgrade>S.core.session
+            actions: [upgrade]
+            waitsFor: commit
+            why: The account and principal are written into the session. Nothing is signed yet.
+            focus: 'action: "upgrade",'
+          - edge: writes:C.core.challenge.answer>S.core.challenge
+            actions: [complete]
+            why: The work is stored as done. The request that was waiting can now answer.
+            focus: 'action: "complete",'
+          - edge: calls:C.core.challenge.answer>C.core.session.access
+            waitsFor: response
+            why: A token is signed for the session as it is now stored.
+            focus: 'name: "access",'
+          - external: person
+            from: command-gateway.core.challenge
+            why: The person is answered 202 with the signed-in context. The access token is set as a cookie and the challenge cookie is cleared.
+
+  - id: password-recovery
+    title: Recover a password
+    wants: Someone who has lost their password wants to set a new one, proved by a code mailed to the email their account has.
+    ends: The code replaces the password and signs the session in.
+    scenario: tools/e2e/scenarios/10_username.mjs
+    branches:
+      - id: available
+        title: The account has an email
+      - id: unavailable
+        title: No email, or no account
+        ends: The answer is the one any username gets. Nobody is mailed, so no code answers the challenge and nothing is replaced.
+    steps:
+      - label: recovers the password with a code mailed to that address, answered as before the address was added, and is signed in
+        branch: available
+        hops:
+          - *recovery-request
+          - edge: subscribes:S.core.challenge>C.comms.email.send-auth-code
+            actions: [issue]
+            waitsFor: nothing
+            why: Because the challenge was saved, Pub/Sub delivers its notice to the mail command. Nobody waits for it.
+            focus: export default async ({ operation, context }) => {
+          - external: mail server
+            from: C.comms.email.send-auth-code
+            waitsFor: response
+            why: The mail is decrypted and handed to the mail server before anything is written, so a run that stops early can send it on the next try.
+            focus: await transporter.sendMail({
+          - edge: writes:C.comms.email.send-auth-code>S.comms.email
+            actions: [complete]
+            waitsFor: commit
+            why: That the mail was accepted is recorded, with no address and no code, so the notice is not sent again.
+            focus: return done("accepted");
+          - external: person
+            to: command-gateway.core.challenge
+            waitsFor: response
+            why: The person reads the code from the mail and sends it, with the challenge token.
+          - edge: routes:command-gateway.core.challenge>C.core.challenge.answer
+            waitsFor: response
+            why: The gateway checks the challenge token and passes the code on.
+          - edge: writes:C.core.challenge.answer>S.core.challenge
+            actions: [answer]
+            waitsFor: commit
+            condition: the code is right
+            why: The answer is written before anything else. It carries the event that replaces the password, and never the code.
+            focus: 'action: "answer",'
+          - edge: subscribes:S.core.challenge>C.core.challenge.answer
+            actions: [answer]
+            waitsFor: completion
+            why: Because the answer was saved, the command is run for it, by this request, which waits, and by the event's notice from Pub/Sub.
+            focus: return complete({ operation, context, aggregateFn, commandFn, logEventsFn });
+          - authored: writes
+            from: C.core.challenge.answer
+            to: S.core.account
+            actions: [set-password]
+            why: The event the challenge carried is written now. It is numbered from the account as it was when recovery was asked for, so an account that changed since refuses it.
+            focus: 'await logEventsFn(carried, { step: `carried:${store}` });'
+          - edge: calls:C.core.challenge.answer>C.core.session.upgrade
+            waitsFor: response
+            condition: the session has no principal of its own
+            why: The mailbox was the proof, so the session is given the account and its principal.
+            focus: 'name: "upgrade",'
+          - edge: writes:C.core.session.upgrade>S.core.session
+            actions: [upgrade]
+            waitsFor: commit
+            why: The account and principal are written into the session. Nothing is signed yet.
+            focus: 'action: "upgrade",'
+          - edge: writes:C.core.challenge.answer>S.core.challenge
+            actions: [complete]
+            why: The work is stored as done. The request that was waiting can now answer.
+            focus: 'action: "complete",'
+          - edge: calls:C.core.challenge.answer>C.core.session.access
+            waitsFor: response
+            why: A token is signed for the session as it is now stored.
+            focus: 'name: "access",'
+          - external: person
+            from: command-gateway.core.challenge
+            why: The person is answered 202 with the signed-in context. The access token is set as a cookie and the challenge cookie is cleared.
+
+      - label: asks to recover the password of an account with no email, is answered as for any username, and no code answers it
+        branch: unavailable
+        hops:
+          - *recovery-request
+          - edge: subscribes:S.core.challenge>C.comms.email.send-auth-code
+            actions: [issue]
+            waitsFor: nothing
+            why: The mail command is run for this challenge as for any other. Nobody waits for it.
+            focus: export default async ({ operation, context }) => {
+          - edge: writes:C.comms.email.send-auth-code>S.comms.email
+            actions: [complete]
+            condition: the challenge holds no mail
+            why: Nobody is mailed, and that is recorded as how the work ended, so the notice is not sent again.
+            focus: if (!delivery) return done("no-delivery");
+          - external: person
+            to: command-gateway.core.challenge
+            waitsFor: response
+            why: Nobody was sent the code. Whoever asked can only guess one, and sends it with the challenge token.
+          - edge: routes:command-gateway.core.challenge>C.core.challenge.answer
+            waitsFor: response
+            why: The gateway checks the challenge token and passes the code on.
+          - edge: writes:C.core.challenge.answer>S.core.challenge
+            actions: [fail]
+            waitsFor: commit
+            condition: the code is wrong
+            why: The wrong code is counted on the challenge before anything is said about it.
+            focus: 'action: "fail",'
+          - external: person
+            from: command-gateway.core.challenge
+            why: The person is answered 409, that the code is wrong. Nothing was replaced and nobody is signed in.

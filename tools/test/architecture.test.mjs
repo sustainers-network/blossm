@@ -73,6 +73,41 @@ const guide = (change = (g) => g) =>
     })
   );
 
+// A journey through the small network below, proved by a scenario of one
+// step. `change` alters it.
+const JOURNEYS = "docs/architecture/journeys.yaml";
+const SCENARIO = "tools/e2e/scenarios/1_things.mjs";
+const HOPS = [
+  { external: "person", to: "command-gateway.a.thing", waitsFor: "response" },
+  { edge: "routes:command-gateway.a.thing>C.a.thing.make", waitsFor: "response" },
+  [
+    { edge: "writes:C.a.thing.make>S.a.thing", actions: ["make"], waitsFor: "commit", why: "It is kept.", focus: 'action: "make"' },
+    { edge: "subscribes:S.a.thing>P.thing.things", waitsFor: "nothing", condition: "it was kept" },
+  ],
+  { external: "person", from: "command-gateway.a.thing" },
+];
+const journeys = (change = (j) => j) =>
+  JSON.stringify({
+    version: 1,
+    journeys: [
+      change({
+        id: "make-a-thing",
+        title: "Make a thing",
+        wants: "A thing.",
+        ends: "There is one.",
+        scenario: SCENARIO,
+        steps: [{ label: "makes one", hops: HOPS }],
+      }),
+    ],
+  });
+const journeyed = (change, files = {}) =>
+  network({
+    [SCENARIO]: 'export default async ({ step }) => {\n  await step("makes one", async () => {});\n  await step("twice", async () => {});\n  await step("twice", async () => {});\n};\n',
+    [JOURNEYS]: journeys(change),
+    ...files,
+  });
+const hops = (change) => (j) => ({ ...j, steps: [{ ...j.steps[0], hops: change(HOPS.flat()) }] });
+
 // A small network, in a git checkout of its own: a gateway routes to a
 // command, the command writes an event to its store, a projection runs on
 // that event and writes a view store. `files` replaces or adds files, a null
@@ -101,6 +136,7 @@ const network = (files = {}, after = () => {}) => {
       "core:\n  network: other.network\nvendors:\n  cloud:\n    gcp:\n      projects:\n        development: fixture-project-1234\n",
     "docs/CORE_AUTH_BEHAVIOUR.md": DOC,
     [GUIDE]: guide(),
+    [JOURNEYS]: "version: 1\njourneys: []\n",
     ...files,
   };
   for (const [file, text] of Object.entries(all)) {
@@ -534,5 +570,130 @@ test("the page is the same for the same source, runs only its own script, and ca
   );
   const [, json] = html.match(/id="architecture-data">([\s\S]*?)<\/script>/);
   assert.ok(!/[<>&]/.test(json));
-  assert.equal(JSON.parse(json).schemaVersion, 2);
+  assert.equal(JSON.parse(json).schemaVersion, 3);
+});
+
+test("a journey is its scenario's step and the model's edges, in the order written", () => {
+  const { data, findings } = model(journeyed());
+  assert.deepEqual(findings, []);
+  const [journey] = data.journeys.list;
+  assert.deepEqual(journey.steps[0].label, "makes one");
+  assert.equal(journey.steps[0].line, 2);
+  assert.deepEqual(
+    journey.steps[0].hops.map((hop) => [hop.type, hop.from, hop.to, hop.mode, hop.waitsFor]),
+    [
+      ["external", "external:person", "command-gateway.a.thing", "external", "response"],
+      ["routes", "command-gateway.a.thing", "C.a.thing.make", "sync", "response"],
+      ["writes", "C.a.thing.make", "S.a.thing", "sync", "commit"],
+      ["subscribes", "S.a.thing", "P.thing.things", "pubsub", "nothing"],
+      ["external", "command-gateway.a.thing", "external:person", "external", undefined],
+    ]
+  );
+  // The line to open is found by its words, in the code the hop leaves from.
+  assert.deepEqual(journey.steps[0].hops[2].focus, { file: `${MAKE}/main.js`, lines: [3, 3] });
+  assert.deepEqual(journey.steps[0].hops[2].actions, ["make"]);
+  assert.doesNotThrow(() => page(data));
+});
+
+test("a journey's file has to be there, and a journey says what it is for", () => {
+  assert.deepEqual(model(network({ [JOURNEYS]: null })).findings, [
+    `${JOURNEYS}: is not there, so no journey can be shown`,
+  ]);
+  assert.deepEqual(model(journeyed((j) => ({ ...j, wants: " " }))).findings, [
+    `${JOURNEYS}: journey "make-a-thing": wants has no text`,
+  ]);
+});
+
+test("a journey step has to be exactly one step of its scenario", () => {
+  const step = (label) => (j) => ({ ...j, steps: [{ ...j.steps[0], label }] });
+  assert.deepEqual(model(journeyed(step("makes two"))).findings, [
+    `${JOURNEYS}: journey "make-a-thing": "makes two" is not a step of ${SCENARIO}`,
+  ]);
+  assert.deepEqual(model(journeyed(step("twice"))).findings, [
+    `${JOURNEYS}: journey "make-a-thing": the step "twice" names more than one step of ${SCENARIO}`,
+  ]);
+  assert.deepEqual(model(journeyed((j) => ({ ...j, scenario: "tools/e2e/scenarios/9_gone.mjs" }))).findings, [
+    `${JOURNEYS}: journey "make-a-thing": its scenario tools/e2e/scenarios/9_gone.mjs is not there`,
+  ]);
+});
+
+test("a hop has to be an edge of the model, and can say nothing the model says", () => {
+  const at = (n, message) => [`${JOURNEYS}: journey "make-a-thing": step "makes one", hop ${n}: ${message}`];
+  const with_ = (n, hop) => hops((all) => all.map((h, i) => (i == n - 1 ? hop(h) : h)));
+  assert.deepEqual(
+    model(journeyed(with_(2, (h) => ({ ...h, edge: "routes:command-gateway.a.thing>C.a.thing.break" })))).findings.slice(0, 1),
+    at(2, "the model has no edge routes:command-gateway.a.thing>C.a.thing.break")
+  );
+  assert.deepEqual(
+    model(journeyed(with_(3, (h) => ({ ...h, actions: ["mend"] })))).findings,
+    at(3, 'writes:C.a.thing.make>S.a.thing has no event "mend"')
+  );
+  assert.deepEqual(
+    model(journeyed(with_(2, (h) => ({ ...h, payload: { colour: "string" } })))).findings,
+    at(2, 'a hop cannot say "payload"')
+  );
+  // A hop the model has an edge for is that edge, not an authored one.
+  assert.deepEqual(
+    model(journeyed(with_(3, () => ({ authored: "writes", from: "C.a.thing.make", to: "S.a.thing", focus: 'action: "make"' })))).findings,
+    at(3, "the model has the edge writes:C.a.thing.make>S.a.thing, so the hop is that edge")
+  );
+  const authored = model(journeyed(with_(3, () => ({ authored: "reads", from: "C.a.thing.make", to: "S.a.thing", focus: 'action: "make"' }))));
+  assert.deepEqual(authored.findings, []);
+  assert.equal(authored.data.journeys.list[0].steps[0].hops[2].authored, true);
+  // Its words have to be in the code once.
+  assert.deepEqual(
+    model(journeyed(with_(3, (h) => ({ ...h, focus: "colour" })))).findings,
+    at(3, `"colour" is in ${MAKE}/main.js more than once`)
+  );
+  assert.deepEqual(
+    model(journeyed(with_(3, (h) => ({ ...h, focus: "no such words" })))).findings,
+    at(3, `"no such words" is not in ${MAKE}/main.js`)
+  );
+});
+
+test("a hop has to start where an earlier hop of its step arrived", () => {
+  const at = (n, message) => [`${JOURNEYS}: journey "make-a-thing": step "makes one", hop ${n}: ${message}`];
+  // Without the route, nothing reached the command that writes.
+  assert.deepEqual(
+    model(journeyed(hops((all) => all.filter((_, i) => i != 1)))).findings,
+    at(2, "starts at C.a.thing.make, which no earlier hop of the step reached")
+  );
+  assert.deepEqual(
+    model(journeyed(hops((all) => all.slice(1)))).findings.slice(0, 1),
+    at(1, "a step starts with the person's request")
+  );
+});
+
+test("what a hop waits for has to agree with how its edge is delivered", () => {
+  const at = (n, message) => [`${JOURNEYS}: journey "make-a-thing": step "makes one", hop ${n}: ${message}`];
+  const waits = (n, waitsFor) => hops((all) => all.map((h, i) => (i == n - 1 ? { ...h, waitsFor } : h)));
+  assert.deepEqual(
+    model(journeyed(waits(4, "response"))).findings,
+    at(4, "subscribes:S.a.thing>P.thing.things is delivered through Pub/Sub, so it waits for one of: completion, nothing")
+  );
+  assert.deepEqual(
+    model(journeyed(waits(4, undefined))).findings,
+    at(4, "subscribes:S.a.thing>P.thing.things is delivered through Pub/Sub, so it waits for one of: completion, nothing")
+  );
+  assert.deepEqual(
+    model(journeyed(waits(3, "nothing"))).findings,
+    at(3, 'waits for "nothing", and writes:C.a.thing.make>S.a.thing is not delivered through Pub/Sub')
+  );
+  assert.deepEqual(model(journeyed(waits(4, "completion"))).findings, []);
+});
+
+test("a branch has a step, and a step's branch is one the journey has", () => {
+  const branched = (branches, branch) => (j) => ({ ...j, branches, steps: [{ ...j.steps[0], ...(branch && { branch }) }] });
+  assert.deepEqual(model(journeyed(branched([{ id: "one", title: "One" }], "one"))).findings, []);
+  assert.deepEqual(model(journeyed(branched([{ id: "one", title: "One" }]))).findings, [
+    `${JOURNEYS}: journey "make-a-thing": the branch "one" has no step`,
+  ]);
+  assert.deepEqual(model(journeyed(branched([], "two"))).findings, [
+    `${JOURNEYS}: journey "make-a-thing": the step "makes one" is of a branch "two" that is not there`,
+  ]);
+});
+
+test("a journey's words are held to the rule for everything outside source", () => {
+  const { data, denied } = model(journeyed((j) => ({ ...j, ends: "It is in fixture-project-1234." })));
+  assert.throws(() => page(data, denied), /a name of this deployment/);
 });
