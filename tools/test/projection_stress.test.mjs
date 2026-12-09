@@ -348,13 +348,11 @@ test("a restart keeps the events and loses what was being played: the notices se
 
 // A scene's registration is played, and stalls between reading the scene
 // and writing its row. The scene is deleted and the deletion is played: no
-// row. The stalled write then lands, and the deleted scene has a row again,
-// shown to its group, until that scene is next played, which nothing does
-// by itself. The view store takes a row from whoever writes last, not from
-// whoever read last.
+// row. The stalled write then lands, and changes nothing: it was worked out
+// from the scene at a lower event number than the removal, and the view
+// store keeps a removed row's number.
 test(
   "a scene's registration read before its deletion and written after it: the deleted scene has no row",
-  { todo: "the last write wins, not the last read: views/RISKS.md" },
   async () => {
     const { r, view, notices } = await oneScene({ gone: false });
     const { land } = await heldAtWrite(view, notices[0]);
@@ -373,7 +371,6 @@ test(
 // after the read it was worked out from.
 test(
   "a replay reads a scene, the scene is deleted and its deletion played, and the replay's queued write lands: the deleted scene has no row",
-  { todo: "the last write wins, not the last read: views/RISKS.md" },
   async () => {
     const { r, scene, view, notices } = await oneScene({ gone: false });
     assert.equal((await view.play(notices[0])).statusCode, 204);
@@ -548,14 +545,12 @@ race("the same with plays of one root overlapping: the sessions view holds what 
   assert.deepEqual(differences(view.rows(), await view.rebuilt()), []);
 });
 
-// The scenes view does not: see the two tests above for the order that
-// leaves a deleted scene its row. Seed 71 meets it here, and of seeds 1 to
-// 500 eleven do (STRESS_SEEDS=500): 71, 118, 120, 141, 154, 155, 241, 319,
-// 336, 357 and 428. Each is a row for a deleted scene. None is a row missing
-// or holding something else.
+// So does the scenes view, where a play that read a scene before its
+// deletion can write after it: the view store takes nothing older than the
+// removal. Before it kept each row's number, seed 71 left a deleted scene
+// its row, and eleven of seeds 1 to 500 did (STRESS_SEEDS=500).
 test(
   "the same with plays of one root overlapping: the scenes view holds what a clean replay gives",
-  { todo: "the last write wins, not the last read: views/RISKS.md" },
   async () => {
     const found = [];
     for (const seed of process.env.STRESS_SEED ? SEEDS : [71, ...SEEDS]) {

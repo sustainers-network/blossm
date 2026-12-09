@@ -103,10 +103,11 @@ timestamp on each call is not made idempotent by the header: each row says.
 
 **After an event is written.** Its store publishes it, at least once, and may
 publish it twice. A projection reads the whole aggregate again on each notice,
-so a notice played twice, late or out of order leaves the row a clean replay
-gives, as long as no two plays of one root are between their read and their
-write at once (`tools/test/projection_stress.test.mjs`). When two are, the
-row is the one written last, not the one read last: see `views/RISKS.md`.
+and sends each write and removal with the number of the root's last event.
+The view store takes nothing older than a row already has from that root, and
+remembers a removed row's number. So a notice played twice, late or out of
+order, and two plays of one root that overlap, leave the row a clean replay
+gives (`tools/test/projection_stress.test.mjs`). Limits: `views/RISKS.md`.
 
 **A command that runs on an event.** A command that lists `events` in its
 `blossm.yaml`, as a projection does, is also run for each such event that is

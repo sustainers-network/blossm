@@ -28,6 +28,10 @@
 // - The view store's table: one row per id, a field set whole at its path.
 //   No schema, so no field is dropped or cast, and no lock: a write is one
 //   step here, as the lock on a row's id makes it one step in PostgreSQL.
+//   Beside the rows it keeps, as the stores do in `view_marks`, the highest
+//   number each id has taken from each root. A mutation with a lower number
+//   changes nothing, by the stores' own `accepts`, and a removal leaves what
+//   is kept, so does a row that is lost.
 // - Pub/Sub: a notice for a view is kept in that view's `notices` until a
 //   test plays it. Nothing delivers, repeats or retries one by itself.
 // - Cloud Tasks: what a replay queues, each root to play and then each
@@ -51,7 +55,7 @@ import createEvent from "@blossm/create-event";
 import eventRules from "@blossm/merge-cli-template/src/event_rules.js";
 import play from "@blossm/projection-play";
 import replay from "@blossm/projection-replay";
-import { write, remove, plan } from "@blossm/view-store-mutations";
+import { write, remove, plan, accepts } from "@blossm/view-store-mutations";
 import { preconditionFailed, resourceNotFound } from "@blossm/errors";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
@@ -509,14 +513,25 @@ export default async ({
     const tasks = [];
     let rows = new Map();
 
-    // The table. `plan` is the stores' own reading of a write.
-    const table = (held) => ({
-      writeFn: async ({ query, data }) => {
+    // The table. `plan` is the stores' own reading of a write, and
+    // `accepts` their rule for a mark. A number is taken with the mutation,
+    // whether or not the mutation then meets a row.
+    const table = (held, marks = new Map()) => {
+      const taken = (id, mark) => {
+        if (!mark) return true;
+        const kept = marks.get(id) || {};
+        if (!accepts(kept[mark.key], mark.number)) return false;
+        marks.set(id, { ...kept, [mark.key]: mark.number });
+        return true;
+      };
+      return {
+      writeFn: async ({ query, data, mark }) => {
         const { update, upsert } = plan({ query, data });
         const { $set = {}, $setOnInsert = {}, ...others } = update;
         if (Object.keys(others).length || Object.keys(query).length != 1)
           throw new Error("This model of a view store only sets fields by id.");
         const id = query["headers.id"];
+        if (!taken(id, mark)) return null;
         const found = held.get(id);
         if (!found && !upsert) return null;
         const doc = structuredClone(found || { headers: { id } });
@@ -532,7 +547,8 @@ export default async ({
         held.set(id, doc);
         return structuredClone(doc);
       },
-      removeFn: async (query) => {
+      removeFn: async (query, { mark } = {}) => {
+        if (!taken(query["headers.id"], mark)) return { deletedCount: 0 };
         let deletedCount = 0;
         for (const [id, doc] of held)
           if (
@@ -543,14 +559,16 @@ export default async ({
             deletedCount += held.delete(id);
         return { deletedCount };
       },
-    });
+      };
+    };
 
     // What the projection's main function does with a handler's answer.
     // `send` is how a write or a removal reaches the view store.
     const mainFn =
       (send) =>
       async ({ aggregate, action, push }) => {
-        const { domain, service, root } = aggregate.headers;
+        const { domain, service, root, network, lastEventNumber } =
+          aggregate.headers;
         const handler = handlers[service]?.[domain];
         if (!handler) return;
         const { id, update, del, context, ...more } = await handler({
@@ -577,6 +595,9 @@ export default async ({
           root,
           del: !!del,
           push,
+          // What the template sends with each write and removal: the root
+          // that was played and the number of its last event.
+          mark: { network, service, domain, root, number: lastEventNumber },
           body: {
             update,
             ...(sent && { context: sent }),
@@ -593,9 +614,11 @@ export default async ({
       const { writeFn, removeFn } = table(held);
       const put = write({ writeFn, formatFn: ({ body }) => body });
       const take = remove({ removeFn });
-      return ({ id, del, body }) =>
+      return ({ id, del, mark, body }) =>
         scope.run(env, () =>
-          del ? take({ id, context: body.context }) : put({ id, body })
+          del
+            ? take({ id, context: body.context, mark })
+            : put({ id, body: { ...body, mark } })
         );
     };
 

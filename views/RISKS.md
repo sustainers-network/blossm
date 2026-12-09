@@ -37,25 +37,29 @@ What the views setup leaves open, so nobody has to rediscover it.
   listed, the view stays written and that push is lost, so a client must
   still read again to be sure it is current.
 
-- **A row is whatever was written last, not what was read last.** A play
-  reads its root and then writes the row, and the view store keeps no mark
-  of how far the root had got when a row was worked out. So when two plays
-  of one scene overlap, the one that read first can write last. A scene's
-  registration is played and stalls after its read, the scene is deleted and
-  the deletion played, then the stalled write lands: the deleted scene has
-  its row again, shown to its group, until that scene is next played, which
-  nothing does by itself. A replay makes the gap wide: it leaves every write
-  on a queue, so a scene deleted while a replay runs can get its row back
-  when the queue delivers. The row is shown only to the group that could see
-  the scene before, and nothing can be done through it: every command reads
-  the scene from its events. It is a removed thing that stays on show, not a
-  way in. No row goes missing or holds the wrong thing this way, because a
-  scene is never restored and its subject never changes. The sessions view
-  is not touched: a session's row never changes after its start.
-  Reproduced by the tests marked todo in
-  `tools/test/projection_stress.test.mjs` (`STRESS_SEED=71`). Until the view
-  store refuses a write worked out from an older state than the row's, run a
-  replay when no scene is being deleted, and run it again if one was.
+- **A row takes nothing older than it has, from each root by itself.** A
+  play reads its root and then writes or removes the row, and sends with it
+  the number of the root's last event. The view store keeps, for each row,
+  the highest number taken from each root, and keeps it after the row is
+  removed. A write worked out before a deletion and landing after it,
+  from a slow play or from a replay's queue, changes nothing: the deleted
+  scene gets no row back. The same number is taken again, so a replay can
+  write a row again. What this leaves:
+  - A handler has to work a row out from the root's state. One that went by
+    the action it was given, by a fact it read, or by another root replayed
+    into the write would not be put in order by the played root's number.
+    The handlers here go by state, and each row is fed by one root.
+  - What is kept of a row is never taken away. Each view store's
+    `view_marks` table grows by one small row for each id ever written or
+    removed, and a deleted scene leaves its own for good. Dropping a view's
+    schema drops both, and a replay fills both again.
+  - A row written before the view stores and projections that do this were
+    deployed has no number until its root is next played or replayed, and
+    its first marked write is taken whatever it holds.
+  Gated by `tools/test/projection_stress.test.mjs` against a model of the
+  table that uses the stores' own rule (`accepts` in
+  `@blossm/view-store-mutations`). The stores themselves are tested on
+  PostgreSQL and MongoDB in Toolbox, not here, and not as deployed.
 - **A row's trace stops at the last event that was played.** The sessions
   projection is told of a session's start and of nothing after, so a row
   names the requests up to its start. A replay reads the session as it
