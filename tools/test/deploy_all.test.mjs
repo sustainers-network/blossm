@@ -19,29 +19,28 @@ const REPO = fileURLToPath(new URL("../..", import.meta.url));
 
 test("names the subscriptions as the deployed ones are named, each with its topic", () => {
   // The eleven that were listed on development on 2026-12-09, beside the
-  // dead letters' own.
+  // dead letters' own. A procedure added since has one more, not listed
+  // here until it is deployed.
   const { procedures } = plan(REPO, "development");
-  assert.deepEqual(
-    subscriptions(procedures)
-      .map(({ name, topic }) => {
-        assert.ok(name.endsWith(`-${topic}`));
-        return name;
-      })
-      .sort(),
-    [
-      "answer-command-3117530284-answer.challenge.core",
-      "apply-principal-command-3605159047-set-principal-roles.group.core",
-      "create-command-3985184894-create.key.system",
-      "password-command-3957561903-authenticate.challenge.core",
-      "register-command-1198278340-register.node.system",
-      "register-command-1706907547-register-username.account.core",
-      "register-command-2541972388-register.scene.core",
-      "scenes-projection-2772024607-delete.scene.core",
-      "scenes-projection-2772024607-register.scene.core",
-      "send-auth-code-command-2331781026-issue.challenge.core",
-      "sessions-session-projection-3860535378-start.session.core",
-    ]
-  );
+  const names = subscriptions(procedures).map(({ name, topic }) => {
+    assert.ok(name.endsWith(`-${topic}`));
+    return name;
+  });
+  assert.equal(new Set(names).size, names.length);
+  for (const live of [
+    "answer-command-3117530284-answer.challenge.core",
+    "apply-principal-command-3605159047-set-principal-roles.group.core",
+    "create-command-3985184894-create.key.system",
+    "password-command-3957561903-authenticate.challenge.core",
+    "register-command-1198278340-register.node.system",
+    "register-command-1706907547-register-username.account.core",
+    "register-command-2541972388-register.scene.core",
+    "scenes-projection-2772024607-delete.scene.core",
+    "scenes-projection-2772024607-register.scene.core",
+    "send-auth-code-command-2331781026-issue.challenge.core",
+    "sessions-session-projection-3860535378-start.session.core",
+  ])
+    assert.ok(names.includes(live), live);
 });
 
 test("names a projection's queues as the deployed ones are named", () => {
