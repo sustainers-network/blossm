@@ -22,6 +22,7 @@ import {
   readSource,
   SOURCE_FILES,
   stripComments,
+  writesEvents,
 } from "../check_wiring.mjs";
 import { KINDS, same } from "../deploy_all.mjs";
 import {
@@ -35,7 +36,7 @@ import { unsafe } from "./safety.mjs";
 import { GUIDE, readGuide } from "./guide.mjs";
 import { JOURNEYS, readJourneys } from "./journeys.mjs";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 // The end-to-end scenarios. Only the words of each step are read from them.
 const SCENARIOS = "tools/e2e/scenarios";
@@ -648,9 +649,46 @@ export const model = (
 
   // The first page's words, held to every kind and domain that is in scope.
   const scoped = components.filter((c) => c.scope == "in");
+  const scopedGroups = [...new Set(scoped.map((c) => c.group))].sort(order);
+  const of = (kind) => scoped.filter((c) => c.kind == kind);
+  const known = [...edges.values()];
+  const stores = new Set(of("event-store").map((c) => c.id));
+  // Every view gateway also serves the framework's own `GET /`, which names
+  // a view's update channel and reads no token. It is in no `routes` list.
+  const routes = scoped.flatMap((c) => [
+    ...(contracts[c.id].routes || []).map((route) => ({ ...route, id: `${c.id}#${route.name}` })),
+    ...(c.kind == "view-gateway" ? [{ id: `${c.id}#/`, protection: "none" }] : []),
+  ]);
+  // What breaks each rule the first page states, as far as it can be read.
+  const broken = {
+    // A domain keeps its events in a store of its own.
+    "event-store": scopedGroups.filter((id) => !of("event-store").some((c) => c.group == id)),
+    // A route asks for a token, and takes nothing in place of one.
+    token: routes
+      .filter((route) => route.protection != "strict" || route.basic)
+      .map((route) => route.id),
+    // A command writes events. One with no write drawn, whose code neither
+    // logs events nor answers with any, does not.
+    // ponytail: read from main.js alone; a helper file that built the
+    // answer's events would be missed.
+    "writes-events": of("command")
+      .filter(
+        (c) =>
+          !known.some((e) => e.type == "writes" && e.from == c.id) &&
+          !contracts[c.id].emitsUnread &&
+          !writesEvents(readSource(root, c.dir, "main.js") || "")
+      )
+      .map((c) => c.id),
+    // A fact reads events.
+    "reads-events": of("fact")
+      .filter((c) => !known.some((e) => e.from == c.id && stores.has(e.to)))
+      .map((c) => c.id),
+  };
   const { guide, findings: unguided } = readGuide(root, guideFile, {
     kinds: KINDS.filter((kind) => scoped.some((c) => c.kind == kind)),
-    groups: [...new Set(scoped.map((c) => c.group))].sort(order),
+    groups: scopedGroups,
+    broken,
+    things: [...scopedGroups, ...scoped.map((c) => c.id), ...routes.map((route) => route.id)],
   });
   unguided.forEach(fail);
   if (exists(guideFile)) included(guideFile, read(guideFile));

@@ -42,7 +42,8 @@
 # pass. Nor can it tell whether a sentence is true. So every journey is shown
 # as an authored trace, and is changed in the same pull request as the
 # behaviour.
-# A trace follows the requests that succeed and leaves out most reads.
+# A trace follows the requests that succeed. A read is in it only when a
+# sentence needs it.
 version: 1
 
 # Hops that two steps share, written once.

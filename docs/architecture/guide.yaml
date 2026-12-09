@@ -3,6 +3,10 @@
 # kind or a domain that is in scope is missing from here, is here twice, or
 # when this file names one that does not exist. It cannot tell whether a
 # sentence is true: change it in the same pull request as the behaviour.
+#
+# A sentence here states a rule, with no "usually" or "most". What breaks a
+# rule is said once, under `exceptions` at the end, and shown on the page of
+# the thing that breaks it.
 
 # 1. What this is.
 intro: >-
@@ -15,29 +19,29 @@ intro: >-
 
 # The last line of each section: how it leads to the one after it.
 next:
-  what: Nearly all of that happens in one way, so learn the shape of a single request first.
-  shape: Each domain is some part of this shape again. What differs is what each one keeps.
+  what: All of that is built from the same kinds of procedure, so learn the shape of a single request first.
+  shape: A domain is built from the kinds it needs. What differs is what each one keeps.
   keeps: Knowing the parts, follow one request through them.
   follow: Once the parts and the journeys are familiar, the whole map can be read.
 
-# 2. The shape every request takes. `request` is the way in, in order. `ways`
+# 2. The kinds of procedure. `request` is the way in, in order. `ways`
 # are the ways back out, each in order. Together they name every kind once,
 # and their order is the order of the columns on a domain's page.
-person: Someone, or another network's machine, sending a request, usually with their token.
+person: Someone, or another network's machine, sending a request with their token.
 request:
   - kind: command-gateway
-    text: The public door for changes. It applies the route's protection, which for most routes means checking the token and on some the caller's privileges, then passes the request to one command.
+    text: The public door for changes. It checks the caller's token, and their privilege where the route names one, then passes the request to one command.
   - kind: command
-    text: Decides. It checks the request, often against what has already happened, and usually writes events that say what happened.
+    text: Decides. It checks the request and writes events that say what happened.
   - kind: event-store
-    text: Keeps one domain's events in the order they were written. Most of what is read back is worked out from these.
+    text: Keeps one domain's events in the order they were written. Each domain has one, and what is read back is worked out from the events.
 ways:
   - title: Ask what is true now
     steps:
       - kind: fact
-        text: Answers one question, usually by reading the events directly, with nothing kept in between.
+        text: Answers one question by reading the events directly, with nothing kept in between.
       - kind: fact-gateway
-        text: The public door for questions. It applies the route's protection, which for most routes means checking the token, then passes the request to one fact.
+        text: The public door for questions. It checks the caller's token, then passes the request to one fact.
   - title: Read a prepared list
     steps:
       - kind: projection
@@ -45,13 +49,13 @@ ways:
       - kind: view-store
         text: Keeps those rows, and shows a caller only the rows meant for them.
       - kind: view-gateway
-        text: The public door for reading rows. It applies the route's protection, which on both routes here means checking the token, then passes the request to one view store.
+        text: The public door for reading rows. It checks the caller's token, then passes the request to one view store.
 
 # 3. What the network keeps: every domain once, in reading order. A group's
 # `text` says how it builds on the group before it.
 groups:
   - title: Who you are
-    text: Begin here. Almost everything a person does starts with a session.
+    text: Begin here. A person acts through a session.
     domains:
       - id: core/session
         text: One visit from one device. It starts without signing in, carries the token, and gains an account when the person registers or proves who they are.
@@ -83,7 +87,7 @@ groups:
       - id: system/connection
         text: What a node's key opens to get a token. It is to a node what a session is to a person.
   - title: Messages out
-    text: Some of the steps above have to reach a person outside the network.
+    text: These reach a person outside the network.
     domains:
       - id: comms/email
         text: Mails the code for a challenge that carries an email delivery.
@@ -98,3 +102,78 @@ groups:
         text: What belongs to no single domain. It holds the public key that access tokens are checked against, and the list of scenes a principal's groups can see.
       - id: system/updates
         text: Live updates. A node pushes a notice that a view changed, and whoever holds an updates token hears it on an open stream.
+
+# What breaks a rule above: each a line shown on the page of the thing named
+# by `on`, which is a domain, a procedure, or a gateway's route written as
+# `<gateway>#<route>`. A line with a `rule` is checked against the model, and
+# `yarn check-architecture` fails when a thing breaks that rule with no line
+# here or has a line and keeps the rule:
+#   event-store    a domain with no event store
+#   token          a route whose protection is not `strict` or that takes
+#                  Basic credentials, and each view gateway's own `GET /`,
+#                  written `<gateway>#/`
+#   writes-events  a command with no write drawn, whose code neither logs
+#                  events nor answers with any
+#   reads-events   a fact that reads no event store
+# A line with no `rule` is one the model cannot read, and nothing checks it.
+exceptions:
+  - on: network
+    rule: event-store
+    text: Keeps no events of its own. Its list of scenes is worked out from the events core scene keeps.
+  - on: system/connection
+    rule: event-store
+    text: Keeps no events. A connection is a signed token and is kept nowhere.
+  - on: system/updates
+    rule: event-store
+    text: Keeps no events. A notice is passed to the streams that are open and kept nowhere.
+  - on: views/session
+    rule: event-store
+    text: Keeps no events of its own. Its rows are worked out from the events core session keeps.
+  - on: command-gateway.core.session#start
+    rule: token
+    text: The route start asks for no token. One is read when it is sent.
+  - on: command-gateway.core.session#terminate
+    rule: token
+    text: The route terminate does not ask for a token or check that the session is live. The command refuses a request with no session in its token.
+  - on: command-gateway.core.session#change-scene
+    rule: token
+    text: The route change-scene does not ask for a token or check that the session is live. The command refuses a request with no session and principal in its token.
+  - on: fact-gateway#public-key
+    rule: token
+    text: The route public-key reads no token. Anyone may ask.
+  - on: command-gateway.system.connection#open
+    rule: token
+    text: The route open takes a key's root and secret as HTTP Basic credentials in place of a token.
+  - on: view-gateway#/
+    rule: token
+    text: The gateway's own GET / names a view's update channel and reads no token. It shows no rows.
+  - on: view-gateway.session#/
+    rule: token
+    text: The gateway's own GET / names a view's update channel and reads no token. It refuses a request that names no session, and shows no rows.
+  - on: C.core.account.enable-email-factor
+    rule: writes-events
+    text: Writes no event itself. It hands the event that turns the mailed code on to challenge.issue. challenge.answer writes it when the code mailed for that challenge is answered and the account has not changed since.
+  - on: C.core.account.recover-password
+    rule: writes-events
+    text: Writes no event itself. For an account with an email it hands the event that replaces the password to challenge.issue. challenge.answer writes it when the mailed code is answered, or, for an account whose second proof is an authenticator app, once that proof is given too, and in both cases only when the account has not changed since. For a username with no account or no email it hands nothing.
+  - on: C.core.session.access
+    rule: writes-events
+    text: Writes no event. It signs the context it is sent, after checking that the session is not terminated and that the context's account and principal are the session's.
+  - on: C.system.connection.open
+    rule: writes-events
+    text: Writes no event. It signs a connection token.
+  - on: C.system.updates.create-token
+    rule: writes-events
+    text: Writes no event. It signs an updates token.
+  - on: C.system.updates.push
+    rule: writes-events
+    text: Writes no event. It hands a notice to Pushpin for the streams held on a channel.
+  - on: C.core.challenge.issue-factor
+    rule: writes-events
+    text: Writes no event itself. For a challenge that is not there yet it asks challenge.requests to count it and, when that is allowed, challenge.issue to make it. For one that is there and not used up it asks challenge.issue alone, for another token. One that is used up it refuses.
+  - on: F.public-key
+    rule: reads-events
+    text: Reads no events. It answers with the public key of a version of the key that signs access tokens.
+  - on: F.system.updates.channel
+    rule: reads-events
+    text: Reads no events. It answers with a stream that is held open on a view's channel.
