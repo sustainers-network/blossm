@@ -575,10 +575,10 @@ the caller sees for such an error is unknown.
   number is numbered one later. Never the
   code or a password. A wrong code for an unanswered challenge writes a numbered `fail`
   there before it is refused. A right answer to a challenge that holds
-  `factorFlow`, a sign-in's second, first writes `release-request` on that
-  count with only its id, not numbered and tried once: whether or not it
-  is written, the answer goes on. A pickup and a notice's run take nothing
-  back. Every request for a challenge already answered
+  `factorFlow`, a sign-in's second, first has `challenge.requests` take
+  that count back, which writes `release-request` there with only its id,
+  and waits for it: the `answer` is written only once that is. A pickup
+  and a notice's run take nothing back. Every request for a challenge already answered
   writes a numbered `pickup` there, with only a random `attemptId`, before
   its code is compared. Then, as steps: for `method: app` first
   `factor:<number>`, the code's use written to core.account at that
@@ -680,10 +680,15 @@ the caller sees for such an error is unknown.
   one. Beside the payload `session.save` may pass `events`, the merge of
   the session's own principal into the account's, to write once the
   password is found right. A gateway passes no such thing on.
-- Preconditions: in this order. Fewer than 5 tries counted for this username
-  by one caller in the last 15 minutes, or 409 with
-  `reason: requests` and no password compared. A try whose password is
-  found right is taken back from this count, so it is wrong passwords
+- Preconditions: in this order. A place on the count of this username and
+  the caller, from `challenge.requests`: fewer than 5 wrong passwords
+  counted there in the last 15 minutes, or 409 with `reason: requests` and
+  no password compared, the right one included, since finding it right
+  would be a sixth comparison. A password holds its place while it is
+  compared. Held and counted places together are never more than 5, so a
+  request that finds the count full only of held ones waits for one, up to
+  about 10 seconds, and is then answered the same 409, uncompared. A place
+  whose password is found right is given back, so it is wrong passwords
   that are limited, see Events. Tries with no caller named share one count.
   The username is counted whether or not it has an account, and it has no
   limit of its own, see Risks. For a session that already proved a password:
@@ -716,19 +721,19 @@ the caller sees for such an error is unknown.
   nothing is written or given until that code is answered by
   `challenge.answer`. The same username and password sent again are
   answered with the same challenge and no new mail.
-- Events: first `request` on the count for the username and the caller's
-  address, numbered, and `request` on the count of everyone's tries at the
-  username, not numbered, written together, each with a time and an id and
-  nothing else. Their roots are worked out from the account's root, which is
-  worked out from the username. For a session that already proved a
+- Events: none on a count by this command: `challenge.requests` writes
+  them, see that row. It is asked first to `reserve` a place, which writes
+  `reserve-request` on the caller's count and `request` on the count of
+  everyone's tries at the username. For a session that already proved a
   password, a numbered `pickup` on its proof with only a random `attemptId`,
-  before the password is compared. For a right password of no more than 72
-  bytes, as soon as it is compared and before anything else is written,
-  `release-request` on the caller's count, numbered just after its own try,
-  with only that try's id: the try is no longer counted. It is tried once.
-  When it is refused or fails, whatever the reason, the try stays counted
-  and the sign-in goes on, see Risks. Nothing is taken back from everyone's
-  count, for a wrong password, or by a notice's run. Then `authenticate` on a
+  before the password is compared. As soon as the password is compared and
+  before anything else is written or answered: for a wrong one, an unknown
+  username or one over 72 bytes, `commit` (`commit-request`: the place is
+  counted), then the 400; for a right one, `release` (`release-request`:
+  the place is gone). Each is waited for, and when it fails the request
+  fails with it. A request that fails before its password is compared asks
+  for `release` too. Nothing is taken back from everyone's count, or by a
+  notice's run. Then `authenticate` on a
   root worked out from the session's root (SHA-256 of `password-auth` and
   the root, shaped as a uuid), numbered 0, with the time, its number,
   `method: password`, the upgrade (the account and its principal), the
@@ -763,8 +768,8 @@ the caller sees for such an error is unknown.
   stored does the request call `session.access` and answer. A notice signs
   nothing.
 - Idempotency: a session proves one password, on one root. The same
-  username and password sent again writes no second proof: it is counted
-  and, found right, taken back again, uses one pickup, finishes whatever work is left for the stored proof and
+  username and password sent again writes no second proof: it holds a place
+  and, found right, gives it back again, uses one pickup, finishes whatever work is left for the stored proof and
   is answered as the first time. After a stale merge, or a second
   challenge that ran out, it writes one more
   proof, see Events. After five pickups, right or wrong, the
@@ -775,9 +780,11 @@ the caller sees for such an error is unknown.
   when it is of the same account, and is answered 400 `credentials`
   otherwise. Of several tries at once for a session that has its proof, one
   gets the next pickup number and is compared; the rest are answered 412
-  with nothing compared. A count that loses its number to another from the
-  same address is read and tried again until it is written or the limit is
-  reached. The request and the notice of one proof write the same steps.
+  with nothing compared. More than five passwords for one username from
+  one caller at one moment are compared five at a time: right ones all sign
+  in, and once five wrong ones are counted the rest are refused uncompared.
+  Run under seeds in `tools/test/stress_invariants.test.mjs`. The request
+  and the notice of one proof write the same steps.
   A merge whose numbered event is refused, because the session's principal
   changed after `session.save` worked it out, writes nothing but `complete`
   with `outcome: stale-merge`, and the session is left as it was. The proof
@@ -789,8 +796,12 @@ the caller sees for such an error is unknown.
   once (an email's code answered, a registration): `session.upgrade` gives
   the session one account, and the other ends as `session-has-account`. Run
   each way at one moment in `tools/test/concurrent_runs.test.mjs`.
-- Failure: a refused try counts nowhere, and a try refused after it was
-  counted stays counted. If the pickup or the proof cannot be written, the
+- Failure: a refused try counts nowhere. A request that fails before its
+  password is compared gives its place back, and if that fails too the
+  place stays held for its 15 minutes. If a compared password's place
+  cannot be counted or given back the request fails, nobody is told whether
+  it was right, nothing is proved, and the place stays held, see Risks. If
+  the pickup or the proof cannot be written, the
   caller is not told whether the password was right. If the account cannot
   be finished, no proof is written. If anything after the proof fails, the
   request fails with nothing answered; the notice is sent again until
@@ -813,6 +824,63 @@ the caller sees for such an error is unknown.
   the same cost either way) and not measured. The e2e scenario has not been
   run against a deployment.
 - Risks: `services/core/RISKS.md` (Session, Challenge, Account)
+
+### C.core.challenge.requests
+
+- Procedure: `services/core/domains/challenge/commands/requests`
+- Caller: internal only, no gateway route. Called by `challenge.password`,
+  `challenge.issue-factor` and `challenge.answer`, with the caller's name
+  passed on. Needs `session` in the context, or 403.
+- Input: no payload. `options.operation`, one of `reserve`, `commit` and
+  `release`. For `reserve`: `kind`, `password` or `factor`, `identity`, the
+  account's root, and for `factor` a `requestId`. For the other two:
+  `reservation`, the `root` and `requestId` a `reserve` answered. Anything
+  else is 400.
+- Preconditions: for `reserve`, fewer than 5 places counted on the count in
+  the last 15 minutes, or 409 with `reason: requests`. For
+  `kind: password`, also fewer than 5 counted and held together: while
+  the count is full only because of held places it is read again every
+  quarter of a second, 40 times, and then refused the same way. A held
+  place takes room until the time it was held is 15 minutes past, whatever
+  became of its request. For `commit`, the place is held or already
+  counted, or 500.
+- Result: `reserve` 200 with `reservation.root` and
+  `reservation.requestId`. `commit` and `release` 204, only once the event
+  is written.
+- Events: on a count in core.challenge whose root is worked out from the
+  kind, the account's root and the caller's name (SHA-256, shaped as a
+  uuid). Requests with no caller named share one. `reserve` of
+  `kind: password` writes `reserve-request` with a time and a new id, and
+  in the same write, not numbered, `request` on the count of everyone's
+  tries at the account, which refuses nobody and is never taken back.
+  `reserve` of `kind: factor` writes `request` with a time and the id it
+  was given. `commit` writes `commit-request` and `release`
+  `release-request`, each with the id alone. Every write to a caller's
+  count is numbered at the count's next number as just read. No username,
+  password, address or caller's name is in any of them.
+- Timing: waits for each write. A `reserve` that waits for a place holds
+  its request, and the request of the command that called it, for up to
+  about 10 seconds.
+- Idempotency: `reserve` of `kind: factor` under an id that is counted
+  writes nothing and answers the same place. `commit` of a counted place
+  writes nothing. `release` of a place that is gone writes an event that
+  changes nothing. Each `reserve` of `kind: password` is a new place.
+- Concurrency: a write that loses its number is read and made again, so
+  none is lost to another at the same moment and none is tied to a number
+  worked out earlier. Held and counted places are checked together in the
+  read the number comes from, so a sixth place is never held at once. Run
+  at one moment in `tools/test/concurrent_runs.test.mjs` and under seeds in
+  `tools/test/stress_invariants.test.mjs`.
+- Failure: any failure of the store but a taken number is passed on, and
+  the command that called decides what that means. A place whose request
+  died while it was held stays held for its 15 minutes: it lets no
+  password be compared, see Risks.
+- Tests: `services/core/domains/challenge/commands/requests/test/unit/main.js`,
+  `services/core/domains/challenge/commands/requests/blossm.yaml`
+- Assumed: the generated steps against a real store, which only a build
+  runs. Waiting for a place is in the unit suite and the tools tests, not
+  in a generated step.
+- Risks: `services/core/RISKS.md` (Challenge)
 
 ### C.core.challenge.issue-factor
 
@@ -837,10 +905,12 @@ the caller sees for such an error is unknown.
   `challenge`, a token for the second challenge signed by
   `challenge.issue` with the first proof's claims. The same for every call
   for one proof.
-- Events: for a second challenge that is not there yet, a numbered
-  `request` on the count for the account and the caller's name (its
-  root worked out from both), with a time and an id and nothing else,
-  written before the address is read or anything is mailed. It has
+- Events: none on a count by this command. For a second challenge that is
+  not there yet it asks `challenge.requests` to `reserve` a place of
+  `kind: factor` for the account, under the challenge's own root as
+  `requestId`, which writes a numbered `request` on the count for the
+  account and the caller's name, before the address is read or anything is
+  mailed. It has
   `challenge.issue` write the second challenge on a root worked out from the session's root, the proof's
   root, the number of the proof's event and the method (SHA-256, shaped
   as a uuid), with the proof's upgrade, events and claims and with
@@ -856,15 +926,16 @@ the caller sees for such an error is unknown.
 - Timing: calls `challenge.issue` and waits for it. See that row.
 - Idempotency: by the root. A second call for one proof finds the
   challenge, writes and mails nothing, and is answered a new token for it.
-- Concurrency: two calls for one proof at one moment both find nothing and
-  compete for a count's number or the challenge's: the one refused with
-  412 asks again until it is answered. Once the challenge is there
-  nothing is written, and each count taken is one more counted, so the
-  limits end the tries. Both may be counted here while one challenge is
-  made: the other's count is never taken back, see Risks. Run at one moment in
+  A call after one that was counted and then failed finds its count under
+  the same id, counts nothing more and makes the challenge.
+- Concurrency: two calls for one proof at one moment both find nothing.
+  They are counted once, under the one id, and compete for the challenge's
+  number: the one refused with 412 asks again until it is answered. Once
+  the challenge is there nothing is written. Run at one moment in
   `tools/test/concurrent_runs.test.mjs`.
 - Failure: a failure reading the proof, the account or KMS is thrown before
-  any challenge. A count written before a failure stays counted. Whatever
+  any challenge. A count written before a failure stays counted, and the
+  same proof asked for again uses it. Whatever
   else `challenge.issue` refuses is passed on, the limit on codes for the
   address among it.
 - Tests: `services/core/domains/challenge/commands/issue-factor/test/unit/main.js`,
@@ -881,7 +952,8 @@ the caller sees for such an error is unknown.
 - Procedure: `services/core/domains/challenge/event_store`
 - Caller: the challenge commands, inside the deployment. On no gateway.
 - Input: actions `issue`, `answer`, `authenticate`, `complete`, `fail`,
-  `pickup`, `request`, `release-request`. A root is a
+  `pickup`, `request`, `reserve-request`, `commit-request`,
+  `release-request`. A root is a
   challenge, or a request count named after the email's HMAC, or after the
   identity a caller of `challenge.issue` named, alone or with
   the caller's name, or the proof that a session's password was found
@@ -905,8 +977,12 @@ the caller sees for such an error is unknown.
   event of its use (`factor`) and a bcrypt hash of the code (`proof`),
   never the code or the secret. `fail` adds one to `attempts`, and `pickup` one to
   `pickupAttempts`. `request` keeps the last 20
-  request times, each with its id, and `release-request` removes the one
-  with the id it names, or nothing when none has it. Each saved `issue` is published to the topic
+  request times, each with its id, and adds nothing for an id it holds.
+  `reserve-request` keeps a time and an id apart in `reservations`, the
+  last 20, and adds nothing for an id held or counted. `commit-request`
+  moves the reservation with the id it names to the counted ones, at the
+  time it was held, or does nothing when none has it. `release-request`
+  removes the id it names from both, or nothing when neither has it. Each saved `issue` is published to the topic
   `issue.challenge.core`, which `comms.email.send-auth-code` is subscribed
   to, and each saved `answer` to `answer.challenge.core`, which
   `challenge.answer` is subscribed to, and each saved `authenticate` to

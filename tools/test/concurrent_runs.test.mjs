@@ -70,6 +70,7 @@ const start = async () => {
       `${core}/scene/commands/delete`,
       `${core}/challenge/commands/issue`,
       `${core}/challenge/commands/issue-factor`,
+      `${core}/challenge/commands/requests`,
       `${core}/challenge/commands/answer`,
       `${core}/challenge/commands/password`,
       `${core}/account/commands/register`,
@@ -1047,7 +1048,7 @@ const signIn = (r, password = "some-password") =>
 // second proofs asked for, and those taken back.
 const proofActions = (r) =>
   actions(r, "core.challenge").filter(
-    (action) => !["request", "release-request"].includes(action)
+    (action) => !action.endsWith("request")
   );
 const signedIn = { ...context, account: usernameAccount, principal };
 
@@ -1133,7 +1134,7 @@ test("challenge.password: a caller whose answer was lost sends the same again, a
   assert.deepEqual(actions(r, "core.session"), ["start", "start", "upgrade"]);
 });
 
-test("challenge.password: a wrong password and an unknown username are refused alike, with only the tries counted", async () => {
+test("challenge.password: a wrong password and an unknown username are refused alike, with only the tries held and then counted", async () => {
   const r = await start();
   await registered(r);
 
@@ -1147,7 +1148,12 @@ test("challenge.password: a wrong password and an unknown username are refused a
   assert.equal(wrong.statusCode, 400);
   assert.deepEqual(wrong.error.toJSON(), unknown.error.toJSON());
   assert.deepEqual(wrong.error.toJSON().info, { reason: "credentials" });
-  assert.deepEqual(actions(r, "core.challenge"), Array(4).fill("request"));
+  // Each held a place, was counted among everyone's tries, and was then
+  // counted for its caller.
+  assert.deepEqual(
+    actions(r, "core.challenge"),
+    Array(2).fill(["reserve-request", "request", "commit-request"]).flat()
+  );
   assert.deepEqual(actions(r, "core.session"), ["start", "start"]);
 });
 
@@ -2083,7 +2089,7 @@ test("an answered code whose answer was lost is sent again: the same password ch
   assert.deepEqual((await held(r)).account, usernameAccount);
 });
 
-test("challenge.issue-factor: two requests for one proof's second challenge at one moment make one challenge, mail one code and are both answered with it", async () => {
+test("challenge.issue-factor: two requests for one proof's second challenge at one moment make one challenge, count it once, mail one code and are both answered with it", async () => {
   const r = await start();
   await withFactor(r);
   await r.store("core.challenge").seed([
@@ -2123,6 +2129,15 @@ test("challenge.issue-factor: two requests for one proof's second challenge at o
   for (const reply of replies) owes(reply, "email");
   assert.equal(issues(r).length, before + 1);
   assert.equal(mailedTo(issues(r).at(-1)), address);
+  // Counted once, under the challenge's own root.
+  const [flow, ...more] = challengeEvents(r, "request").filter(
+    ({ payload }) => payload.requestId == replies[0].body.receipt.challenge.root
+  );
+  assert.deepEqual(more, []);
+  assert.deepEqual(issues(r).at(-1).payload.factorFlow, {
+    root: flow.headers.root,
+    requestId: flow.payload.requestId,
+  });
 });
 
 test("a second challenge that ran out: the same password is proved again, at the cost of a pickup, and a new code is mailed on a new challenge", async () => {
@@ -3001,9 +3016,11 @@ const said = (r) =>
       .events()
       .map(({ headers, payload }) => [headers.root, payload])
   );
-// The times a count still holds.
+// The times a count still holds, and the places held on it.
 const counted = async (r, root) =>
   (await r.store("core.challenge").aggregate(root)).state.requests;
+const reserved = async (r, root) =>
+  (await r.store("core.challenge").aggregate(root)).state.reservations;
 const passwordAt = (r, from, { password = "some-password", callerHmac } = {}) =>
   r.request("password.challenge.core", {
     payload: { username: "some-username", password },
@@ -3024,21 +3041,25 @@ test("challenge.password: a right password uses up none of the caller's tries, s
     assert.deepEqual(reply.body.receipt, { account: usernameAccount });
   }
 
-  // Each try was counted, for the caller and for everyone, and the caller's
-  // was taken back by its own id, at the number after it.
-  const tries = challengeEvents(r, "request");
+  // Each try held a place for the caller and was counted for everyone, and
+  // the caller's place was given back by its own id.
+  const tries = challengeEvents(r, "reserve-request");
+  const all = challengeEvents(r, "request");
   const releases = challengeEvents(r, "release-request");
-  assert.equal(tries.length, 12);
+  assert.equal(tries.length, 6);
+  assert.equal(all.length, 6);
   assert.equal(releases.length, 6);
-  const [{ headers: mine }, { headers: everyone }] = tries;
+  assert.deepEqual(challengeEvents(r, "commit-request"), []);
+  const [{ headers: mine }] = tries;
+  const [{ headers: everyone }] = all;
   for (const [index, release] of releases.entries()) {
-    const taken = tries[index * 2];
+    const taken = tries[index];
     assert.equal(release.headers.root, mine.root);
     assert.equal(taken.headers.root, mine.root);
-    assert.equal(release.headers.number, taken.headers.number + 1);
     assert.deepEqual(release.payload, { requestId: taken.payload.requestId });
   }
   assert.deepEqual(await counted(r, mine.root), []);
+  assert.deepEqual(await reserved(r, mine.root), []);
   // Everyone's count keeps them all.
   assert.equal((await counted(r, everyone.root)).length, 6);
   nothingPlain(r, "some-password");
@@ -3059,8 +3080,9 @@ test("challenge.password: five wrong passwords from one caller are refused a six
     assert.equal(right.statusCode, 202);
   }
 
-  const [{ headers: mine }] = challengeEvents(r, "request");
+  const [{ headers: mine }] = challengeEvents(r, "reserve-request");
   assert.equal((await counted(r, mine.root)).length, 5);
+  assert.deepEqual(await reserved(r, mine.root), []);
   const refused = await passwordAt(r, await sessionOf(r, 5), { callerHmac });
   assert.equal(refused.statusCode, 409);
   assert.deepEqual(refused.error.toJSON().info, { reason: "requests" });
@@ -3069,11 +3091,12 @@ test("challenge.password: five wrong passwords from one caller are refused a six
   assert.equal(elsewhere.statusCode, 202);
 });
 
-test("challenge.password: a wrong password counted at the moment a right one is taken back: the right one signs in all the same, and stays counted with the wrong one", async () => {
+test("challenge.password: a wrong password counted at the moment a right one gives its place back: the place is given back all the same, and only the wrong one stays counted", async () => {
   const r = await start();
   await registered(r);
-  // The right password's try is counted, then found right. Before it is
-  // taken back, a wrong one from the same caller takes the number after it.
+  // The right password holds a place, then is found right. Before the place
+  // is given back, a wrong one from the same caller takes the numbers after
+  // it, so the write that gives it back loses its number and is made again.
   let writes = 0;
   let wrong;
   r.store("core.challenge").before.transaction = async () => {
@@ -3086,9 +3109,12 @@ test("challenge.password: a wrong password counted at the moment a right one is 
   assert.equal(reply.statusCode, 202);
   assert.deepEqual(wrong.error.toJSON().info, { reason: "credentials" });
   assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
-  assert.deepEqual(challengeEvents(r, "release-request"), []);
-  const [{ headers: mine }] = challengeEvents(r, "request");
-  assert.equal((await counted(r, mine.root)).length, 2);
+  const [{ headers: mine, payload: right }] = challengeEvents(r, "reserve-request");
+  const [release, ...more] = challengeEvents(r, "release-request");
+  assert.deepEqual(more, []);
+  assert.deepEqual(release.payload, { requestId: right.requestId });
+  assert.equal((await counted(r, mine.root)).length, 1);
+  assert.deepEqual(await reserved(r, mine.root), []);
 });
 
 test("a caller with the password and no code of the app is made five second challenges in fifteen minutes and no sixth, and a sign-in that is finished gives its one back", async () => {

@@ -483,22 +483,15 @@ export default async ({
       // A second proof answered right takes back what
       // `challenge.issue-factor` counted when it made this challenge, so
       // that only second proofs left unanswered or answered wrong use that
-      // limit up. Taken back by the id the challenge keeps, before anything
-      // else is written, and tried once: if the store does not answer, it
-      // stays counted and the sign-in goes on all the same. Not numbered:
-      // nothing about the count is decided from it.
+      // limit up. Taken back by `challenge.requests`, by the id the
+      // challenge keeps, before anything else is written: if it cannot be,
+      // the request fails and nothing is answered while it stays counted.
       if (right && state.factorFlow)
-        try {
-          await logEventsFn([
-            {
-              root: state.factorFlow.root,
-              action: "release-request",
-              payload: { requestId: state.factorFlow.requestId },
-            },
-          ]);
-        } catch {
-          // It stays counted.
-        }
+        await commandFn({
+          domain: "challenge",
+          name: "requests",
+          options: { operation: "release", reservation: state.factorFlow },
+        });
     }
     if (!right) {
       // Record the failed attempt before saying the code is wrong. The event is

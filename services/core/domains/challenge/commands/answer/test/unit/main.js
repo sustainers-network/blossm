@@ -696,13 +696,14 @@ describe("Command handler unit tests", () => {
         ...state,
       },
     });
+    // What `challenge.requests` is asked, to take the count back.
     const release = {
-      root: factorFlow.root,
-      action: "release-request",
-      payload: { requestId: factorFlow.requestId },
+      domain: "challenge",
+      name: "requests",
+      options: { operation: "release", reservation: factorFlow },
     };
 
-    it("should take the count back by its id when it is answered right, before the answer is written", async () => {
+    it("should have the count taken back by its id when it is answered right, before the answer is written", async () => {
       for (const [sent, state] of [
         [payload, {}],
         [
@@ -712,6 +713,7 @@ describe("Command handler unit tests", () => {
       ]) {
         replace(deps, "compare", fake.resolves(true));
         const logEventsFn = fake.resolves();
+        const commandFn = fake.resolves({ statusCode: 204 });
 
         const result = await main({
           payload: sent,
@@ -721,21 +723,32 @@ describe("Command handler unit tests", () => {
               ? { state: { password: "some-password-hash" } }
               : live(state)
           ),
+          commandFn,
           logEventsFn,
         });
 
         expect(result.statusCode).to.equal(202);
-        expect(logEventsFn).to.have.been.calledTwice;
-        // Not numbered, and nothing but the id.
-        expect(logEventsFn.firstCall.args).to.deep.equal([[release]]);
-        expect(logEventsFn.secondCall.args[0][0].action).to.equal("answer");
+        expect(commandFn).to.have.been.calledOnceWith(release);
+        expect(commandFn).to.have.been.calledBefore(logEventsFn);
+        expect(logEventsFn).to.have.been.calledOnce;
+        expect(logEventsFn.firstCall.args[0][0].action).to.equal("answer");
         restore();
       }
     });
 
-    it("should take the count back for a code of an authenticator app that is found right", async () => {
+    it("should have the count taken back for a code of an authenticator app that is found right", async () => {
       const logEventsFn = fake.resolves();
       replace(deps, "hash", fake.resolves("some-hash-of-the-code"));
+      const commandFn = fake(async ({ name }) =>
+        name == "requests"
+          ? { statusCode: 204 }
+          : {
+              body: {
+                number: 3,
+                proof: { action: "record-totp-step", payload: { totpStep: 7 } },
+              },
+            }
+      );
 
       await main({
         payload,
@@ -747,28 +760,25 @@ describe("Command handler unit tests", () => {
             factorAccount: { root: account.root, service: "core" },
           })
         ),
-        commandFn: fake.resolves({
-          body: {
-            number: 3,
-            proof: { action: "record-totp-step", payload: { totpStep: 7 } },
-          },
-        }),
+        commandFn,
         logEventsFn,
       });
 
-      expect(logEventsFn.firstCall.args).to.deep.equal([[release]]);
-      expect(logEventsFn.secondCall.args[0][0].action).to.equal("answer");
+      expect(commandFn.secondCall.args).to.deep.equal([release]);
+      expect(logEventsFn.firstCall.args[0][0].action).to.equal("answer");
     });
 
     it("should leave it counted for a wrong answer", async () => {
       replace(deps, "compare", fake.resolves(false));
       const logEventsFn = fake.resolves();
+      const commandFn = fake();
 
       try {
         await main({
           payload,
           context,
           aggregateFn: fake.returns(live()),
+          commandFn,
           logEventsFn,
           generateRootFn: fake.returns("some-attempt-id"),
         });
@@ -776,51 +786,55 @@ describe("Command handler unit tests", () => {
         // Wrong.
       }
 
+      expect(commandFn).to.not.have.been.called;
       expect(logEventsFn).to.have.been.calledOnce;
       expect(logEventsFn.firstCall.args[0][0].action).to.equal("fail");
     });
 
-    it("should write the answer all the same when the count can't be taken back, and not try it again", async () => {
+    it("should write no answer when the count can't be taken back", async () => {
       for (const statusCode of [412, 503]) {
         replace(deps, "compare", fake.resolves(true));
-        const logEventsFn = fake(async ([{ action }]) => {
-          if (action == "release-request")
-            throw Object.assign(new Error("Refused."), { statusCode });
-        });
+        const refused = Object.assign(new Error("Refused."), { statusCode });
+        const logEventsFn = fake.resolves();
 
-        const result = await main({
-          payload,
-          context,
-          aggregateFn: fake.returns(live()),
-          logEventsFn,
-        });
+        let thrown;
+        try {
+          await main({
+            payload,
+            context,
+            aggregateFn: fake.returns(live()),
+            commandFn: fake.rejects(refused),
+            logEventsFn,
+          });
+        } catch (error) {
+          thrown = error;
+        }
 
-        expect(result.statusCode).to.equal(202);
-        expect(logEventsFn.args.map(([[{ action }]]) => action)).to.deep.equal([
-          "release-request",
-          "answer",
-        ]);
+        expect(thrown).to.equal(refused);
+        expect(logEventsFn).to.not.have.been.called;
         restore();
       }
     });
 
-    it("should take it back once when the answer's number is taken and the answer is written again", async () => {
+    it("should have it taken back once when the answer's number is taken and the answer is written again", async () => {
       replace(deps, "compare", fake.resolves(true));
       let answers = 0;
       const logEventsFn = fake(async ([{ action }]) => {
         if (action == "answer" && !answers++)
           throw Object.assign(new Error("Taken."), { statusCode: 412 });
       });
+      const commandFn = fake.resolves({ statusCode: 204 });
 
       await main({
         payload,
         context,
         aggregateFn: fake.returns(live()),
+        commandFn,
         logEventsFn,
       });
 
+      expect(commandFn).to.have.been.calledOnceWith(release);
       expect(logEventsFn.args.map(([[{ action }]]) => action)).to.deep.equal([
-        "release-request",
         "answer",
         "answer",
       ]);
@@ -832,17 +846,16 @@ describe("Command handler unit tests", () => {
         { answered: "some-date", answerNumber: 1 },
         { factorFlow: undefined },
       ]) {
-        const logEventsFn = fake.resolves();
+        const commandFn = fake();
         await main({
           payload,
           context,
           aggregateFn: fake.returns(live(state)),
-          logEventsFn,
+          commandFn,
+          logEventsFn: fake.resolves(),
           generateRootFn: fake.returns("some-attempt-id"),
         });
-        expect(
-          logEventsFn.args.map(([[{ action }]]) => action)
-        ).to.not.include("release-request");
+        expect(commandFn).to.not.have.been.called;
       }
 
       const logEventsFn = fake.resolves();

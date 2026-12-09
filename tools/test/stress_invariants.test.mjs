@@ -22,6 +22,7 @@ import access from "../../services/core/domains/session/commands/access/deps.js"
 import registering from "../../services/core/domains/account/commands/register/deps.js";
 import proving from "../../services/core/domains/challenge/commands/password/deps.js";
 import answering from "../../services/core/domains/challenge/commands/answer/deps.js";
+import counting from "../../services/core/domains/challenge/commands/requests/deps.js";
 
 // A token is a fixed text, and a hash is the text it was made from with a
 // mark: what is under test is who is compared and counted, not bcrypt.
@@ -33,6 +34,10 @@ const hash = async (text) => `hashed:${text}`;
 const compare = async (text, hashed) => hashed == `hashed:${text}`;
 for (const deps of [registering, proving, answering])
   Object.assign(deps, { hash, compare });
+// A password that waits for a place on its caller's count looks again after
+// a turn of the timers, not a quarter of a second: as many times as it does
+// when deployed.
+counting.pause = () => new Promise((resolve) => setTimeout(resolve, 1));
 
 const network = "local.network";
 const core = "services/core/domains";
@@ -53,6 +58,7 @@ const start = () =>
       `${core}/session/commands/access`,
       `${core}/scene/commands/register`,
       `${core}/challenge/commands/answer`,
+      `${core}/challenge/commands/requests`,
       `${core}/challenge/commands/password`,
       `${core}/account/commands/register`,
       `${core}/group/commands/add_principals`,
@@ -240,7 +246,7 @@ const proofRootOf = async (from) => {
 };
 const proofs = (r) =>
   actions(r, "core.challenge").filter(
-    (action) => !["request", "release-request"].includes(action)
+    (action) => !action.endsWith("request")
   );
 
 race("one session sends the right password sixteen times at one moment: one proof, one upgrade, and the same answer to each", async (random) => {
@@ -308,28 +314,38 @@ race("one caller sends sixteen wrong passwords for one username at one moment: f
   await settled(r);
 });
 
-// The tries a caller's count for `some-username` still holds. The first
-// `request` a race writes is on that count.
+// A caller's count for `some-username`: the wrong tries it holds and the
+// places held on it by passwords being compared. The first place a race
+// holds is on that count.
 const counted = async (r) => {
-  const [{ headers }] = of(r, "core.challenge", "request");
-  return (await r.store("core.challenge").aggregate(headers.root)).state.requests;
+  const [{ headers }] = of(r, "core.challenge", "reserve-request");
+  const { requests = [], reservations = [] } = (
+    await r.store("core.challenge").aggregate(headers.root)
+  ).state;
+  return { requests, reservations };
+};
+const nothing = { requests: [], reservations: [] };
+
+// Passwords compared one turn of the event loop at a time, counted, with
+// the most that were being compared at once.
+const comparing = () => {
+  const seen = { now: 0, most: 0, compared: 0 };
+  proving.compare = async (text, hashed) => {
+    seen.most = Math.max(seen.most, ++seen.now);
+    seen.compared++;
+    await new Promise(setImmediate);
+    seen.now--;
+    return compare(text, hashed);
+  };
+  return seen;
 };
 
-race("sixteen sessions send one username's right password from one caller at one moment: each is signed in or refused uncompared, never more than five are counted, and what stays counted is what could not be taken back", async (random) => {
+race("sixteen sessions send one username's right password from one caller at one moment: every one is signed in, never more than five are compared at once, and nothing stays counted or held", async (random) => {
   const r = await start();
   const account = await registered(r);
   const sessions = [];
   for (let n = 0; n < 16; n++) sessions.push(await sessionOf(r, n));
-  let comparing = 0;
-  let most = 0;
-  let compared = 0;
-  proving.compare = async (text, hashed) => {
-    most = Math.max(most, ++comparing);
-    compared++;
-    await new Promise(setImmediate);
-    comparing--;
-    return compare(text, hashed);
-  };
+  const seen = comparing();
   jitter(stores(r), random);
 
   const replies = await Promise.all(
@@ -338,57 +354,142 @@ race("sixteen sessions send one username's right password from one caller at one
   proving.compare = compare;
   await settled(r);
 
-  // A try is counted before its password is compared and taken back once
-  // it is found right, so right passwords at one moment are refused too
-  // while five of them are being compared.
-  const signed = count(statuses(replies), 202);
-  assert.equal(signed + count(reasons(replies), "requests"), 16);
-  assert.ok(signed >= 5);
-  assert.equal(compared, signed);
-  assert.ok(most <= 5, `${most} were being compared at once`);
-  for (const [n, from] of sessions.entries())
-    assert.deepEqual(
-      await accountOf(r, from),
-      replies[n].statusCode == 202 ? account : undefined
-    );
-  assert.equal(count(proofs(r), "authenticate"), signed);
-  // A try is taken back at the number after its own, once. Each one whose
-  // number was taken stays counted, and nothing else does. That any stays
-  // is the todo below.
-  const left = (await counted(r)).length;
-  assert.equal(left, signed - of(r, "core.challenge", "release-request").length);
-  assert.ok(left <= 5);
+  // A password holds a place before it is compared and gives it back once
+  // it is found right. The sixth waits for a place while five are being
+  // compared, so right passwords at one moment go through five at a time
+  // and none is refused.
+  assert.deepEqual(reasons(replies), replies.map(() => 202));
+  assert.equal(seen.compared, 16);
+  assert.ok(seen.most <= 5, `${seen.most} were being compared at once`);
+  for (const from of sessions) assert.deepEqual(await accountOf(r, from), account);
+  assert.equal(count(proofs(r), "authenticate"), 16);
+  assert.equal(of(r, "core.challenge", "release-request").length, 16);
+  assert.deepEqual(of(r, "core.challenge", "commit-request"), []);
+  assert.deepEqual(await counted(r), nothing);
 });
 
-// Red since it was written, and kept as a todo so that it reports without
-// failing the gate: see services/core/RISKS.md, Challenge, "A right password
-// can stay counted as a try". The race above leaves tries counted under
-// every one of the gate's seeds. Two sessions are enough: both tries are
-// counted, at numbers 0 and 1, before either password is compared, so the
-// first one's taking back, numbered 1, finds its number taken.
-test(
-  "two sessions send one username's right password from one caller at one moment: both sign in, and nothing stays counted",
-  { todo: "challenge.password takes a right try back at one number, which another try at the same moment takes" },
-  async () => {
-    const r = await start();
-    await registered(r);
-    const sessions = [await sessionOf(r, 0), await sessionOf(r, 1)];
-    const roots = await Promise.all(sessions.map(proofRootOf));
-    // Each reads its proof once its try is counted and before its password
-    // is compared: both are held there.
-    r.store("core.challenge").before.aggregate = rendezvous(2, {
-      only: (query) => roots.includes(query["headers.root"]),
-    });
+test("two sessions send one username's right password from one caller at one moment: both sign in, and nothing stays counted", async () => {
+  const r = await start();
+  await registered(r);
+  const sessions = [await sessionOf(r, 0), await sessionOf(r, 1)];
+  const roots = await Promise.all(sessions.map(proofRootOf));
+  // Each reads its proof once its place is held and before its password
+  // is compared: both are held there, so each gives its place back at a
+  // number the other's writes have moved.
+  r.store("core.challenge").before.aggregate = rendezvous(2, {
+    only: (query) => roots.includes(query["headers.root"]),
+  });
 
-    const replies = await Promise.all(
-      sessions.map((from) => signIn(r, from, "some-password", callerOf(0)))
+  const replies = await Promise.all(
+    sessions.map((from) => signIn(r, from, "some-password", callerOf(0)))
+  );
+  await settled(r);
+
+  assert.deepEqual(statuses(replies), [202, 202]);
+  assert.deepEqual(await counted(r), nothing);
+});
+
+race("sixteen sessions send right and wrong passwords, picked by the seed, from one caller at one moment: never more than five are compared at once or found wrong in all, each wrong one stays counted, and nothing stays held", async (random) => {
+  const r = await start();
+  const account = await registered(r);
+  const sessions = [];
+  for (let n = 0; n < 16; n++) sessions.push(await sessionOf(r, n));
+  const right = sessions.map(() => random() < 0.75);
+  const seen = comparing();
+  jitter(stores(r), random);
+
+  const replies = await Promise.all(
+    sessions.map((from, n) =>
+      signIn(r, from, right[n] ? "some-password" : "some-wrong-password", callerOf(0))
+    )
+  );
+  proving.compare = compare;
+  await settled(r);
+
+  const wrong = count(reasons(replies), "credentials");
+  const refused = count(reasons(replies), "requests");
+  const signed = count(statuses(replies), 202);
+  assert.equal(signed + wrong + refused, 16);
+  assert.equal(seen.compared, signed + wrong);
+  assert.ok(seen.most <= 5, `${seen.most} were being compared at once`);
+  assert.ok(wrong <= 5, `${wrong} wrong passwords were compared`);
+  // Nobody is refused while fewer than five wrong ones are counted.
+  if (refused) assert.equal(wrong, 5);
+  for (const [n, reply] of replies.entries()) {
+    if (reply.statusCode == 202) assert.ok(right[n]);
+    if (reasons([reply])[0] == "credentials") assert.ok(!right[n]);
+    assert.deepEqual(
+      await accountOf(r, sessions[n]),
+      reply.statusCode == 202 ? account : undefined
     );
-    await settled(r);
-
-    assert.deepEqual(statuses(replies), [202, 202]);
-    assert.deepEqual(await counted(r), []);
   }
-);
+  const left = await counted(r);
+  assert.equal(left.requests.length, wrong);
+  assert.deepEqual(left.reservations, []);
+});
+
+race("five comparisons from one caller never finish, and eleven more passwords arrive: none of them is compared, each ends refused, and the next is compared only once the five have left the window", async (random) => {
+  const r = await start();
+  const account = await registered(r);
+  const sessions = [];
+  for (let n = 0; n < 17; n++) sessions.push(await sessionOf(r, n));
+  let compared = 0;
+  let abandoned;
+  const all = new Promise((resolve) => (abandoned = resolve));
+  // The first five that are compared are never answered, as when the
+  // instance comparing them is lost. Their requests never end.
+  proving.compare = (text, hashed) =>
+    ++compared > 5
+      ? compare(text, hashed)
+      : (compared == 5 && abandoned(), new Promise(() => {}));
+  jitter(stores(r), random);
+
+  for (const from of sessions.slice(0, 5))
+    signIn(r, from, random() < 0.5 ? "some-password" : "some-wrong-password", callerOf(0));
+  await all;
+  const replies = await Promise.all(
+    sessions
+      .slice(5, 16)
+      .map((from) =>
+        signIn(r, from, random() < 0.5 ? "some-password" : "some-wrong-password", callerOf(0))
+      )
+  );
+
+  // Each waited for a place, was given none and compared nothing.
+  assert.deepEqual(reasons(replies), replies.map(() => "requests"));
+  assert.equal(compared, 5);
+  assert.deepEqual(proofs(r), []);
+  const held = await counted(r);
+  assert.equal(held.reservations.length, 5);
+  assert.deepEqual(held.requests, []);
+  // Another caller is compared meanwhile.
+  assert.equal(
+    (await signIn(r, sessions[5], "some-password", callerOf(1))).statusCode,
+    202
+  );
+  assert.equal(compared, 6);
+
+  // The five leave the window fifteen minutes after they were held, and
+  // only then is the caller's next password compared.
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 15 * 60 * 1000 - 5000;
+    assert.deepEqual(
+      reasons([await signIn(r, sessions[16], "some-password", callerOf(0))]),
+      ["requests"]
+    );
+    assert.equal(compared, 6);
+    Date.now = () => now() + 15 * 60 * 1000;
+    const reply = await signIn(r, sessions[16], "some-password", callerOf(0));
+    assert.equal(reply.statusCode, 202);
+    assert.equal(compared, 7);
+  } finally {
+    Date.now = now;
+    proving.compare = compare;
+  }
+  await settled(r);
+  assert.deepEqual(await accountOf(r, sessions[16]), account);
+});
 
 // A challenge issued to a session, which an accepted answer gives a
 // principal, with two events for one store to carry.
