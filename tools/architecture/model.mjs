@@ -279,7 +279,7 @@ const layout = (nodes, edges, { width, height }) => {
 // Builds the whole model. Returns { data, findings, denied }. A finding is
 // something the site cannot show truthfully, and fails the build. `denied`
 // lists what may appear in shown source and nowhere else: this deployment's
-// cloud coordinates and the network's own domain.
+// cloud coordinates.
 export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
   const findings = [];
   const fail = (message) => {
@@ -298,8 +298,6 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
       denied.add(String(value));
   };
   for (const key of DEPLOYMENT_KEYS) deny(app.vendors?.cloud?.gcp?.[key]);
-  // The network's own domain, and with it every host under it.
-  deny(app.network);
 
   let tracked = new Set();
   try {

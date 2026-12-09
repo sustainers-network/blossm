@@ -11,11 +11,12 @@
 // - Everywhere else (components, edges, contracts, behaviour and guide prose,
 //   scenario steps, layouts, and the page's own script and style): the same,
 //   and also this deployment's cloud coordinates as config.yaml gives them
-//   (project ids, service accounts, bucket and instance names) and the
-//   network's own domain (`unsafeOutside`).
+//   (project ids, service accounts, bucket and instance names)
+//   (`unsafeOutside`).
 //
-// The name a secret is read by and the host name of a vendor are not refused
-// anywhere: they are in tracked files the owner wrote, and are not secret.
+// The name a secret is read by, the host name of a vendor and the network's
+// own domain are not refused anywhere: they are in tracked files the owner
+// wrote, and are not secret.
 //
 // This is not the rule for a page anyone else can read. Publishing the page
 // would need a stricter one, or the source left out.
@@ -62,8 +63,7 @@ const first = (text, rules) => {
 export const unsafe = (text) => first(text, RULES);
 
 // Why text that is not a source file cannot be in the page. `denied` lists
-// this deployment's cloud coordinates and the network's own domain, refused
-// word for word.
+// this deployment's cloud coordinates, refused word for word.
 export const unsafeOutside = (text, denied = []) => {
   const reason = first(text, RULES);
   if (reason) return reason;

@@ -377,7 +377,7 @@ test("a secret's name and a vendor's host are not refused, in source or outside 
   assert.doesNotThrow(() => page(data, denied));
 });
 
-test("outside source, this deployment's names, the network's own domain and credential material are refused", () => {
+test("outside source, this deployment's names and credential material are refused, and the network's own domain is not", () => {
   const root = network();
   const withResult = (text) => {
     const { data, denied } = model(root);
@@ -388,10 +388,10 @@ test("outside source, this deployment's names, the network's own domain and cred
   assert.throws(withResult("in fixture-project-1234"), /holds a name of this deployment/);
   assert.throws(withResult(`kept at ${["", "Users", "someone", "x"].join("/")}`), /holds a path on someone's computer/);
   assert.throws(withResult("mailed to someone@example.com"), /holds an email/);
-  // The network's own domain, as config.yaml names it.
+  // The network's own domain, as config.yaml names it, is a public name.
   const own = model(network({ "config.yaml": "network: thing.network\n" }));
   own.data.contracts["C.a.thing.make"].behaviour.parts.Result = "served at c.thing.a.thing.network";
-  assert.throws(() => page(own.data, own.denied), /holds a name of this deployment/);
+  assert.doesNotThrow(() => page(own.data, own.denied));
 });
 
 test("the first page's words name every kind and domain in scope once, and nothing else", () => {
