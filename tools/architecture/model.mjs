@@ -146,9 +146,13 @@ const sourcePaths = (root, dir, tracked) => {
     files.push(file);
     for (const [, specifier] of fs
       .readFileSync(full, "utf8")
-      .matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["']([./][^"']*)["']/g)) {
+      .matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["']((?:[./]|file:)[^"']*)["']/g)) {
       const next = path.normalize(path.join(path.dirname(file), specifier));
-      if (path.isAbsolute(specifier) || next.startsWith(".."))
+      if (
+        specifier.startsWith("file:") ||
+        path.isAbsolute(specifier) ||
+        next.startsWith("..")
+      )
         problems.push(`${relative}: imports ${specifier}, from outside its procedure`);
       else if (next.startsWith("test/"))
         problems.push(`${relative}: imports ${specifier}, a test file`);

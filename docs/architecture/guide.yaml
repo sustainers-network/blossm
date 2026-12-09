@@ -9,58 +9,58 @@ intro: >-
   This network is where a person proves who they are and is told what they may
   do. It starts a session for a visitor, signs them in to an account with a
   mailed code or a username and password, and hands them a signed token that
-  every later request carries. It also keeps the roles, groups and scenes that
+  later requests carry. It also keeps the roles, groups and scenes that
   decide what that token may be used for, and lets other networks connect as
   nodes.
 
 # The last line of each section: how it leads to the one after it.
 next:
-  what: All of that happens in one way, so learn the shape of a single request first.
-  shape: Every domain is this same shape again. What differs is what each one keeps.
+  what: Nearly all of that happens in one way, so learn the shape of a single request first.
+  shape: Each domain is some part of this shape again. What differs is what each one keeps.
   keeps: Knowing the parts, follow one request through them.
   follow: Once the parts and the journeys are familiar, the whole map can be read.
 
 # 2. The shape every request takes. `request` is the way in, in order. `ways`
 # are the ways back out, each in order. Together they name every kind once,
 # and their order is the order of the columns on a domain's page.
-person: Someone, or another network's machine, sending a request with their token.
+person: Someone, or another network's machine, sending a request, usually with their token.
 request:
   - kind: command-gateway
-    text: The public door for changes. It checks the token and whether the caller may use the route, then passes the request to one command.
+    text: The public door for changes. It applies the route's protection, which for most routes means checking the token and on some the caller's privileges, then passes the request to one command.
   - kind: command
-    text: Decides. It checks the request against what has already happened and, if it holds, writes events that say what happened.
+    text: Decides. It checks the request, often against what has already happened, and usually writes events that say what happened.
   - kind: event-store
-    text: Keeps one domain's events in the order they were written. Everything else is worked out from these.
+    text: Keeps one domain's events in the order they were written. Most of what is read back is worked out from these.
 ways:
   - title: Ask what is true now
     steps:
       - kind: fact
         text: Answers one question, usually by reading the events directly, with nothing kept in between.
       - kind: fact-gateway
-        text: The public door for questions. It checks the token, then passes the request to one fact.
+        text: The public door for questions. It applies the route's protection, which for most routes means checking the token, then passes the request to one fact.
   - title: Read a prepared list
     steps:
       - kind: projection
-        text: Runs each time an event it listens for is written, and turns it into a row that is easy to read.
+        text: Runs when an event it listens for is delivered, and brings a row up to date for reading.
       - kind: view-store
         text: Keeps those rows, and shows a caller only the rows meant for them.
       - kind: view-gateway
-        text: The public door for reading rows. It checks the token, then passes the request to one view store.
+        text: The public door for reading rows. It applies the route's protection, which on both routes here means checking the token, then passes the request to one view store.
 
 # 3. What the network keeps: every domain once, in reading order. A group's
 # `text` says how it builds on the group before it.
 groups:
   - title: Who you are
-    text: Begin here. Nothing else works without a session.
+    text: Begin here. Almost everything a person does starts with a session.
     domains:
       - id: core/session
-        text: One visit from one device. It starts without signing in, carries the token, and gains an account when a proof is accepted.
+        text: One visit from one device. It starts without signing in, carries the token, and gains an account when the person registers or proves who they are.
       - id: core/challenge
-        text: A proof someone has to give, such as a code mailed to them, a password or a second proof. Answering it right is what signs a session in.
+        text: A proof someone has to give, such as a mailed code, a password or a code from an authenticator app. A right answer can sign a session in, confirm a change to an account, or lead to a second proof.
       - id: core/account
-        text: What a person signs in to. It holds a username or an email, a password, and a second proof if they turned one on.
+        text: What a person signs in to. It has a username, an email or both, a password when it has a username, and a second proof if they turned one on.
   - title: What you may do
-    text: A session that is signed in acts as a principal. These decide what that principal is allowed.
+    text: Signing in gives a session a principal. These decide what that principal is allowed.
     domains:
       - id: core/principal
         text: The one who acts, whether a person or a node's key, and the roles it holds.
@@ -69,15 +69,15 @@ groups:
       - id: core/group
         text: Principals gathered together, with the admins who may change the group and the networks it lets in.
   - title: Where you act
-    text: A role is always held over something. A scene is the something a session is in.
+    text: A role is held over something. A scene is the something a session is in.
     domains:
       - id: core/scene
-        text: The thing a session is acting in, such as a node, with the group that belongs to it. A session is in one scene at a time and its token follows.
+        text: The thing a session is acting in, such as a node, with the group that belongs to it. A session is in at most one scene at a time and its token follows.
   - title: Other networks
     text: With people, roles and scenes in place, another network can be let in as a node.
     domains:
       - id: system/node
-        text: Another network, registered by its domain and proven by a DNS record.
+        text: Another network, registered by its domain and then proven by a DNS record.
       - id: system/key
         text: A secret made for a node and shown once. The node's machine uses it in place of a person signing in.
       - id: system/connection
@@ -86,7 +86,7 @@ groups:
     text: Some of the steps above have to reach a person outside the network.
     domains:
       - id: comms/email
-        text: Mails the code each time a challenge is issued.
+        text: Mails the code for a challenge that carries an email delivery.
       - id: comms/sms
         text: Sends a text message to a phone number. No other procedure here calls it yet.
   - title: What you read back
@@ -95,6 +95,6 @@ groups:
       - id: views/session
         text: A row for each session with its device, shown only to that session.
       - id: network
-        text: What belongs to no single domain. It holds the public key that tokens are checked against, and the list of scenes a principal's groups can see.
+        text: What belongs to no single domain. It holds the public key that access tokens are checked against, and the list of scenes a principal's groups can see.
       - id: system/updates
         text: Live updates. A node pushes a notice that a view changed, and whoever holds an updates token hears it on an open stream.

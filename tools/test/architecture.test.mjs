@@ -260,6 +260,8 @@ test("an import that leaves the procedure, names a test or is not there fails th
   for (const [specifier, why] of [
     ["../../event_store/handlers.js", "from outside its procedure"],
     [["", "tmp", "outside.js"].join("/"), "from outside its procedure"],
+    // In a helper that main.js imports, which no other check reads.
+    [`file://${["", "tmp", "outside.js"].join("/")}`, "from outside its procedure"],
     ["./test/main.js", "a test file"],
     ["./gone.js", "which is not there"],
   ]) {
