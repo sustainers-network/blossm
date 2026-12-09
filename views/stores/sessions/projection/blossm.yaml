@@ -31,12 +31,11 @@ testing:
   #
   # The 'event' property specifies which handler is being tested.
   # The 'examples' property is an array of instructions
-  # with 'state', 'root', 'action', 'readFact' and 'result' properties.
+  # with 'state', 'id', 'readFact' and 'result' properties.
   #
-  # The 'state' property specifies the state of the aggregate before
-  # the event is applied. The 'action' property specifies the action,
-  # the 'root' property specifies the root,
-  # and the 'result' property specifies the expected state once the event is applied.
+  # The 'state' property specifies the state of the aggregate as the handler
+  # reads it, the 'id' property corresponds to the root,
+  # and the 'result' property specifies what the handler is expected to return.
   #
   # The readFact property takes an array of 'calls', each of which represents an instance
   # that the readFactFn may have been called. Pass a 'params' property that includes the expected
@@ -49,8 +48,9 @@ testing:
   #
   # What the build does: it runs these against handlers.js. Each example
   # calls the handler of its `event` with the aggregate's `state`, its root as
-  # `id` and the `action`. The answer must equal `result`: the row's `id`, and
-  # either an `update` to write or `del` to remove it.
+  # `id`, and never the action that was played. The answer must equal
+  # `result`: the row's `id`, and either an `update` to write or `del` to
+  # remove it.
   handlers:
     - event:
         domain: session
@@ -58,8 +58,7 @@ testing:
       examples:
         # A started session: the row gets the session's root as its id and its
         # context, and holds the device.
-        - action: start
-          id: some-id
+        - id: some-id
           state:
             device:
               type: mobile
@@ -78,8 +77,7 @@ testing:
                 agent: some-agent
         # The same with another device, to show the device is copied and not
         # fixed.
-        - action: start
-          id: some-id
+        - id: some-id
           state:
             device:
               type: desktop

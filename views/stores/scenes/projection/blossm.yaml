@@ -14,9 +14,9 @@ events:
 # What the build runs against this projection before deploying it.
 testing:
   # Unit cases for handlers.js. Each example calls the handler of its `event`
-  # with the aggregate's `state`, its root as `id` and the `action`. The answer
-  # must equal `result`: the row's `id`, and either an `update` to write or
-  # `del` to remove it.
+  # with the aggregate's `state` and its root as `id`, and never the action
+  # that was played. The answer must equal `result`: the row's `id`, and
+  # either an `update` to write or `del` to remove it.
   handlers:
     - event:
         domain: scene
@@ -24,8 +24,7 @@ testing:
       examples:
         # A registered scene: the row gets the scene's root as its id and holds
         # only the subject. The group and founder are not written to the row.
-        - action: register
-          id: some-scene-root
+        - id: some-scene-root
           state:
             subject:
               root: some-node-root
@@ -49,8 +48,7 @@ testing:
                 service: system
                 network: local.network
         # A deleted scene: the row is removed.
-        - action: delete
-          id: some-scene-root
+        - id: some-scene-root
           state:
             subject:
               root: some-node-root
