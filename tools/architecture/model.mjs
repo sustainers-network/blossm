@@ -489,7 +489,8 @@ export const model = (
       contract.emits = [];
       contract.undeclared = [];
       contract.emitsUnread = skipped;
-      for (const { action, service, domain } of events) {
+      contract.carries = [];
+      for (const { action, service, domain, carried } of events) {
         const store = find({ service, domain, procedure: "event-store" });
         const at = `${p.dir} ${action}->${service}.${domain}`;
         if (
@@ -500,6 +501,14 @@ export const model = (
           const named = `${service}.${domain}`;
           if (!contract.undeclared.some((e) => e.action == action && e.store == named))
             contract.undeclared.push({ action, store: named });
+          continue;
+        }
+        // An event written out inside a call to another command is handed
+        // to that command, which writes it or passes it on. It is listed,
+        // and no write is drawn from here.
+        if (carried) {
+          if (!contract.carries.some((e) => e.action == action && e.store == store.id))
+            contract.carries.push({ action, store: store.id });
           continue;
         }
         if (!contract.emits.some((e) => e.action == action && e.store == store.id))

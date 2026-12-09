@@ -185,6 +185,28 @@ test("edges come from the route list, the callee rule, the emitted events and th
   ]);
 });
 
+test("an event written out inside a call to another command is listed as handed on, and no write is drawn", () => {
+  const { data, findings } = model(
+    network({
+      [`${MAKE}/main.js`]:
+        'export default async ({ commandFn }) => {\n  await commandFn({\n    name: "keep",\n    options: { events: [{ action: "make", root: "r", payload: {} }] },\n  });\n  return { events: [{ action: "make", root: "s", payload: { colour: "pink" } }] };\n};\n',
+      [`${MAKE}/helper.js`]: null,
+    })
+  );
+  assert.deepEqual(findings, []);
+  assert.deepEqual(data.contracts["C.a.thing.make"].carries, [{ action: "make", store: "S.a.thing" }]);
+  assert.deepEqual(data.contracts["C.a.thing.make"].emits, [{ action: "make", store: "S.a.thing" }]);
+  const only = model(
+    network({
+      [`${MAKE}/main.js`]:
+        'export default async ({ commandFn }) =>\n  commandFn({ name: "keep", options: { events: [{ action: "make", root: "r", payload: {} }] } });\n',
+      [`${MAKE}/helper.js`]: null,
+    })
+  ).data;
+  assert.deepEqual(only.contracts["C.a.thing.make"].emits, []);
+  assert.ok(!edgeIds(only).includes("writes:C.a.thing.make>S.a.thing"));
+});
+
 test("a procedure's root requirement is part of its input", () => {
   const { data } = model(network());
   assert.equal(data.contracts["C.a.thing.make"].root, true);

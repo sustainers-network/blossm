@@ -167,10 +167,26 @@ const isPattern = (src, open, close) => {
   );
 };
 
+// Whether the bracket opened at `open` is inside the argument of a call to
+// `commandFn`: what is written there is handed to another command.
+const handedOn = (src, open) => {
+  let depth = 0;
+  for (let at = open - 1; at >= 0; at--) {
+    if ("}])".includes(src[at])) depth++;
+    else if ("{[(".includes(src[at]) && depth-- === 0) {
+      if (src[at] === "(" && /\bcommandFn\s*$/.test(src.slice(0, at))) return true;
+      depth = 0;
+    }
+  }
+  return false;
+};
+
 // The events a command's main.js emits, as far as they can be read without
 // running it: each with its action, the service and domain of the store it is
 // sent to, and the fields of its payload when that is written out. `skipped`
-// counts the ones whose action, domain or service is not a literal. `src` has
+// counts the ones whose action, domain or service is not a literal. One
+// written out inside a call to another command is `carried`: this command
+// hands it on and does not write it. `src` has
 // its comments blanked out, and `config` is the command's blossm.yaml.
 export const emittedEvents = (src, config) => {
   const events = [];
@@ -205,6 +221,7 @@ export const emittedEvents = (src, config) => {
       action,
       service: service ?? config.service,
       domain: domain ?? config.domain,
+      ...(handedOn(src, open) && { carried: true }),
       payloadFields:
         payloadAt < 0
           ? []
