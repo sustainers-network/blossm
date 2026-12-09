@@ -9,7 +9,7 @@ export default async (world) => {
   const alice = actor("alice");
 
   if (await signedIn(alice)) {
-    await step("is still signed in from an earlier run", async () => {});
+    await step("is still signed in from the run being resumed", async () => {});
   } else {
     await step("starts a session and asks to sign in", async () => {
       await start(world, alice);

@@ -5,7 +5,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { applySetCookies, forget, held, stateDir } from "../e2e/actor.mjs";
+import {
+  address,
+  applySetCookies,
+  begin,
+  held,
+  needs,
+  stateDir,
+} from "../e2e/actor.mjs";
 
 test("a token set in parts is held whole, and cleared part by part", () => {
   const set = applySetCookies({ other: "kept" }, [
@@ -26,30 +33,46 @@ test("a value that contains an equals sign is kept whole", () => {
   assert.equal(held(applySetCookies({}, ["challenge=a=b=; Path=/"]), "challenge"), "a=b=");
 });
 
-test("a fresh start drops sessions and keeps a password that was set", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-forget-"));
+test("a new run forgets the last run's actors and takes a new tag, and a resumed run keeps both", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-begin-"));
   const write = (name, state) =>
     fs.writeFileSync(path.join(dir, name), JSON.stringify(state));
-  write("alice.json", {
-    cookies: { access: "some-token" },
-    notes: { password: "some-password", node: "some-node" },
-  });
-  write("visitor.json", { cookies: { access: "some-token" }, notes: {} });
 
   // The actors of an address, kept in a directory of their own.
   const other = path.join(dir, "0123456789abcdef");
   fs.mkdirSync(other);
   fs.writeFileSync(path.join(other, "alice.json"), "{}");
 
-  forget(dir);
-  forget(path.join(dir, "missing"));
+  const first = begin(dir);
+  assert.match(first, /^[0-9a-f]{6}$/);
+  write("alice.json", { cookies: { access: "some-token" }, notes: { node: "some-node" } });
 
-  assert.deepEqual(fs.readdirSync(dir), ["0123456789abcdef", "alice.json"]);
+  assert.equal(begin(dir, { resume: true }), first);
+  assert.deepEqual(fs.readdirSync(dir).sort(), [".run", "0123456789abcdef", "alice.json"]);
+
+  const second = begin(dir);
+  assert.notEqual(second, first);
+  assert.deepEqual(fs.readdirSync(dir).sort(), [".run", "0123456789abcdef"]);
   assert.deepEqual(fs.readdirSync(other), ["alice.json"]);
-  assert.deepEqual(
-    JSON.parse(fs.readFileSync(path.join(dir, "alice.json"), "utf8")),
-    { cookies: {}, notes: { password: "some-password" } }
+});
+
+test("a run with nothing to resume is a new run", () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "e2e-begin-")), "missing");
+  const tag = begin(dir, { resume: true });
+  assert.equal(fs.readFileSync(path.join(dir, ".run"), "utf8"), tag);
+});
+
+test("an actor's address carries the run's tag, in the one inbox", () => {
+  assert.equal(
+    address("someone@example.com", "abc123", "alice"),
+    "someone+e2e-abc123-alice@example.com"
   );
+});
+
+test("a step that waits says how to go on with the same run", () => {
+  assert.match(needs("a DNS record"), /^needs a DNS record\. .*--resume/);
+  // Another address has actors of its own, and no run of theirs to go on with.
+  assert.equal(needs("an address", { resume: false }), "needs an address");
 });
 
 test("each address has its own actors, in a directory that does not spell it", () => {

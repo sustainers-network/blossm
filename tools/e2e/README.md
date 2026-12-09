@@ -10,13 +10,17 @@ yarn e2e --email you@example.com --node-network example.com
 ```
 
 - `--email` is the inbox that receives sign-in codes. Each actor signs in as
-  a plus-address of it (`you+e2e-alice@example.com`), so all codes arrive in
-  one place. A code is asked for at the terminal.
+  a plus-address of it that carries the run's tag
+  (`you+e2e-3fa9c1-alice@example.com`), so all codes arrive in one place and
+  each run's people are new to the network. A code is asked for at the
+  terminal.
 - `--node-network` is a domain you can publish a DNS record under, for the
   node scenario. Without it that scenario waits.
 - `--network` is the network to play, `development.blossm.network` by default.
-- `--fresh` forgets every actor first, except a password an actor has set:
-  the account keeps it for good, so the run has to as well.
+- `--resume` goes on with the last run, with its tag and its actors as they
+  were left. Use it after a step waited for something from outside the run:
+  a DNS record to publish, or a code when the run was not at a terminal.
+  Without it every run starts with new people.
 - Name scenarios to run only those: `yarn e2e 1_visitor`.
 
 ## Who plays
@@ -38,30 +42,39 @@ yarn e2e --email you@example.com --node-network example.com
 
 Each step is marked `✓` passed, `✗` failed with what came back, or `…`
 waiting with what it needs: a code, a DNS record, a limit to reset. The steps
-after a wait in the same scenario are not run. The run exits 1 if any step
-failed.
+after a wait in the same scenario are not run. Give what is waited for and
+run again with `--resume` to go on with the same people. The run exits 1 if
+any step failed.
 
 Run it with `node tools/e2e/run.mjs` to leave out yarn's own lines.
 
 ## What is kept between runs
 
-Each actor's cookies and notes are kept under `~/.blossm-e2e/<network>/`,
-readable only by you, so a signed-in actor needs no new code on the next run.
-They are session tokens for test accounts on that network: treat them as such.
-A key's secret is never kept.
+A run makes its own people. It takes a new tag, shown on its first line, and
+forgets the actors of the run before, so nobody it signs in was made on an
+earlier day by earlier code. Each scenario signs in whoever it needs, so any
+of them can be run alone.
 
-An account belongs to the inbox it was made with, and keeps its password for
-good. So the actors of each `--email` are kept apart, in a directory named by
-a hash of the address, never the address: going to another inbox and back
-finds each account's password where it was left. A run with no `--email`
-keeps its actors in `~/.blossm-e2e/<network>/` itself, and `--fresh` forgets
-only the actors of the address it is run with.
+Only `--resume` reads what the last run left: each actor's cookies and notes,
+kept under `~/.blossm-e2e/<network>/`, readable only by you, with the run's
+tag beside them. They are session tokens for test accounts on that network:
+treat them as such. A key's secret is never kept.
+
+The actors of each `--email` are kept apart, in a directory named by a hash
+of the address, never the address. A run with no `--email` keeps its actors
+in `~/.blossm-e2e/<network>/` itself.
 
 The accounts, sessions, nodes and keys a run makes stay in the network. Each
-run adds one session per actor that starts one, and one key that it revokes.
-`10_username` also adds one account under a new random username each run: a
-username can never be used again or freed. With `--email` it also gives that
-account a new plus-address, which can never be given to another account.
+run adds one session per actor that starts one, one account per actor that
+signs in with a mailed code, and one key that it revokes. `10_username` also
+adds one account under a new random username each run: a username can never
+be used again or freed. With `--email` it also gives that account a new
+plus-address, which can never be given to another account.
+
+The node scenario registers a new node each run, since its account is new,
+and a node is proven by a DNS record that names it. So each new run of
+`5_node` waits for a new record under `--node-network`; publish it and run
+again with `--resume`.
 
 ## Adding a scenario
 
