@@ -13,7 +13,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { model } from "./model.mjs";
-import { unsafe } from "./safety.mjs";
+import { unsafe, unsafeOutside } from "./safety.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
@@ -33,9 +33,11 @@ const unembed = (text) =>
 const hash = (text) =>
   `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
 
-// The page for a model. Throws when the finished page holds something that
-// may not be shown.
-export const page = (data) => {
+// The page for a model. Throws when it holds something that may not be shown:
+// everything but the source bodies is held to the stricter rule, and the
+// finished page as a whole to the rule for source. `denied` is the model's
+// list of names that belong in shown source only.
+export const page = (data, denied = []) => {
   const read = (name) => fs.readFileSync(path.join(HERE, name), "utf8");
   const [style, script, json] = [read("style.css"), read("app.js"), embed(data)];
   // Only this page's own style and script may run, and nothing may be fetched.
@@ -47,6 +49,16 @@ export const page = (data) => {
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");
+  const outside = [
+    JSON.stringify({ ...data, sources: Object.keys(data.sources) }, null, 1),
+    read("page.html"),
+    style,
+    script,
+  ];
+  for (const text of outside) {
+    const reason = unsafeOutside(text, denied);
+    if (reason) throw new Error(`outside its source files the page ${reason}`);
+  }
   const html = read("page.html")
     .replace("{{policy}}", () => policy)
     .replace("{{style}}", () => style)
@@ -58,10 +70,10 @@ export const page = (data) => {
 };
 
 export const build = (root = REPO) => {
-  const { data, findings } = model(root);
+  const { data, findings, denied } = model(root);
   let html;
   try {
-    html = page(data);
+    html = page(data, denied);
   } catch (e) {
     findings.push(e.message);
   }

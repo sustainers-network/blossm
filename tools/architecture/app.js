@@ -266,7 +266,7 @@
       h("code", {}, r.name),
       r.protection,
       r.privileges ? [].concat(r.privileges).join(", ") : "",
-      [r.context, r.subject && `subject ${r.subject}`, r.basic && "takes Basic credentials", r.passedTo && `passed to ${r.passedTo}`, r.local && "served by the gateway itself"].filter(Boolean).join(", "),
+      [r.context, r.subject && `subject ${r.subject}`, r.key && `token signed with the ${r.key} key`, r.root === true && "needs a root", r.root === false && "takes no root", r.vouched === true && "vouched", r.vouched === false && "not vouched", r.basic && "takes Basic credentials", r.passedTo && `passed to ${r.passedTo}`, r.local && "served by the gateway itself"].filter(Boolean).join(", "),
     ];
     const edgeList = (edges, other) =>
       h(
@@ -304,6 +304,8 @@
         card(
           "Input",
           "derived",
+          k.root === true && h("p", {}, "Needs a ", h("code", {}, "root"), ": the one thing it acts on."),
+          k.root === false && h("p", {}, "Takes no ", h("code", {}, "root"), "."),
           k.contexts && h("p", {}, "Needs in the token: ", k.contexts.map((x, i) => [i ? ", " : "", h("code", {}, x)])),
           k.payload && table(["Field", "Type", "Optional"], Object.entries(k.payload).map(([name, f]) => [h("code", {}, name), typeof f == "object" && f ? String(f.type ?? "object") : String(f), typeof f == "object" && f && f.optional ? "yes" : "no"]))
         ),
@@ -312,7 +314,7 @@
           "derived",
           k.actions && h("p", {}, "Holds: ", k.actions.map((a, i) => [i ? ", " : "", h("code", {}, a)])),
           k.emits && k.emits.length > 0 && h("ul", {}, k.emits.map((e) => h("li", {}, "writes ", h("code", {}, e.action), " to ", ref(e.store)))),
-          k.emitsUnread > 0 && h("p", { class: "muted" }, `${k.emitsUnread} more written events have an action, domain or service that is worked out when the command runs, so they are not listed.`),
+          k.emitsUnread > 0 && h("p", { class: "muted" }, k.emitsUnread == 1 ? "1 more written event has an action, domain or service that is worked out when the command runs, so it is not listed." : `${k.emitsUnread} more written events have an action, domain or service that is worked out when the command runs, so they are not listed.`),
           k.consumes.length > 0 && h("ul", {}, k.consumes.map((e) => h("li", {}, "runs on ", h("code", {}, e.action), " from ", ref(e.store)))),
           k.schema && [h("h3", {}, "What the store keeps"), shape(k.schema)]
         ),

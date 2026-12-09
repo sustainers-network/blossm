@@ -2256,8 +2256,8 @@ the caller sees for such an error is unknown.
 - Preconditions: the mail server accepts the connection, or an error before
   anything is sent.
 - Result: 204 to Pub/Sub once the mail server took the mail and `complete` is
-  stored. The mail is sent from `<from>@blossm.network` whatever the caller's
-  network. The sender's name is the network of the `issue` event's context,
+  stored. The mail is sent from `<from>` at the one domain `main.js` names,
+  whatever the caller's network. The sender's name is the network of the `issue` event's context,
   or this service's own when it has none: the network the subject and message
   name. Nothing is answered to `challenge.issue` or to the person signing
   in.

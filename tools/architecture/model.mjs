@@ -2,23 +2,33 @@
 // each procedure's blossm.yaml, the CLI's rule for who calls whom, the events a
 // command's main.js emits, the behaviour document's rows and the source files
 // themselves. Nothing here is a second statement of a rule: every edge names
-// the file it was read from.
+// the file it was read from, and what the wiring and behaviour checks refuse
+// is refused here too, by those checks.
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
 import dagre from "@dagrejs/dagre";
 import Prism from "prismjs";
 import directCallees from "@blossm/merge-cli-template/src/direct_callees.js";
-import eventRules from "@blossm/merge-cli-template/src/event_rules.js";
+import eventRules, {
+  checkCommandEvents,
+} from "@blossm/merge-cli-template/src/event_rules.js";
 import {
+  check as checkWiring,
   emittedEvents,
   loadProcedures,
   readSource,
   SOURCE_FILES,
 } from "../check_wiring.mjs";
 import { KINDS, same } from "../deploy_all.mjs";
-import { DOC, idFor, parseRows } from "../check_behaviour.mjs";
+import {
+  check as checkBehaviour,
+  DOC,
+  idFor,
+  parseRows,
+} from "../check_behaviour.mjs";
 import { OUT_OF_SCOPE } from "../gate.mjs";
 import { unsafe } from "./safety.mjs";
 
@@ -31,9 +41,24 @@ const ROUTES = {
   "view-gateway": ["views", ["view-store", "view-composite"]],
 };
 
+// What config.yaml names that belongs to one deployment. Read only to keep
+// it out of the page.
+const DEPLOYMENT_KEYS = [
+  "projects",
+  "computeUrlIds",
+  "dnsZone",
+  "registries",
+  "secretsBuckets",
+  "rolesBuckets",
+  "buildServiceAccounts",
+  "runtimeServiceAccounts",
+];
+
 // By code unit, so every computer puts things in the same order.
 const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const inScope = (dir) =>
+  !OUT_OF_SCOPE.some((prefix) => `${dir}/`.startsWith(prefix));
 
 // The part of the network a procedure is drawn in: its service and domain,
 // its view context, or the network itself when it has neither.
@@ -62,7 +87,10 @@ const classify = (p, callee, routed) => {
   }
   if (kind == "projection" && callee.procedure == "view-store")
     return { type: "writes", label: "writes view" };
-  if (callee.procedure == "fact" && (kind == "projection" || kind == "view-store"))
+  if (
+    callee.procedure == "fact" &&
+    (kind == "projection" || kind == "view-store")
+  )
     return { type: "reads", label: "reads" };
   return { type: "calls", label: "calls" };
 };
@@ -84,24 +112,48 @@ const shapeOf = (value) =>
         : typeof value;
 
 // A procedure's own source: the files the generated service imports, and what
-// those import from inside the procedure's directory. Tests are not source.
-const sourcePaths = (root, dir) => {
-  const seen = [];
-  const queue = SOURCE_FILES.filter((f) => fs.existsSync(path.join(root, dir, f)));
+// those import from beside them. A file is shown only when git tracks it, it
+// is a file and not a link, and it really is inside the procedure's
+// directory. Anything else is a problem, never a file quietly left out.
+const sourcePaths = (root, dir, tracked) => {
+  const home = fs.realpathSync(path.join(root, dir));
+  const files = [];
+  const problems = [];
+  const queue = SOURCE_FILES.filter((f) =>
+    fs.existsSync(path.join(root, dir, f))
+  );
   while (queue.length) {
     const file = queue.shift();
-    if (seen.includes(file)) continue;
-    seen.push(file);
-    const text = fs.readFileSync(path.join(root, dir, file), "utf8");
-    for (const [, specifier] of text.matchAll(
-      /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.[^"']+)["']/g
-    )) {
+    if (files.includes(file)) continue;
+    const relative = `${dir}/${file}`;
+    const full = path.join(root, dir, file);
+    if (!fs.lstatSync(full).isFile()) {
+      problems.push(`${relative}: is a link or not a file, so it is not shown`);
+      continue;
+    }
+    if (fs.realpathSync(full) != path.join(home, file)) {
+      problems.push(`${relative}: is reached through a link out of its directory`);
+      continue;
+    }
+    if (!tracked.has(relative)) {
+      problems.push(`${relative}: is not tracked by git, so it is not shown`);
+      continue;
+    }
+    files.push(file);
+    for (const [, specifier] of fs
+      .readFileSync(full, "utf8")
+      .matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.[^"']+)["']/g)) {
       const next = path.normalize(path.join(path.dirname(file), specifier));
-      if (next.startsWith("..") || next.startsWith("test/")) continue;
-      if (fs.existsSync(path.join(root, dir, next))) queue.push(next);
+      if (next.startsWith(".."))
+        problems.push(`${relative}: imports ${specifier}, from outside its procedure`);
+      else if (next.startsWith("test/"))
+        problems.push(`${relative}: imports ${specifier}, a test file`);
+      else if (!fs.existsSync(path.join(root, dir, next)))
+        problems.push(`${relative}: imports ${specifier}, which is not there`);
+      else queue.push(next);
     }
   }
-  return seen.sort();
+  return { files: files.sort(), problems };
 };
 
 const LANGUAGES = { ".js": "javascript", ".mjs": "javascript", ".json": "json" };
@@ -155,17 +207,46 @@ const layout = (nodes, edges, { width, height }) => {
   };
 };
 
-// Builds the whole model. Returns { data, findings }: a finding is something
-// the site cannot show truthfully, and fails the build.
+// Builds the whole model. Returns { data, findings, denied }. A finding is
+// something the site cannot show truthfully, and fails the build. `denied`
+// lists what may appear in shown source and nowhere else: the names of
+// secrets and of this deployment's cloud resources.
 export const model = (root, { doc = DOC } = {}) => {
   const findings = [];
-  const fail = (message) => findings.push(message);
+  const fail = (message) => {
+    if (!findings.includes(message)) findings.push(message);
+  };
   const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
   const exists = (file) => fs.existsSync(path.join(root, file));
 
-  // Only whether this application is its own core is read from config.yaml.
+  // config.yaml: whether this application is its own core, and what to keep out.
   const app = exists("config.yaml") ? parse(read("config.yaml")) || {} : {};
   const coreIsOwn = !app.core;
+  const denied = new Set();
+  const deny = (value) => {
+    if (value && typeof value == "object") Object.values(value).forEach(deny);
+    else if (value != undefined && String(value).length >= 6)
+      denied.add(String(value));
+  };
+  for (const key of DEPLOYMENT_KEYS) deny(app.vendors?.cloud?.gcp?.[key]);
+  // The network's own domain, and with it every host under it.
+  deny(app.network);
+
+  let tracked = new Set();
+  try {
+    tracked = new Set(
+      execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" })
+        .split("\0")
+        .filter(Boolean)
+    );
+  } catch {
+    fail("this is not a git checkout, so no source can be shown");
+  }
+
+  // What the wiring check refuses cannot be drawn as true.
+  const wiring = checkWiring(root).findings.filter((f) => inScope(f.path));
+  for (const f of wiring) fail(f.message);
+  const miswired = new Set(wiring.map((f) => f.key));
 
   const procedures = loadProcedures(root).filter((p) => {
     if (p.error) fail(`${p.dir}: blossm.yaml does not parse`);
@@ -175,7 +256,8 @@ export const model = (root, { doc = DOC } = {}) => {
   });
 
   const fingerprint = createHash("sha256");
-  const included = (file, bytes) => fingerprint.update(`${file}\0`).update(bytes).update("\0");
+  const included = (file, bytes) =>
+    fingerprint.update(`${file}\0`).update(bytes).update("\0");
 
   // Components.
   const groups = new Map();
@@ -189,9 +271,7 @@ export const model = (root, { doc = DOC } = {}) => {
       continue;
     }
     const group = groupOf(p.config);
-    const scope = OUT_OF_SCOPE.some((prefix) => `${p.dir}/`.startsWith(prefix))
-      ? "out"
-      : "in";
+    const scope = inScope(p.dir) ? "in" : "out";
     if (!groups.has(group.id)) groups.set(group.id, { ...group, scope });
     else if (scope == "in") groups.get(group.id).scope = "in";
     const component = {
@@ -214,11 +294,11 @@ export const model = (root, { doc = DOC } = {}) => {
     const p = procedures.find((q) => same(q.config, callee));
     return p && byDir.get(p.dir);
   };
+  const configs = procedures.map((p) => p.config);
 
-  // Edges.
+  // Edges. `quiet` marks what every gateway does alike: it is listed on a
+  // procedure's page and left out of the drawings, which it would bury.
   const edges = new Map();
-  // `quiet` marks what every gateway does alike: it is listed on a procedure's
-  // page and left out of the drawings, which it would bury.
   const edge = ({ type, from, to, mode, label, quiet, evidence, detail }) => {
     const id = `${type}:${from}>${to}`;
     const found = edges.get(id);
@@ -235,7 +315,11 @@ export const model = (root, { doc = DOC } = {}) => {
         ...detail,
       });
     else {
-      if (!found.evidence.some((e) => JSON.stringify(e) == JSON.stringify(evidence)))
+      if (
+        !found.evidence.some(
+          (e) => JSON.stringify(e) == JSON.stringify(evidence)
+        )
+      )
         found.evidence.push(evidence);
       for (const action of detail?.actions || [])
         if (!found.actions.includes(action)) found.actions.push(action);
@@ -264,8 +348,6 @@ export const model = (root, { doc = DOC } = {}) => {
                 )[0]
               );
         if (target) targets.set(target.id, route);
-        else if (!route.network && !route.local && from.scope == "in")
-          fail(`${p.dir}: route \`${route.name}\` has no procedure behind it`);
         return {
           name: route.name,
           ...(target && { target: target.id }),
@@ -273,6 +355,10 @@ export const model = (root, { doc = DOC } = {}) => {
           ...(route.privileges && { privileges: route.privileges }),
           ...(route.context && { context: route.context }),
           ...(route.subject && { subject: route.subject }),
+          // The token key a route asks for, by its logical name.
+          ...(route.key && { key: route.key }),
+          ...(route.root != undefined && { root: route.root }),
+          ...(route.vouched != undefined && { vouched: route.vouched }),
           ...(route.basic && { basic: true }),
           ...(route.network && { passedTo: "another network" }),
           ...(route.local && { local: true }),
@@ -286,7 +372,13 @@ export const model = (root, { doc = DOC } = {}) => {
       const to = find(callee);
       if (!to) {
         contract.missing.push(
-          [callee.procedure, callee.service, callee.domain, callee.context, callee.name]
+          [
+            callee.procedure,
+            callee.service,
+            callee.domain,
+            callee.context,
+            callee.name,
+          ]
             .filter(Boolean)
             .join(" ")
         );
@@ -303,12 +395,15 @@ export const model = (root, { doc = DOC } = {}) => {
           ? { file: `${p.dir}/blossm.yaml`, selector: `${list}: ${route.name}` }
           : {
               file: `${p.dir}/blossm.yaml`,
-              selector: "the CLI's direct callee rule (@blossm/merge-cli-template, src/direct_callees.js)",
+              selector:
+                "the CLI's direct callee rule (@blossm/merge-cli-template, src/direct_callees.js)",
             },
       });
     }
 
-    // Events a command writes, read from its main.js.
+    // Events a command writes, read from its main.js. One the wiring check
+    // refuses, for a store that is not there or does not declare it, is not
+    // drawn: the check's finding above has already failed the build.
     if (config.procedure == "command") {
       const src = readSource(root, p.dir, "main.js");
       const { events, skipped } = src
@@ -318,11 +413,13 @@ export const model = (root, { doc = DOC } = {}) => {
       contract.emitsUnread = skipped;
       for (const { action, service, domain } of events) {
         const store = find({ service, domain, procedure: "event-store" });
-        if (!store) {
-          if (from.scope == "in")
-            fail(`${p.dir}: emits \`${action}\` to ${service}.${domain}, a store that is not here`);
+        const at = `${p.dir} ${action}->${service}.${domain}`;
+        if (
+          !store ||
+          miswired.has(`emit-undeclared ${at}`) ||
+          miswired.has(`emit-to-missing-store ${at}`)
+        )
           continue;
-        }
         if (!contract.emits.some((e) => e.action == action && e.store == store.id))
           contract.emits.push({ action, store: store.id });
         edge({
@@ -337,15 +434,28 @@ export const model = (root, { doc = DOC } = {}) => {
       }
     }
 
-    // Events a procedure runs on: the store publishes, Pub/Sub delivers.
+    // Events a procedure runs on: the store publishes, Pub/Sub delivers. The
+    // CLI's own check says whether each is an action of a store that is here.
     contract.consumes = [];
-    for (const rule of eventRules(config.events)) {
-      const store = find({ domain: rule.domain, service: rule.service, procedure: "event-store" });
-      if (!store) {
-        if (from.scope == "in")
-          fail(`${p.dir}: runs on \`${rule.id}\`, from a store that is not here`);
-        continue;
+    let delivered = "events" in config;
+    if (delivered)
+      try {
+        checkCommandEvents({
+          config: { events: config.events },
+          eventStore: "postgres",
+          timeout: 0,
+          proceduresFn: () => configs,
+        });
+      } catch (e) {
+        delivered = false;
+        if (from.scope == "in") fail(`${p.dir}: ${e.message}`);
       }
+    for (const rule of delivered ? eventRules(config.events) : []) {
+      const store = find({
+        domain: rule.domain,
+        service: rule.service,
+        procedure: "event-store",
+      });
       contract.consumes.push({ action: rule.action, store: store.id });
       edge({
         type: "subscribes",
@@ -361,6 +471,7 @@ export const model = (root, { doc = DOC } = {}) => {
     // What blossm.yaml says of the procedure itself. Runtime identities,
     // environment values and test values are never copied.
     if (config.payload) contract.payload = config.payload;
+    if (config.root != undefined) contract.root = config.root;
     if (config.contexts) contract.contexts = config.contexts;
     if (config.actions) contract.actions = config.actions;
     if (config.schema) contract.schema = config.schema;
@@ -372,10 +483,15 @@ export const model = (root, { doc = DOC } = {}) => {
       .filter((step) => step && step.response != undefined)
       .map((step) => JSON.stringify(shapeOf(step.response)));
     if (responses.length)
-      contract.responseShapes = [...new Set(responses)].sort().map((s) => JSON.parse(s));
+      contract.responseShapes = [...new Set(responses)]
+        .sort()
+        .map((s) => JSON.parse(s));
   }
 
-  // Behaviour rows and the risks they name. Authored, and shown as such.
+  // Behaviour rows and the risks they name. Authored, and shown as such. The
+  // behaviour check owns whether the document is there, every row is of one
+  // procedure and no two rows share an id.
+  for (const f of checkBehaviour(root, { doc }).findings) fail(f.message);
   const risks = new Map();
   const risksOf = (file) => {
     if (!risks.has(file)) {
@@ -389,12 +505,14 @@ export const model = (root, { doc = DOC } = {}) => {
     const text = read(doc);
     included(doc, text);
     for (const row of parseRows(text)) {
-      if (!contracts[row.id]) continue;
+      if (!contracts[row.id] || contracts[row.id].behaviour) continue;
       const named = [];
       for (const [, file, listed] of (row.parts.Risks || "").matchAll(
         /`([^`]+)`(?:\s*\(([^)]*)\))?/g
       ))
-        for (const section of listed ? listed.split(",").map((s) => s.trim()) : []) {
+        for (const section of listed
+          ? listed.split(",").map((s) => s.trim())
+          : []) {
           const body = risksOf(file)?.[section];
           if (body != undefined) named.push({ file, section, text: body.trim() });
         }
@@ -407,9 +525,15 @@ export const model = (root, { doc = DOC } = {}) => {
   for (const p of procedures) {
     const component = byDir.get(p.dir);
     if (!component || component.scope == "out") continue;
-    for (const file of sourcePaths(root, p.dir)) {
+    const { files, problems } = sourcePaths(root, p.dir, tracked);
+    problems.forEach(fail);
+    for (const file of files) {
       const relative = `${p.dir}/${file}`;
       const raw = read(relative);
+      // A secret is read by name. The name may be shown in the code that
+      // reads it and nowhere else.
+      for (const [, name] of raw.matchAll(/\bsecret\(\s*["'`]([^"'`]+)["'`]/g))
+        denied.add(name);
       const reason = unsafe(raw);
       if (reason) {
         fail(`${relative}: ${reason}, so it cannot be shown. Correct the file.`);
@@ -451,17 +575,22 @@ export const model = (root, { doc = DOC } = {}) => {
     const touching = drawn.filter(
       (e) => inside.includes(e.from) || inside.includes(e.to)
     );
-    const nodes = [...new Set([...inside, ...touching.flatMap((e) => [e.from, e.to])])];
-    layouts[`group:${group.id}`] = layout(nodes, touching, { width: 200, height: 46 });
+    const nodes = [
+      ...new Set([...inside, ...touching.flatMap((e) => [e.from, e.to])]),
+    ];
+    layouts[`group:${group.id}`] = layout(nodes, touching, {
+      width: 200,
+      height: 46,
+    });
   }
 
   const version = (name) => {
     const file = `node_modules/${name}/package.json`;
     return exists(file) ? JSON.parse(read(file)).version : undefined;
   };
-  for (const c of components) c.sources.sort();
   return {
     findings,
+    denied: [...denied].sort(order),
     data: {
       schemaVersion: SCHEMA_VERSION,
       fingerprint: fingerprint.digest("hex"),
