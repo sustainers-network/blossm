@@ -98,9 +98,11 @@ export default async ({
 
   // Entering a scene writes its subject into the token under the subject's
   // domain name. A subject called "key" or "connection" would make a
-  // person's token read as a node's, and one called "account" would put an
-  // account of the caller's choosing on a session that has none.
-  if (["key", "connection", "account"].includes(payload.subject.domain))
+  // person's token read as a node's, one called "account" would put an
+  // account of the caller's choosing on a session that has none, and one
+  // called "origin" would name a key of the caller's choosing as the one
+  // the session comes from.
+  if (["key", "connection", "account", "origin"].includes(payload.subject.domain))
     throw deps.badRequestError.message("A scene's subject can't have this domain.");
 
   // A caller with no principal is given one on its session, once the scene

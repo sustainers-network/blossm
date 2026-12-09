@@ -1,7 +1,7 @@
 // Another network joining this one: an account holder registers a node for
 // it, proves the network is theirs, and the node's key then acts on its own.
 // This is the door every application built on this network comes through.
-import { signIn } from "../sign_in.mjs";
+import { device, signIn } from "../sign_in.mjs";
 
 export default async (world) => {
   const { actor, step, expect, check, wait, nodeNetwork } = world;
@@ -136,6 +136,46 @@ export default async (world) => {
     );
   });
 
+  // What the node's server does for each of its visitors. Sent with the
+  // connection alone, so the session Alice holds is not replaced.
+  const startAsNode = () =>
+    alice.command(
+      "session.core",
+      "start",
+      { device },
+      { auth: { bearer: connection } }
+    );
+
+  // The token of a session the connection started, as its visitor holds it.
+  // Sent in place of Alice's cookies, which no reply to it changes.
+  let visitor;
+  const startAsVisitor = () =>
+    alice.command("session.core", "start", { device }, { auth: { cookies: visitor } });
+
+  await step("the connection starts a session for the node's network", async () => {
+    const reply = await startAsNode();
+    const started = expect(reply, 202);
+    check(
+      started.context?.network == notes.node.registered.toLowerCase(),
+      `the session is for ${started.context?.network}`
+    );
+    check(
+      started.context?.origin?.root == key.root && !started.context?.key,
+      `the session comes from ${JSON.stringify(started.context?.origin)}`
+    );
+    check(reply.cookies.access, "no session token came back");
+    visitor = reply.cookies;
+  });
+
+  await step("that session starts another for the node's network", async () => {
+    const started = expect(await startAsVisitor(), 202);
+    check(
+      started.context?.network == notes.node.registered.toLowerCase() &&
+        started.context?.origin?.root == key.root,
+      `the session is ${JSON.stringify(started.context)}`
+    );
+  });
+
   await step("the node revokes the key, and it stops working", async () => {
     expect(
       await alice.command("key.system", "revoke", {}, { root: key.root }),
@@ -163,5 +203,10 @@ export default async (world) => {
       401,
       403
     );
+    // The route that starts a session asks for no token, so the command
+    // itself refuses the connection of a revoked key, and the session that
+    // connection started before.
+    expect(await startAsNode(), 401);
+    expect(await startAsVisitor(), 401);
   });
 };

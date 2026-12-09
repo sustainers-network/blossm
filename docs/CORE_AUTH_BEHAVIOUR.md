@@ -49,7 +49,8 @@ with no context.
   in the scene's group 401, a revoked key 401. Proven for sessions, scenes and
   keys by `tools/e2e/scenarios/1_visitor.mjs`, `4_team.mjs` and `5_node.mjs`.
 - `context`: a token is read if one is sent and valid, and is never required.
-  None of the three checks above run.
+  None of the three checks above run. `session.start` checks a token's key
+  itself, see its row.
 - `none`: no token is read.
 - `privileges` other than `none`: the caller's roles are looked up and weighed
   against the role files, and a caller without the privilege is answered 403.
@@ -145,13 +146,29 @@ the caller sees for such an error is unknown.
 - Procedure: `services/core/domains/session/commands/start`
 - Route: `services/core/domains/session/command_gateway#start`
 - Caller: anyone. `protection: context`, so no token is needed. A valid access
-  token, if sent, only lends its network to the new token.
+  token, if sent, only lends its network to the new token, and lends another
+  network only while the key that network's sessions come from is good.
 - Input: `device.type` (mobile, desktop, tablet), `device.platform` (ios,
   android, browser), `device.agent` (string, no length limit). Nothing is
   added to the device: the caller's address is not kept.
-- Preconditions: none.
-- Result: 202. Body: `context` (network, session, device) and
-  `receipt.session`. Cookie `access`: a token good for 90 days, signed with the
+- Preconditions: a key is checked when the token's context has a `key`,
+  whatever its value (a node's connection), or names a network other than
+  this one. The key checked is the context's `key`, or with none its `origin`
+  (a session that a connection's start, or one after it, made). The
+  `key.valid` fact is asked about it on every such start, with nothing
+  remembered, and has to answer that it is valid, or 401 "This key isn't
+  valid.": for a key that is revoked, was never made or has no root, and for
+  a token of another network that names neither, all alike. A start with no
+  token or with one of this network and no `key` is not checked. A key made,
+  its connection opened, sessions started from the connection and from the
+  sessions it started, signed in or not, and the key revoked are run with
+  the real commands and facts in `tools/test/concurrent_runs.test.mjs`.
+- Result: 202. Body: `context` (network, session, device, and for another
+  network `origin`: the checked key's root and nothing else) and
+  `receipt.session`. Every command that signs a token for the session
+  afterwards (`session.access`, `session.change-scene`, `challenge.issue`,
+  `updates.create-token`) signs the context it was sent with its own
+  additions, so the origin stays for as long as the session's tokens do. Cookie `access`: a token good for 90 days, signed with the
   newest enabled version of `jwt/access`, for this network and the sent
   token's network if that is another.
 - Events: `start` on a new session root, numbered 0, in core.session.
@@ -161,13 +178,17 @@ the caller sees for such an error is unknown.
   session.
 - Concurrency: does not arise, the root is new.
 - Failure: if signing fails nothing is written. If the store refuses, the
-  token was signed and is never sent.
+  token was signed and is never sent. If the key cannot be checked the error
+  is thrown, and nothing is signed or written.
 - Tests: `services/core/domains/session/commands/start/test/unit/main.js`,
-  `tools/e2e/scenarios/1_visitor.mjs`, `tools/e2e/scenarios/9_views.mjs`
+  `services/core/domains/session/commands/start/blossm.yaml`,
+  `tools/e2e/scenarios/1_visitor.mjs`, `tools/e2e/scenarios/5_node.mjs`,
+  `tools/e2e/scenarios/9_views.mjs`
 - Assumed: a store failure after signing, a retry after an answer that never
   arrived, the token at the moment it expires. Nothing limits how many
   sessions one caller starts.
-- Risks: `services/core/RISKS.md` (Session, Token signing keys, Retries)
+- Risks: `services/core/RISKS.md` (Session, Token signing keys, Retries),
+  `services/system/RISKS.md` (Key and connection)
 
 ### C.core.session.save
 
@@ -2008,7 +2029,8 @@ the caller sees for such an error is unknown.
 - Input: `subject` (`root`, `domain`, `service`, and `network`, which must be
   the caller's network). An internal caller may pass the option
   `completeOnly`.
-- Preconditions: the subject's domain is not `key`, `connection` or `account`,
+- Preconditions: the subject's domain is not `key`, `connection`, `account` or
+  `origin`,
   or 400. The caller has a principal or a session, or 403. A subject that
   already has a scene is refused with 409, unless the caller's principal
   founded it or the caller's session is the one it was registered from.
@@ -2336,7 +2358,8 @@ the caller sees for such an error is unknown.
 
 - Procedure: `services/system/domains/key/facts/state`
 - Caller: internal only, no gateway route. Gateways of this deployment ask it
-  to check a Basic key and to tell whether a key is revoked.
+  to check a Basic key and to tell whether a key is revoked, and the `valid`
+  fact asks it for the same.
 - Input: the key's root.
 - Result: 200. The key's root, the hash of its secret, its scene, principal,
   network and domain. 401 for a revoked key.
@@ -2348,11 +2371,33 @@ the caller sees for such an error is unknown.
   this fact.
 - Risks: `services/system/RISKS.md` (Key and connection)
 
+### F.system.key.valid
+
+- Procedure: `services/system/domains/key/facts/valid`
+- Caller: internal only, no gateway route. `session.start` asks it about the
+  key in its caller's token, or the `origin` of that token's session, sent
+  as the context's `key`.
+- Input: the context's `key`. A root in the path and a query are not read.
+- Result: 200, `valid: true` or `valid: false` and nothing else. A key is
+  valid when the `state` fact answers for its root, which is what a strict
+  route's key check asks, so a key is refused here exactly when it is there:
+  `false` when `state` answers 401 (revoked) or 404 (no such key), and for a
+  key with no root, an empty one or one that is not a string, without asking.
+  Nothing is remembered between requests.
+- Failure: any other failure of `state` is thrown, and the caller does not
+  take it for an answer.
+- Tests: `services/system/domains/key/facts/valid/test/unit/main.js`,
+  `services/system/domains/key/facts/valid/blossm.yaml`,
+  `tools/e2e/scenarios/5_node.mjs`
+- Assumed: none noted.
+- Risks: `services/system/RISKS.md` (Key and connection)
+
 ### S.system.key
 
 - Procedure: `services/system/domains/key/event_store`
 - Caller: the key commands and the `state` fact, inside the deployment. On no
-  gateway. Each `create` event's notice is pushed to `key.create`.
+  gateway. The `valid` fact reads it only through `state`. Each `create`
+  event's notice is pushed to `key.create`.
 - Input: actions `create`, `complete`, `revoke`. State holds the hash of the
   secret, never the secret, the role ids asked for, and after `complete` its
   `source` (the hash of the `create` event) and `key`.

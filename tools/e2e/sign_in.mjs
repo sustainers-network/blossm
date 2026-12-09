@@ -1,6 +1,6 @@
 // Signing in, as every scenario with an account does it. An actor who still
 // holds a working signed-in session is left as they are.
-const device = { type: "desktop", platform: "browser", agent: "blossm-e2e" };
+export const device = { type: "desktop", platform: "browser", agent: "blossm-e2e" };
 
 export const start = async ({ expect }, person) => {
   person.state.cookies = {};

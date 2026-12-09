@@ -180,6 +180,9 @@ exceptions:
   - on: F.public-key
     rule: reads-events
     text: Reads no events. It answers with the public key of a version of the key that signs access tokens.
+  - on: F.system.key.valid
+    rule: reads-events
+    text: Reads no events itself. It asks the key's state fact, which reads them and decides whether a key is good, and answers only yes or no.
   - on: F.system.updates.channel
     rule: reads-events
     text: Reads no events. It answers with a stream that is held open on a view's channel.

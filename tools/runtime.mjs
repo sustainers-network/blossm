@@ -15,6 +15,12 @@
 // (written at once), the time a step's write takes to reach its store (none,
 // or as long as a test holds it), and tokens.
 //
+// Facts, when `facts` names any. Real: each fact's main.js, reading
+// aggregates from the stores above and other facts by a call to their real
+// main.js. Modelled: the fact's server, which hands main.js the root, query
+// and context it was asked with. A fact that lists `contexts` is refused
+// here, since nothing checks them. A fact that is not named answers nothing.
+//
 // Views, when `views` names any. Real: each projection's handlers.js,
 // @blossm/projection-play for a notice and for a replayed root,
 // @blossm/projection-replay for a replay, each event store's aggregate, and
@@ -127,13 +133,15 @@ const matches = (event, query) =>
 // `stores` and `commands` are directories of the repository. `standIns` are
 // commands that are not run for real, each a function from the body it is
 // sent to the body it answers, keyed like `access.session.core`.
-// `views` are pairs of directories, `{ projection, store }`.
+// `views` are pairs of directories, `{ projection, store }`. `facts` are
+// directories.
 export default async ({
   network,
   stores,
   commands,
   standIns = {},
   views = [],
+  facts = [],
 }) => {
   const storeOf = {};
   const commandOf = Object.fromEntries(
@@ -346,6 +354,60 @@ export default async ({
 
   const store = ({ domain, service }) => storeOf[`${service}.${domain}`];
 
+  // How a procedure reads an aggregate: its own domain's unless it names
+  // another.
+  const aggregateFnOf =
+    (own) =>
+    () =>
+    async (root, { notFoundThrows = true, ...where } = {}) => {
+      const found = await store({ ...own, ...where }).aggregate(root);
+      if (!found && notFoundThrows)
+        throw resourceNotFound.message("This root wasn't found.");
+      return (
+        found &&
+        JSON.parse(
+          JSON.stringify({
+            lastEventNumber: found.headers.lastEventNumber,
+            state: found.state,
+            root: found.headers.root,
+            service: found.headers.service,
+            network: found.headers.network,
+            groups: found.groups,
+          })
+        )
+      );
+    };
+
+  // How a procedure asks a fact, with its own context unless it sends one.
+  const factOf = {};
+  const readFactFn =
+    ({ context } = {}) =>
+    async ({ name, domain, service, root, query, context: sent = context }) =>
+      factOf[`${name}.${domain}.${service}`]?.({ root, query, context: sent });
+
+  for (const dir of facts) {
+    const { config, module } = load(dir);
+    const { name, domain, service } = config;
+    if (config.contexts)
+      throw new Error(`This model of a fact does not check the contexts of ${dir}.`);
+    const mainFn = await module("main.js");
+    factOf[`${name}.${domain}.${service}`] = (asked) =>
+      call(
+        { NAME: name, DOMAIN: domain, SERVICE: service, NETWORK: network },
+        async ({ root, query = {}, context }, res) => {
+          const { response } = await mainFn({
+            query,
+            ...(root && { root }),
+            ...(context && { context }),
+            aggregateFn: aggregateFnOf({ domain, service })(),
+            readFactFn: readFactFn({ context }),
+          });
+          res.status(200).send(response);
+        },
+        asked
+      );
+  }
+
   for (const dir of commands) {
     const { config, module } = load(dir);
     const { name, domain, service } = config;
@@ -364,28 +426,7 @@ export default async ({
     // How a command reaches stores and other commands, as the functions its
     // deployed service is given do.
     const functions = {
-      aggregateFn:
-        () =>
-        async (root, { notFoundThrows = true, ...where } = {}) => {
-          const found = await store({ domain, service, ...where }).aggregate(
-            root
-          );
-          if (!found && notFoundThrows)
-            throw resourceNotFound.message("This root wasn't found.");
-          return (
-            found &&
-            JSON.parse(
-              JSON.stringify({
-                lastEventNumber: found.headers.lastEventNumber,
-                state: found.state,
-                root: found.headers.root,
-                service: found.headers.service,
-                network: found.headers.network,
-                groups: found.groups,
-              })
-            )
-          );
-        },
+      aggregateFn: aggregateFnOf({ domain, service }),
       commandFn:
         ({ path, idempotency, context, claims, txId, callerHmac }) =>
         ({
@@ -454,7 +495,7 @@ export default async ({
               )
             )
           ),
-      readFactFn: () => async () => undefined,
+      readFactFn,
       streamFactFn: () => async () => undefined,
       countFn: () => async () => undefined,
     };

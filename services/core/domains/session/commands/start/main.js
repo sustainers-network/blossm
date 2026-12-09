@@ -4,7 +4,28 @@ const NINETY_DAYS = 90 * MILLISECONDS_IN_DAY;
 
 import deps from "./deps.js";
 
-export default async ({ payload, context = {} }) => {
+export default async ({ payload, context = {}, readFactFn }) => {
+  // A session for another network is started by that network's node: by its
+  // connection, whose token names the key that opened it, or by a session
+  // that was itself started this way, whose token names that key as its
+  // `origin`. This route asks for no token, so none of a strict route's
+  // checks have run: the key is checked here, on every such start, with
+  // nothing remembered. `key.valid` owns what a good key is and answers only
+  // that. A token for another network that names neither is checked the
+  // same, and has no key to be good. One answer for every start refused.
+  const inherits = context.network && context.network != process.env.NETWORK;
+  const key = "key" in context ? context.key : context.origin;
+  if ("key" in context || inherits) {
+    const read = await readFactFn({
+      name: "valid",
+      domain: "key",
+      service: "system",
+      context: { key },
+    });
+    if (read?.body?.valid !== true)
+      throw deps.invalidCredentialsError.message("This key isn't valid.");
+  }
+
   // Create the root for this session.
   const root = deps.uuid();
   
@@ -20,6 +41,11 @@ export default async ({ payload, context = {} }) => {
     },
     // The device will be attached to the context.
     device: payload.device,
+    // The key another network's session comes from: its root and nothing
+    // else. Every token signed for this session carries it on, and a start
+    // from one of them checks it again. Not called `key`, which would make
+    // a person's token read as a node's.
+    ...(inherits && { origin: { root: key.root } }),
   };
 
   // Create a long-lived token that'll last 90 days.
@@ -32,9 +58,7 @@ export default async ({ payload, context = {} }) => {
       audience: [
         // The network of this service.
         process.env.NETWORK,
-        ...(context.network && context.network != process.env.NETWORK
-          ? [context.network]
-          : []),
+        ...(inherits ? [context.network] : []),
       ],
       expiresIn: NINETY_DAYS,
     },

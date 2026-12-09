@@ -16,12 +16,29 @@ import enabling from "../../services/core/domains/account/commands/enable-email-
 import owing from "../../services/core/domains/challenge/commands/issue-factor/deps.js";
 import beginning from "../../services/core/domains/account/commands/begin-authenticator/deps.js";
 import verifying from "../../services/core/domains/account/commands/verify-authenticator/deps.js";
+import starting from "../../services/core/domains/session/commands/start/deps.js";
+import opening from "../../services/system/domains/connection/commands/open/deps.js";
 
 // `session.access` is run for real, so that it refuses what it would refuse.
 // Signing needs a key: the token it makes here is a fixed text.
 Object.assign(access, {
   signer: async () => ({}),
   createJwt: async () => "some-signed-token",
+});
+
+// `session.start` and `connection.open` are run for real as well. A
+// connection's token here is the context `connection.open` signed.
+const connections = [];
+Object.assign(starting, {
+  signer: async () => ({}),
+  createJwt: async () => "some-session-token",
+});
+Object.assign(opening, {
+  signer: async () => ({}),
+  createJwt: async ({ payload }) => {
+    connections.push(payload.context);
+    return "some-connection-token";
+  },
 });
 
 // The commands that read an address are run for real too. Each needs a key
@@ -89,7 +106,10 @@ const start = async () => {
       `${system}/node/commands/verify`,
       `${system}/key/commands/create`,
       `${system}/key/commands/revoke`,
+      `${system}/connection/commands/open`,
+      `${core}/session/commands/start`,
     ],
+    facts: [`${system}/key/facts/state`, `${system}/key/facts/valid`],
   });
   await r.store("core.session").seed([{ root: session.root, action: "start" }]);
   return r;
@@ -1635,6 +1655,132 @@ test("key.create, then key.revoke twice: the key's place in the scene's group is
     2
   );
   noGroupRoleDeltas(r);
+});
+
+// Nothing overlaps here: one key's life, with every command and both key
+// facts run for real. A gateway is not: the context it makes of a key's root
+// and secret is written out below, as `@blossm/key-claims` builds it.
+test("session.start: a connection and the sessions that come from it start sessions for its network until its key is revoked", async () => {
+  const r = await start();
+  await verifiedNode(r);
+  const created = await r.request("create.key.system", {
+    payload: { name: "some-name", roles: ["some-role"] },
+    context: inNode,
+    claims,
+  });
+  await r.settled();
+  const [{ payload: key }] = r.store("system.key").events();
+
+  const opened = await r.request("open.connection.system", {
+    context: {
+      network: key.network,
+      key: { root: created.body.root, service: "core", network },
+      principal: key.principal,
+      scene: key.scene,
+      node,
+    },
+    claims,
+  });
+  assert.equal(opened.statusCode, 200);
+  const connection = connections.at(-1);
+  assert.equal(connection.key.root, created.body.root);
+  assert.ok(connection.connection.root);
+
+  const begin = (context) =>
+    r.request("start.session.core", {
+      payload: { device: { type: "desktop", platform: "browser", agent: "some-agent" } },
+      context,
+    });
+  const sessions = () =>
+    actions(r, "core.session").filter((action) => action == "start").length;
+  const before = sessions();
+
+  // The connection starts a session for the node's network.
+  const started = await begin(connection);
+  assert.equal(started.statusCode, 202);
+  assert.equal(started.body.context.network, "some.node-network");
+  assert.deepEqual(started.body._tokens, [
+    { network: "some.node-network", type: "access", value: "some-session-token" },
+  ]);
+  assert.equal(sessions(), before + 1);
+
+  // The session's token names the key's root as its origin and nothing else
+  // of the key or the connection, and starts another session for the network.
+  const derived = started.body.context;
+  assert.deepEqual(Object.keys(derived).sort(), ["device", "network", "origin", "session"]);
+  assert.deepEqual(derived.origin, { root: created.body.root });
+  const again = await begin(derived);
+  assert.equal(again.statusCode, 202);
+  assert.deepEqual(again.body.context.origin, derived.origin);
+  // The origin stays through a sign-in: `session.access` signs the context
+  // it is sent, here the session's with a principal of its own.
+  const founder = { root: "some-founder-root", service: "core", network };
+  await r.request("upgrade.session.core", {
+    payload: { principal: founder },
+    context: derived,
+    claims,
+  });
+  const signedIn = await r.request("access.session.core", {
+    context: { ...derived, principal: founder },
+    claims,
+  });
+  assert.equal(signedIn.statusCode, 200);
+  assert.deepEqual(signedIn.body.context.origin, derived.origin);
+  assert.equal((await begin(signedIn.body.context)).statusCode, 202);
+  // A token for the node's network that names no key lends nothing.
+  const unbound = await begin({ network: "some.node-network", session: derived.session });
+  assert.equal(unbound.statusCode, 401);
+  assert.equal(sessions(), before + 3);
+
+  // A key that was never made starts nothing, whatever else the context holds.
+  const unknown = await begin({
+    ...connection,
+    key: { ...connection.key, root: "some-other-key-root" },
+  });
+  assert.equal(unknown.statusCode, 401);
+  // Nor does a key with no root.
+  assert.equal((await begin({ ...connection, key: {} })).statusCode, 401);
+  assert.equal(
+    (await begin({ ...derived, origin: { root: "some-other-key-root" } })).statusCode,
+    401
+  );
+  assert.equal(sessions(), before + 3);
+
+  const revoked = await r.request("revoke.key.system", {
+    root: created.body.root,
+    context: inNode,
+    claims,
+  });
+  assert.equal(revoked.statusCode, 202);
+
+  // The same connection, at once: refused as the unknown key was, and no
+  // session is written.
+  const refused = await begin(connection);
+  assert.equal(refused.statusCode, 401);
+  assert.deepEqual(refused.error.toJSON(), {
+    statusCode: 401,
+    code: "InvalidCredentials",
+    message: "This key isn't valid.",
+    info: {},
+  });
+  assert.deepEqual(unknown.error.toJSON(), refused.error.toJSON());
+  // So are the sessions that came from it, signed in or not, and the token
+  // that names no key.
+  for (const context of [derived, again.body.context, signedIn.body.context])
+    assert.deepEqual((await begin(context)).error.toJSON(), refused.error.toJSON());
+  assert.deepEqual(unbound.error.toJSON(), refused.error.toJSON());
+  assert.equal(sessions(), before + 3);
+
+  // A start with no token, and one from a session on this network, go on as
+  // before, and neither is given an origin.
+  for (const context of [undefined, { network, session }]) {
+    const own = await begin(context);
+    assert.equal(own.statusCode, 202);
+    assert.deepEqual(Object.keys(own.body.context).sort(), ["device", "network", "session"]);
+    assert.equal(own.body.context.network, network);
+  }
+  assert.equal(sessions(), before + 5);
+  await r.settled();
 });
 
 // Emails. A session is saved to one, an account is given one, and a password
