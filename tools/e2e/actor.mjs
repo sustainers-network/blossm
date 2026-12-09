@@ -1,7 +1,7 @@
 // One person or program using a deployed network through its gateways, with
 // the cookies a browser would hold. State is kept between runs so a signed-in
 // actor needs no new emailed code each time.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -134,10 +134,9 @@ export const actor = (name, { network, dir, fetchFn = fetch } = {}) => {
   };
 };
 
-// Where a network's actors are kept. An account belongs to the inbox it was
-// made with, so the actors of each `--email` are kept apart, under a hash of
-// the address and never the address itself. With no address they are kept in
-// the network's own directory.
+// Where a network's actors are kept. The actors of each `--email` are kept
+// apart, under a hash of the address and never the address itself. With no
+// address they are kept in the network's own directory.
 export const stateDir = (network, email, home = os.homedir()) =>
   path.join(
     home,
@@ -148,21 +147,32 @@ export const stateDir = (network, email, home = os.homedir()) =>
       : [])
   );
 
-// A fresh start. An account keeps its password for good, so the actor keeps
-// it too: without it the account could never be signed in to again.
-export const forget = (dir) => {
-  if (!fs.existsSync(dir)) return;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    // A directory holds the actors of an address, which are not this run's.
-    if (!entry.isFile()) continue;
-    const file = path.join(dir, entry.name);
-    const { password } = JSON.parse(fs.readFileSync(file, "utf8")).notes || {};
-    if (password)
-      fs.writeFileSync(
-        file,
-        JSON.stringify({ cookies: {}, notes: { password } }),
-        { mode: 0o600 }
-      );
-    else fs.rmSync(file);
-  }
+// A run's tag is part of every address it signs in with, so a new run's
+// people are ones the network has never seen. It is kept beside the actors.
+// A new run forgets the actors of the one before and takes a new tag. A
+// resumed run keeps both, and is a new run when there is none to resume.
+export const begin = (dir, { resume } = {}) => {
+  const file = path.join(dir, ".run");
+  if (resume && fs.existsSync(file)) return fs.readFileSync(file, "utf8");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // A directory holds the actors of an address, which are not this run's.
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true }))
+    if (entry.isFile()) fs.rmSync(path.join(dir, entry.name));
+  const tag = randomBytes(3).toString("hex");
+  fs.writeFileSync(file, tag, { mode: 0o600 });
+  return tag;
 };
+
+// The address an actor signs in with: the given one, plus-addressed, so
+// every actor's code arrives in the one inbox.
+export const address = (email, tag, name) => {
+  const [local, domain] = email.split("@");
+  return `${local}+e2e-${tag}-${name}@${domain}`;
+};
+
+// What a step that cannot go on yet says. What it waits for comes from
+// outside the run, so the run that made it is the one to go on with. An
+// address is the exception: its actors are kept apart, so there is no run
+// of theirs to go on with.
+export const needs = (what, { resume = true } = {}) =>
+  `needs ${what}${resume ? ". Then run again with --resume" : ""}`;

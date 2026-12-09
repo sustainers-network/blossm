@@ -1,6 +1,9 @@
 // Plays a deployed network as several people would, through its gateways.
 // Usage: node tools/e2e/run.mjs [scenario ...] [--network <domain>]
-//          [--email <address>] [--node-network <domain>] [--fresh]
+//          [--email <address>] [--node-network <domain>] [--resume]
+//
+// A run makes its own people: none is known to the network from a run
+// before. --resume goes on with the last run's instead.
 //
 // Every step makes real requests and is marked passed or failed. A step that
 // cannot run yet (no emailed code given, a DNS record not published) says
@@ -8,7 +11,7 @@
 import readline from "node:readline/promises";
 import fs from "node:fs";
 
-import { actor, forget, stateDir } from "./actor.mjs";
+import { actor, address, begin, needs, stateDir } from "./actor.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -18,12 +21,17 @@ const flag = (name, fallback) => {
 const network = flag("network", "development.blossm.network");
 const email = flag("email", process.env.E2E_EMAIL);
 const nodeNetwork = flag("node-network", process.env.E2E_NODE_NETWORK);
-const fresh = args.includes("--fresh") && args.splice(args.indexOf("--fresh"), 1);
+const resume = args.includes("--resume") && args.splice(args.indexOf("--resume"), 1);
 
 const dir = stateDir(network, email);
-if (fresh) forget(dir);
+const tag = begin(dir, { resume });
 
-export class Waiting extends Error {}
+export class Waiting extends Error {
+  constructor(what, options) {
+    super(what);
+    this.options = options;
+  }
+}
 
 // Colour and the in-place progress line only when a person is watching.
 const tty = process.stdout.isTTY;
@@ -35,20 +43,19 @@ const marks = {
 };
 
 // Which directory an address's actors are in can't be read from its name.
-console.log(paint(2, `Actors kept in ${dir}`));
+console.log(paint(2, `Run ${tag}. Actors kept in ${dir}`));
 
 const results = [];
 const world = {
   network,
   nodeNetwork,
   actor: (name) => actor(name, { network, dir }),
-  // The address an actor signs in with: the given one, plus-addressed, so
-  // every actor's code arrives in the one inbox.
   emailFor: (name) => {
     if (!email)
-      throw new Waiting("an address to sign in with: pass --email <address>");
-    const [local, domain] = email.split("@");
-    return `${local}+e2e-${name}@${domain}`;
+      throw new Waiting("an address to sign in with: pass --email <address>", {
+        resume: false,
+      });
+    return address(email, tag, name);
   },
   ask: async (question) => {
     if (!process.stdin.isTTY)
@@ -121,7 +128,7 @@ for (const name of chosen) {
       results.push([kind, name, label, error.message]);
       done(`  ${marks[kind]}  ${label}`);
       console.log(
-        paint(waiting ? 33 : 31, `       ${waiting ? "needs " : ""}${error.message}`)
+        paint(waiting ? 33 : 31, `       ${waiting ? needs(error.message, error.options) : error.message}`)
       );
       // What follows in a scenario builds on this step.
       if (waiting) blocked = error.message;
