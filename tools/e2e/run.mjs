@@ -21,10 +21,18 @@ const flag = (name, fallback) => {
 const network = flag("network", "development.blossm.network");
 const email = flag("email", process.env.E2E_EMAIL);
 const nodeNetwork = flag("node-network", process.env.E2E_NODE_NETWORK);
-const resume = args.includes("--resume") && args.splice(args.indexOf("--resume"), 1);
+const resume =
+  args.includes("--resume") && args.splice(args.indexOf("--resume"), 1);
 
 const dir = stateDir(network, email);
 const tag = begin(dir, { resume });
+
+// What a failed step prints of an answer. An answer may carry a secret or a
+// token that is given once: it is never printed.
+export const shown = (body) =>
+  JSON.stringify(body, (key, value) =>
+    /secret|token/i.test(key) ? "(not shown)" : value,
+  ).slice(0, 300);
 
 export class Waiting extends Error {
   constructor(what, options) {
@@ -75,9 +83,7 @@ const world = {
   expect: ({ status, body }, ...statuses) => {
     if (!statuses.includes(status))
       throw new Error(
-        `expected ${statuses.join(" or ")}, got ${status}: ${JSON.stringify(
-          body
-        ).slice(0, 300)}`
+        `expected ${statuses.join(" or ")}, got ${status}: ${shown(body)}`,
       );
     return body;
   },
@@ -128,7 +134,10 @@ for (const name of chosen) {
       results.push([kind, name, label, error.message]);
       done(`  ${marks[kind]}  ${label}`);
       console.log(
-        paint(waiting ? 33 : 31, `       ${waiting ? needs(error.message, error.options) : error.message}`)
+        paint(
+          waiting ? 33 : 31,
+          `       ${waiting ? needs(error.message, error.options) : error.message}`,
+        ),
       );
       // What follows in a scenario builds on this step.
       if (waiting) blocked = error.message;
@@ -146,6 +155,6 @@ console.log(
     count("skip") && `${count("skip")} not run yet`,
   ]
     .filter(Boolean)
-    .join(", ")}`
+    .join(", ")}`,
 );
 process.exit(count("FAIL") ? 1 : 0);
