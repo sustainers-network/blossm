@@ -501,24 +501,26 @@ const grouped = async (r) => {
     }))
   );
 };
-const add = (r, by, name, roles) =>
+const add = (r, by, name, roles, idempotency) =>
   r.request("add-principals.group.core", {
     root: group,
     payload: { principals: [{ ...person(name), roles }] },
     context: as(by),
+    idempotency,
   });
-const remove = (r, by, name, roles) =>
+const remove = (r, by, name, roles, idempotency) =>
   r.request("remove-principals.group.core", {
     root: group,
     payload: { principals: [{ ...person(name), ...(roles && { roles }) }] },
     context: as(by),
+    idempotency,
   });
 // Who the group lists as admins, and who holds the admin role in it.
 const listed = async (r) =>
   [...((await r.store("core.group").aggregate(group)).state.admins || [])].sort();
 const holding = async (r) => {
   const holders = [];
-  for (const name of ["a", "b", "c"]) {
+  for (const name of ["a", "b", "c", "d"]) {
     const found = await r.store("core.principal").aggregate(person(name).root);
     if (
       (found?.state.roles || []).some(
@@ -641,7 +643,9 @@ race("every change to one person in a group, crossed with another and with its r
   ]);
 });
 
-race("promotions, demotions, removals and additions of one person, three at a time and picked by the seed, with their queued roles delivered late and out of order: the group's list of admins and the roles agree once everything is delivered", async (random) => {
+// `some` says which of the writes that wait the queue delivers between
+// rounds, and in what order.
+const crossing = (some) => async (random) => {
   const r = await start();
   await grouped(r);
   r.holdQueued();
@@ -663,7 +667,7 @@ race("promotions, demotions, removals and additions of one person, three at a ti
     const replies = await Promise.all([pick()(), pick()(), pick()()]);
     seen.push(...reasons(replies));
     // Now and then the queue catches up, in an order of its own.
-    if (random() < 0.5) deliveries += await r.deliverQueued(shuffled(random));
+    if (random() < 0.5) deliveries += await r.deliverQueued(some(random));
   }
   deliveries += await r.deliverQueued(shuffled(random));
   await settled(r);
@@ -682,8 +686,35 @@ race("promotions, demotions, removals and additions of one person, three at a ti
       .length,
     1 + written
   );
-  assert.deepEqual(await holding(r), await listed(r));
-});
+  // Told apart: a role held off the list is more than the list says, and a
+  // place on the list with no role is less.
+  const [holders, list] = [await holding(r), await listed(r)];
+  assert.deepEqual(
+    holders.filter((root) => !list.includes(root)),
+    [],
+    "MORE: the admin role is held off the list"
+  );
+  assert.deepEqual(
+    list.filter((root) => !holders.includes(root)),
+    [],
+    "LESS: on the list without the admin role"
+  );
+};
+
+race("promotions, demotions, removals and additions of one person, three at a time and picked by the seed, with their queued roles delivered late and out of order: the group's list of admins and the roles agree once everything is delivered", crossing(shuffled));
+
+// The queue above delivers everything that waits each time it catches up.
+// This one delivers only some of it, so that one of two roles queued for
+// the same change can be written long before the other. At the gate's
+// seeds the list and the roles agree. Of seeds 1 to 500 it leaves the role
+// held off the list at 28, first at seed 34, and someone on the list
+// without it at 42, first at seed 12: the todos below are those orderings.
+race(
+  "the same, with only some of the queued roles delivered each time the queue catches up",
+  crossing((random) => (writes) =>
+    shuffled(random)(writes).slice(0, Math.ceil(random() * writes.length))
+  )
+);
 
 // Red since it was written, and kept as a todo so that it reports without
 // failing the gate: see services/core/RISKS.md, Principal. The race above
@@ -711,5 +742,225 @@ test(
     await settled(r);
 
     assert.deepEqual(await holding(r), await listed(r));
+  }
+);
+
+// Whether crossed or repeated changes can leave someone with more than the
+// group's list of admins says: a role in the group after they were put out
+// or demoted. Each probe holds the queue and delivers it in the order named.
+const probe = async () => {
+  const r = await start();
+  await grouped(r);
+  r.holdQueued();
+  return r;
+};
+const ok = async (reply, status = 202) => assert.equal((await reply).statusCode, status);
+const first = ([write]) => [write];
+const reversed = (writes) => [...writes].reverse();
+
+
+// The four orderings that are reachable, each a todo: see
+// services/core/RISKS.md, Principal. `states` makes each one, for the tests
+// after them that an admin can always take the role away again.
+const refused = "This group isn't accessible.";
+const states = {
+  // A promotion sent again before its role is written queues the role a
+  // second time. One is delivered, the person is put out or demoted and
+  // that is delivered, and the second role lands last.
+  "a promotion repeated before its role is written, then the person is put out, and the second role is delivered last":
+    async (r, by = "b") => {
+      await ok(add(r, "a", "c", ["GroupAdmin"]));
+      await ok(add(r, by, "c", ["GroupAdmin"]));
+      assert.equal(await r.deliverQueued(first), 1);
+      await ok(remove(r, "b", "c"));
+      assert.equal(await r.deliverQueued(reversed), 2);
+      return [];
+    },
+  "a promotion repeated before its role is written, then the person is demoted, and the second role is delivered last":
+    async (r, by = "b") => {
+      await ok(add(r, "a", "c", ["GroupAdmin"]));
+      await ok(add(r, by, "c", ["GroupAdmin"]));
+      assert.equal(await r.deliverQueued(first), 1);
+      await ok(remove(r, "b", "c", ["GroupAdmin"]));
+      assert.equal(await r.deliverQueued(reversed), 2);
+      return ["GroupMember"];
+    },
+  // The same of someone added as a member twice.
+  "someone added as a member twice before the role is written, then put out, and the second role is delivered last":
+    async (r, by = "b") => {
+      await ok(add(r, "a", "d", ["GroupMember"]));
+      await ok(add(r, by, "d", ["GroupMember"]));
+      assert.equal(await r.deliverQueued(first), 1);
+      await ok(remove(r, "b", "d"));
+      assert.equal(await r.deliverQueued(reversed), 2);
+      return [];
+    },
+  // A removal sent while an addition's role is on its way finds nobody to
+  // remove and is answered 204, and the person joins afterwards.
+  "someone is added as a member, and an admin puts them out before the role is written":
+    async (r) => {
+      await ok(add(r, "a", "d", ["GroupMember"]));
+      await ok(remove(r, "b", "d"), 204);
+      assert.equal(await r.deliverQueued(), 1);
+      return [];
+    },
+};
+const whose = (name) => (name.startsWith("a promotion") ? "c" : "d");
+
+for (const [name, make] of Object.entries(states)) {
+  test(
+    `${name}: they hold what the last change left them`,
+    { todo: "a role queued by an earlier change is delivered after a later one took it away" },
+    async () => {
+      const r = await probe();
+      const left = await make(r);
+      await settled(r);
+      assert.deepEqual(await rolesOf(r, whose(name)), left);
+    }
+  );
+  // Sent again by the same admin it is the same.
+  if (name.includes("twice") || name.startsWith("a promotion"))
+    test(
+      `${name}, repeated by the same admin: they hold what the last change left them`,
+      { todo: "a role queued by an earlier change is delivered after a later one took it away" },
+      async () => {
+        const r = await probe();
+        const left = await make(r, "a");
+        await settled(r);
+        assert.deepEqual(await rolesOf(r, whose(name)), left);
+      }
+    );
+  // No role is out of an admin's reach: putting them out again takes it.
+  test(`${name}: an admin then puts them out, and they hold nothing`, async () => {
+    const r = await probe();
+    await make(r);
+    await ok(remove(r, "a", whose(name)));
+    assert.equal(await r.deliverQueued(), 1);
+    await settled(r);
+    assert.deepEqual(await rolesOf(r, whose(name)), []);
+    assert.deepEqual(await holding(r), await listed(r));
+  });
+}
+
+test("a promotion repeated with the same idempotency value queues its role once: put out afterwards, the person holds nothing", async () => {
+  const r = await probe();
+  await ok(add(r, "a", "c", ["GroupAdmin"], "some-idempotency"));
+  await ok(add(r, "a", "c", ["GroupAdmin"], "some-idempotency"));
+  assert.equal(await r.deliverQueued(first), 1);
+  await ok(remove(r, "b", "c"));
+  // The second role is the first one's event again, and the store keeps one.
+  assert.equal(await r.deliverQueued(reversed), 2);
+  await settled(r);
+  assert.deepEqual(await rolesOf(r, "c"), []);
+  assert.deepEqual(await holding(r), await listed(r));
+});
+
+test("while a promotion's role is on its way nobody takes it away, and while a demotion's is nobody promotes: either admin is told to wait", async () => {
+  const r = await probe();
+  await ok(add(r, "a", "c", ["GroupAdmin"]));
+  for (const by of ["a", "b"])
+    for (const roles of [undefined, ["GroupAdmin"]])
+      assert.deepEqual(reasons([await remove(r, by, "c", roles)]), [waiting]);
+  assert.equal(await r.deliverQueued(), 1);
+
+  await ok(remove(r, "b", "c", ["GroupAdmin"]));
+  for (const by of ["a", "b"])
+    assert.deepEqual(reasons([await add(r, by, "c", ["GroupAdmin"])]), [waiting]);
+  assert.equal(await r.deliverQueued(), 1);
+  await settled(r);
+  assert.deepEqual(await rolesOf(r, "c"), ["GroupMember"]);
+  assert.deepEqual(await holding(r), await listed(r));
+});
+
+test("a change that is refused queues nothing: one that loses its number, one told to wait, and one from someone who is no admin leave nobody a role", async () => {
+  const r = await probe();
+  // Two promotions of two people read the list before either writes it.
+  const groups = r.store("core.group");
+  groups.before.transaction = rendezvous(2);
+  const crossed = await Promise.all([
+    add(r, "a", "c", ["GroupAdmin"]),
+    add(r, "b", "d", ["GroupAdmin"]),
+  ]);
+  delete groups.before.transaction;
+  assert.deepEqual(statuses(crossed).sort(), [202, 412]);
+  const [won, lost] = crossed[0].statusCode == 202 ? ["c", "d"] : ["d", "c"];
+  // Told to wait, with the winner's role on its way.
+  assert.deepEqual(reasons([await remove(r, "a", won)]), [waiting]);
+  // A member who is no admin, and someone who is in no group.
+  for (const by of [lost, "nobody"])
+    for (const change of [
+      () => add(r, by, "d", ["GroupAdmin"]),
+      () => add(r, by, "d", ["GroupMember"]),
+      () => remove(r, by, "a"),
+    ])
+      assert.deepEqual(reasons([await change()]), [refused]);
+
+  // Only the winner's role was queued.
+  assert.equal(await r.deliverQueued(), 1);
+  await settled(r);
+  assert.deepEqual(await rolesOf(r, won), ["GroupAdmin", "GroupMember"]);
+  assert.deepEqual(await rolesOf(r, lost), lost == "c" ? ["GroupMember"] : []);
+  assert.deepEqual(await rolesOf(r, "nobody"), []);
+  assert.deepEqual(await holding(r), await listed(r));
+});
+
+test("a group keeps an admin who can act: two admins who remove each other at one moment, a sole admin put out by the one they promoted, and an admin who tries to leave", async () => {
+  const r = await probe();
+  const groups = r.store("core.group");
+  groups.before.transaction = rendezvous(2);
+  const each = await Promise.all([remove(r, "a", "b"), remove(r, "b", "a")]);
+  delete groups.before.transaction;
+  assert.deepEqual(statuses(each).sort(), [202, 412]);
+  const [stays, goes] = each[0].statusCode == 202 ? ["a", "b"] : ["b", "a"];
+  assert.deepEqual(await listed(r), [person(stays).root]);
+  // An admin can't remove or demote themselves.
+  for (const roles of [undefined, ["GroupAdmin"]])
+    assert.equal((await remove(r, stays, stays, roles)).statusCode, 403);
+
+  // Put out, and at once refused, with the role still held until the
+  // queue takes it: the list decides.
+  assert.deepEqual(await rolesOf(r, goes), ["GroupAdmin", "GroupMember"]);
+  for (const change of [
+    () => add(r, goes, "d", ["GroupMember"]),
+    () => add(r, goes, "d", ["GroupAdmin"]),
+    () => remove(r, goes, "c"),
+    () => remove(r, goes, stays),
+  ])
+    assert.deepEqual(reasons([await change()]), [refused]);
+  assert.equal(await r.deliverQueued(), 1);
+
+  // The sole admin promotes someone, who puts them out before their own
+  // role is written: the list has them, so they may, and the group is theirs.
+  await ok(add(r, stays, "c", ["GroupAdmin"]));
+  await ok(remove(r, "c", stays));
+  assert.deepEqual(reasons([await add(r, stays, "d", ["GroupMember"])]), [refused]);
+  assert.equal(await r.deliverQueued(reversed), 2);
+  await settled(r);
+  assert.deepEqual(await listed(r), [person("c").root]);
+  assert.deepEqual(await holding(r), [person("c").root]);
+  assert.deepEqual(await rolesOf(r, stays), []);
+  assert.deepEqual(await rolesOf(r, "d"), []);
+  await ok(add(r, "c", "d", ["GroupMember"]));
+});
+
+// An addition that promotes no one is not numbered, so it does not compete
+// with the removal of the admin who sent it.
+test(
+  "an admin is put out between the read and the write of their own addition of a member: nobody is added",
+  { todo: "group.add-principals does not number an addition that promotes no one, so it is written after its sender is put out" },
+  async () => {
+    const r = await probe();
+    const principals = r.store("core.principal");
+    // Once, after the addition has read the group's list.
+    principals.before.aggregate = async () => {
+      delete principals.before.aggregate;
+      await ok(remove(r, "b", "a"));
+    };
+    const reply = await add(r, "a", "d", ["GroupMember"]);
+    await r.deliverQueued();
+    await settled(r);
+
+    assert.deepEqual(await listed(r), [person("b").root]);
+    assert.deepEqual([reply.statusCode, await rolesOf(r, "d")], [403, []]);
   }
 );
