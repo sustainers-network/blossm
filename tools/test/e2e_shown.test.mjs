@@ -39,6 +39,6 @@ test("no tool test loads the e2e runner", async () => {
   const { readdirSync, readFileSync } = await import("node:fs");
   const here = new URL(".", import.meta.url);
   const loads = /from\s+"[^"]*e2e\/run\.mjs"|import\(\s*"[^"]*e2e\/run\.mjs"/;
-  for (const file of readdirSync(here))
+  for (const file of readdirSync(here).filter((f) => f.endsWith(".mjs")))
     assert.ok(!loads.test(readFileSync(new URL(file, here), "utf8")), file);
 });
