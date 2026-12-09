@@ -24,19 +24,6 @@ const handlers = {
     ...state,
     pickupAttempts: (state.pickupAttempts || 0) + 1,
   }),
-  request: (state, payload) => ({
-    ...state,
-    requests: [...(state.requests || []), payload.requested].slice(-20),
-    requestIds: [...(state.requestIds || []), payload.requestId].slice(-20),
-  }),
-  "release-request": (state, payload) => {
-    const kept = (_, index) => state.requestIds[index] != payload.requestId;
-    return {
-      ...state,
-      requests: state.requests.filter(kept),
-      requestIds: state.requestIds.filter(kept),
-    };
-  },
   // The account store's.
   "register-username": merge,
 };
@@ -88,6 +75,7 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
   const signed = [];
   const finished = [];
   const factors = [];
+  const asked = [];
   const fail = {};
   let pushed;
   let ids = 0;
@@ -188,6 +176,30 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
     // `challenge.issue-factor`. The upgrade's store drops a second send with
     // the same idempotency value, which a step always sends.
     commandFn: (set) => async (command) => {
+      // `challenge.requests`, which owns the caller's count: what it was
+      // asked is kept, in order, and nothing is counted here.
+      if (command.name == "requests") {
+        assert.equal(command.domain, "challenge");
+        const { operation } = command.options;
+        if (fail.step == operation) throw fail.error;
+        // Not part of the order of the work, which is looked at on its own:
+        // kept with how much was compared and written when it was asked.
+        asked.push({
+          ...command.options,
+          compared: deps.compare.callCount,
+          written: events("core.challenge").length,
+        });
+        return operation == "reserve"
+          ? {
+              body: {
+                reservation: {
+                  root: "some-count-root",
+                  requestId: `some-place-${asked.length}`,
+                },
+              },
+            }
+          : { statusCode: 204 };
+      }
       if (command.name == "issue-factor") {
         assert.equal(command.domain, "challenge");
         if (fail.step == "issue-factor") throw fail.error;
@@ -239,9 +251,7 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
       // As the store does when a write waits its turn.
       await Promise.resolve();
       const stored = write(`${service}.${domain}`, eventData);
-      // The counts are not part of the order of the work: a try counted and
-      // a try taken back are looked at on their own.
-      if (!["request", "release-request"].includes(action)) order.push(action);
+      order.push(action);
       // The store publishes a saved proof, and its notice reaches the command
       // while the request is still at work.
       if (push && action == "authenticate")
@@ -309,6 +319,8 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
     signed,
     finished,
     factors,
+    asked,
+    operations: () => asked.map(({ operation }) => operation),
     fail,
     events,
     kept,
@@ -415,14 +427,8 @@ describe("Password sign-in through the command runtime", () => {
         errors.push(error);
 
         assert.equal(deps.compare.callCount, 1);
-        // Counted before it was compared: once for the caller, once in all.
-        assert.deepEqual(
-          f.of("request").map((e) => Object.keys(e.payload)),
-          [
-            ["requested", "requestId"],
-            ["requested", "requestId"],
-          ]
-        );
+        // A place held before it was compared, and counted after.
+        assert.deepEqual(f.operations(), ["reserve", "commit"]);
         assert.deepEqual(f.order, []);
         assert(!f.stored().includes(sent.password));
         assert(!JSON.stringify(error.toJSON()).includes(sent.password));
@@ -487,254 +493,150 @@ describe("Password sign-in through the command runtime", () => {
       assert.equal(f.signed.length, 1);
     });
 
-    it("lets one caller try five wrong passwords for a username in 15 minutes, and compares nothing for the sixth", async () => {
+    it("holds a place on the count of the caller and the username's account before anything is compared", async () => {
       const f = fixture();
-      const wrong = { username, password: "some-wrong-password" };
-      for (let i = 0; i < 5; i++) {
-        const error = await thrownBy(() => f.request(wrong, { callerHmac: caller(7) }));
-        assert.equal(error.toJSON().info.reason, "credentials");
-      }
-      deps.compare.resetHistory();
+
+      await f.request(payload, { callerHmac: caller(7) });
+
+      // eslint-disable-next-line no-unused-vars
+      const { compared, written, ...reserve } = f.asked[0];
+      assert.deepEqual(reserve, {
+        operation: "reserve",
+        kind: "password",
+        identity: accountRoot,
+      });
+      assert.equal(compared, 0);
+    });
+
+    it("compares nothing when no place is given, whichever password was sent", async () => {
+      const f = fixture();
+      f.fail.step = "reserve";
+      f.fail.error = Object.assign(new Error("Too many."), { statusCode: 409 });
       const before = await f.counts();
 
-      // The right password is refused too.
-      const error = await thrownBy(() => f.request(payload, { callerHmac: caller(7) }));
+      assert.equal(await thrownBy(f.request), f.fail.error);
 
-      assert.equal(error.statusCode, 409);
-      assert.deepEqual(error.toJSON().info, { reason: "requests" });
       assert.equal(deps.compare.callCount, 0);
       assert.deepEqual(await f.counts(), before);
-
-      // Another username from that caller, and that username from another
-      // caller, are each still compared.
-      await thrownBy(() =>
-        f.request({ username: "nobody-here", password }, { callerHmac: caller(7) })
-      );
-      const reply = await f.request(payload, { callerHmac: caller(8) });
-      assert.equal(deps.compare.callCount, 2);
-      assert.equal(reply.status, 202);
+      assert.deepEqual(f.asked, []);
     });
 
-    it("counts again once the window has passed", async () => {
-      const f = fixture();
-      for (let i = 0; i < 5; i++)
-        await thrownBy(() => f.request({ username, password: "wrong" }));
-      assert.equal(
-        (await thrownBy(() => f.request())).toJSON().info.reason,
-        "requests"
-      );
-
-      clock.tick(15 * 60 * 1000);
-
-      assert.equal((await f.request()).status, 202);
-    });
-
-    it("counts each caller on its own, and tries with no caller named together", async () => {
-      const f = fixture();
-      const wrong = { username, password: "wrong" };
-      for (const callerHmac of [caller(7), caller(7), caller(7), caller(8), undefined, undefined])
-        await thrownBy(() => f.request(wrong, { callerHmac }));
-
-      const roots = f.of("request").map((e) => e.headers.root);
-      // Counts of three, one and two, and the count of everyone's tries, six.
-      const perRoot = Object.values(Object.groupBy(roots, (root) => root))
-        .map((of) => of.length)
-        .sort();
-      assert.deepEqual(perRoot, [1, 2, 3, 6]);
-    });
-
-    it("counts everyone's tries at a username together and refuses nobody for them", async () => {
-      const f = fixture();
-      for (let i = 0; i < 25; i++) {
-        const error = await thrownBy(() =>
-          f.request({ username, password: "wrong" }, { callerHmac: caller(i) })
-        );
-        assert.equal(error.toJSON().info.reason, "credentials");
-      }
-
-      const roots = f.of("request").map((e) => e.headers.root);
-      const total = roots.filter(
-        (root) => roots.filter((other) => other == root).length == 25
-      );
-      assert.equal(total.length, 25);
-      // The owner still signs in.
-      assert.equal((await f.request(payload, { callerHmac: caller(99) })).status, 202);
-    });
-
-    it("counts a try again when another took its number, until it is written or the limit is reached", async () => {
-      const f = fixture();
-      const wrong = { username, password: "wrong" };
-
-      // Six at one moment from one address: each reads no count.
-      const results = await Promise.all(
-        Array.from({ length: 6 }, () => thrownBy(() => f.request(wrong)))
-      );
-
-      const reasons = results.map((error) => error.toJSON().info.reason).sort();
-      assert.deepEqual(reasons, [
-        ...Array(5).fill("credentials"),
-        "requests",
-      ]);
-      assert.equal(deps.compare.callCount, 5);
-    });
-
-    it("compares nothing when the count can't be written", async () => {
-      const f = fixture();
-      f.fail.step = "request";
-      f.fail.error = new Error("the store was not reached");
-
-      assert.equal(await thrownBy(f.request), f.fail.error);
-      assert.equal(deps.compare.callCount, 0);
-    });
-  });
-
-  describe("a password found right", () => {
-    // The caller's count as the store holds it: the root is the one a try
-    // was taken back from, or else the first a try was counted on.
-    const count = (f) =>
-      f.options.aggregateFn()(
-        (f.of("release-request")[0] ?? f.of("request")[0]).headers.root
-      );
-    // A session of its own for each sign-in: a session proves one password.
-    const from = (number) => ({
-      ...context,
-      session: { ...session, root: `session-root-${number}` },
-    });
-    const callerHmac = caller(7);
-
-    it("is taken back from the caller's count by its own id, numbered just after its try and before the proof, and left in everyone's", async () => {
-      const f = fixture();
-
-      assert.equal((await f.request(payload, { callerHmac })).status, 202);
-
-      const [mine, everyone] = f.of("request");
-      const [release] = f.of("release-request");
-      assert.equal(f.of("release-request").length, 1);
-      assert.equal(release.headers.root, mine.headers.root);
-      assert.equal(release.headers.number, mine.headers.number + 1);
-      assert.deepEqual(release.payload, { requestId: mine.payload.requestId });
-      assert.notEqual(everyone.headers.root, mine.headers.root);
-      const written = f.events("core.challenge");
-      assert(written.indexOf(release) < written.indexOf(f.proof()));
-      assert.deepEqual((await count(f)).state, { requests: [], requestIds: [] });
-      assert.equal(
-        (await f.options.aggregateFn()(everyone.headers.root)).state.requests
-          .length,
-        1
-      );
-    });
-
-    it("signs in six times in a row from one address, each from a session of its own", async () => {
-      const f = fixture();
-
-      for (let number = 1; number <= 6; number++)
-        assert.equal(
-          (await f.request(payload, { callerHmac, from: from(number) })).status,
-          202
-        );
-
-      assert.equal(f.signed.length, 6);
-      assert.equal(f.of("release-request").length, 6);
-      assert.deepEqual((await count(f)).state.requests, []);
-    });
-
-    it("does not take a wrong try back: five wrong ones are refused a sixth however many right ones come between", async () => {
-      const f = fixture();
-      const wrong = { username, password: "some-wrong-password" };
-
-      for (let number = 1; number <= 5; number++) {
-        const error = await thrownBy(() => f.request(wrong, { callerHmac }));
-        assert.equal(error.toJSON().info.reason, "credentials");
-        if (number < 5)
-          assert.equal(
-            (await f.request(payload, { callerHmac, from: from(number) })).status,
-            202
-          );
-      }
-
-      assert.equal((await count(f)).state.requests.length, 5);
-      deps.compare.resetHistory();
-      const error = await thrownBy(() =>
-        f.request(payload, { callerHmac, from: from(5) })
-      );
-      assert.deepEqual(error.toJSON().info, { reason: "requests" });
-      assert.equal(deps.compare.callCount, 0);
-    });
-
-    it("takes back nothing for a wrong password, an unknown username or a password over 72 bytes", async () => {
+    it("counts its place before it answers a wrong password, an unknown username or a password over 72 bytes", async () => {
       const long = "a".repeat(72);
       deps.compare = fake(
         async (sent, stored) => stored == "hashed-password" && sent.startsWith(long)
       );
-      const f = fixture();
 
       for (const sent of [
         { username, password: "some-wrong-password" },
         { username: "nobody-here", password },
         { username, password: long + "b" },
-      ])
+      ]) {
+        const f = fixture();
         assert.equal(
-          (await thrownBy(() => f.request(sent, { callerHmac }))).toJSON().info.reason,
+          (await thrownBy(() => f.request(sent))).toJSON().info.reason,
           "credentials"
         );
+        assert.deepEqual(f.operations(), ["reserve", "commit"]);
+        assert.deepEqual(f.asked[1].reservation, {
+          root: "some-count-root",
+          requestId: "some-place-1",
+        });
+      }
+    });
 
-      assert.deepEqual(f.of("release-request"), []);
+    it("answers nothing about the password when its place cannot be counted, and gives no place back", async () => {
+      const f = fixture();
+      f.fail.step = "commit";
+      f.fail.error = new Error("the count was not reached");
+
+      const error = await thrownBy(() =>
+        f.request({ username, password: "some-wrong-password" })
+      );
+
+      assert.equal(error, f.fail.error);
+      assert.deepEqual(f.operations(), ["reserve"]);
+    });
+  });
+
+  describe("a password found right", () => {
+    it("gives its place back before anything is written or answered", async () => {
+      const f = fixture();
+
+      assert.equal((await f.request()).status, 202);
+
+      assert.deepEqual(f.operations(), ["reserve", "release"]);
+      assert.equal(f.asked[1].written, 0);
+      assert.deepEqual(f.asked[1].reservation, {
+        root: "some-count-root",
+        requestId: "some-place-1",
+      });
+      assert.equal(f.asked[1].compared, 1);
     });
 
     for (const [name, error] of [
       ["its number is taken", stale()],
       [
-        "the store does not answer",
+        "the count does not answer",
         Object.assign(new Error("Unavailable."), { statusCode: 503 }),
       ],
     ])
-      it(`signs in all the same when ${name} as the try is taken back, and the try stays counted`, async () => {
+      it(`signs nobody in when ${name} as its place is given back`, async () => {
         const f = fixture();
-        f.fail.step = "release-request";
+        f.fail.step = "release";
         f.fail.error = error;
 
-        const reply = await f.request(payload, { callerHmac });
+        assert.equal(await thrownBy(f.request), error);
 
-        assert.equal(reply.status, 202);
-        assert.equal(f.signed.length, 1);
-        assert.deepEqual(f.of("release-request"), []);
-        assert.equal((await count(f)).state.requests.length, 1);
+        assert.deepEqual(f.operations(), ["reserve"]);
+        assert.deepEqual(f.order, []);
+        assert.deepEqual(f.signed, []);
+        assert.equal(f.proof(), undefined);
       });
 
-    it("is taken back again when it is found right on a pickup, and never by a notice's run", async () => {
+    it("gives its place back again when it is found right on a pickup, and never on a notice's run", async () => {
       const f = fixture();
-      await f.request(payload, { callerHmac });
+      await f.request();
 
       await f.runEvent({ rule, event: f.proof() });
-      assert.equal(f.of("release-request").length, 1);
+      assert.equal(f.asked.length, 2);
 
-      assert.equal((await f.request(payload, { callerHmac })).status, 202);
+      assert.equal((await f.request()).status, 202);
       assert.equal(f.of("pickup").length, 1);
-      assert.equal(f.of("release-request").length, 2);
-      assert.deepEqual((await count(f)).state.requests, []);
+      assert.deepEqual(f.operations(), ["reserve", "release", "reserve", "release"]);
     });
 
-    it("is taken back when a second proof is still owed", async () => {
+    it("gives its place back when a second proof is still owed", async () => {
       const f = fixture({ factor: "email" });
 
-      const reply = await f.request(payload, { callerHmac });
+      const reply = await f.request();
 
       assert.equal(reply.status, 202);
       assert.deepEqual(f.signed, []);
-      assert.equal(f.of("release-request").length, 1);
-      assert.deepEqual((await count(f)).state.requests, []);
+      assert.deepEqual(f.operations(), ["reserve", "release"]);
     });
 
-    it("keeps a count's write to a time and an id, and a take-back to an id", async () => {
+    it("gives its place back when it fails before the password is compared", async () => {
       const f = fixture();
-      await f.request(payload, { callerHmac });
+      await f.request();
+      // The pickup's number is taken, so nothing is compared.
+      f.fail.step = "pickup";
+      f.fail.error = stale();
+      deps.compare.resetHistory();
 
-      for (const { payload: counted } of f.of("request"))
-        assert.deepEqual(Object.keys(counted), ["requested", "requestId"]);
-      for (const { payload: released } of f.of("release-request"))
-        assert.deepEqual(Object.keys(released), ["requestId"]);
+      assert.equal(await thrownBy(f.request), f.fail.error);
+
+      assert.equal(deps.compare.callCount, 0);
+      assert.deepEqual(f.operations().slice(2), ["reserve", "release"]);
+    });
+
+    it("names no password and no caller in anything it asks of the count or writes", async () => {
+      const f = fixture();
+      await f.request(payload, { callerHmac: caller(7) });
+
+      assert(!JSON.stringify(f.asked).includes(password));
       assert(!f.stored().includes(password));
-      assert(!f.stored().includes(callerHmac));
+      assert(!f.stored().includes(caller(7)));
     });
   });
 
@@ -815,10 +717,10 @@ describe("Password sign-in through the command runtime", () => {
       assert.equal(reply.status, 202);
       assert.deepEqual(reply.body.receipt, { account });
       assert.equal(reply.body._tokens[0].value, "signed-token-2");
-      // The pickup, the two counts of the try, and the caller's taken back.
+      // The pickup.
       assert.deepEqual(await f.counts(), {
         ...before,
-        "core.challenge": before["core.challenge"] + 4,
+        "core.challenge": before["core.challenge"] + 1,
       });
       const [pickup] = f.of("pickup");
       assert.deepEqual(Object.keys(pickup.payload), ["attemptId"]);

@@ -124,6 +124,12 @@ testing:
       name: issue-factor
       procedure: command
       service: core
+    # Owns the caller's count: asked for a place on it, and to count it or
+    # give it back.
+    - domain: challenge
+      name: requests
+      procedure: command
+      service: core
     # The real command that owns an authenticator app's codes, called to say
     # whether the code a challenge of that kind is answered with is right.
     - domain: account

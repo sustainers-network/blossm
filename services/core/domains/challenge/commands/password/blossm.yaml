@@ -115,6 +115,12 @@ testing:
       name: issue-factor
       procedure: command
       service: core
+    # Owns the caller's count: asked for a place on it, and to count it or
+    # give it back.
+    - domain: challenge
+      name: requests
+      procedure: command
+      service: core
 
   # Posts the build sends to the running command, in order and against the same
   # stores. `pre` first writes the listed events to their stores. A `pre` value

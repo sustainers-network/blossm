@@ -3,13 +3,6 @@ import deps from "./deps.js";
 
 const rule = "authenticate.challenge.core";
 
-// Wrong passwords one caller can try for one username within the window: a
-// try is counted before its password is compared, and taken back when the
-// password is found right. No more than the request times the store keeps,
-// see the event store's handlers.
-const MAX_ATTEMPTS = 5;
-const ATTEMPT_WINDOW = 15 * 60 * 1000;
-
 // How many times a password that was found right is asked for again, right
 // or wrong, as `challenge.answer` allows for a code.
 const maxPickups = 5;
@@ -38,78 +31,6 @@ const rootFor = (parts) => {
     hex.slice(16, 20),
     hex.slice(20),
   ].join("-");
-};
-
-// Counts this try before any password is compared, and refuses it if the
-// caller's limit is reached. Tries with no caller named share one count.
-//
-// The limit is on the caller together with the username, known or not. The
-// username alone has none: nothing tells its owner from anyone else before
-// the password is compared, so a limit there would let anyone lock the owner
-// out. Everyone's tries at a username are counted together all the same, for
-// whoever watches, and refuse nobody.
-//
-// Each count is an aggregate of its own in the challenge store, on a root
-// worked out from the account's root. The caller's is numbered, and a count
-// that loses its number to another at the same moment is read and checked
-// again, until it is written or the limit is reached. Each lost number is
-// one more counted, so the limit ends the tries. A refused try counts
-// nowhere.
-//
-// Answers where the caller's try was counted, so that it can be taken back
-// if its password is found right.
-const countAttempt = async ({
-  identity,
-  callerHmac,
-  aggregateFn,
-  logEventsFn,
-  generateRootFn,
-}) => {
-  const root = rootFor(["password-attempts", identity, callerHmac ?? ""]);
-  // The id keeps a repeated idempotency key from making two tries look like
-  // one event, which the store would drop without counting. A time and an id
-  // are all a count holds.
-  const tried = () => ({
-    requested: new Date().toISOString(),
-    requestId: generateRootFn(),
-  });
-
-  for (;;) {
-    const mine = tried();
-    const count = await aggregateFn(root, { notFoundThrows: false });
-    const recent = (count?.state.requests || []).filter(
-      (requested) => Date.now() - new Date(requested).getTime() < ATTEMPT_WINDOW
-    );
-    if (recent.length >= MAX_ATTEMPTS)
-      throw deps.invalidArgumentError.message(
-        "Too many passwords have been tried. Try again in a few minutes.",
-        { info: { reason: "requests" } }
-      );
-
-    const number = count ? count.lastEventNumber + 1 : 0;
-    try {
-      await logEventsFn([
-        {
-          root,
-          action: "request",
-          correctNumber: number,
-          payload: mine,
-        },
-        // Everyone's tries together. Not numbered: it refuses nobody, so it
-        // has no slot to compete for, and is written with the caller's count
-        // or not at all. Nothing is taken back from it: it says how many
-        // passwords a username was sent, right ones among them.
-        {
-          root: rootFor(["password-attempts", identity]),
-          action: "request",
-          payload: tried(),
-        },
-      ]);
-      return { root, number, requestId: mine.requestId };
-    } catch (error) {
-      if (error.statusCode != 412) throw error;
-    }
-  }
 };
 
 // One answer for a username nobody has, a wrong password, and a right
@@ -225,9 +146,6 @@ export default async ({
   payload,
   context,
   claims,
-  // The caller's name: a keyed hash of its address that the gateway makes,
-  // when the request came through one. The address itself is not passed on.
-  callerHmac,
   // `events` are any events to write once the password is found right and
   // before the session is given the account: `session.save` works them out,
   // to hand the roles of the session's own principal to the account's.
@@ -248,14 +166,71 @@ export default async ({
   const accountRoot = rootFor(["account.identity", "username", username]);
   const root = rootFor(["password-auth", context.session.root]);
 
-  const counted = await countAttempt({
-    identity: accountRoot,
-    callerHmac,
-    aggregateFn,
-    logEventsFn,
-    generateRootFn,
-  });
+  // What `challenge.requests` is asked about this try's place on the
+  // caller's count for this username.
+  const count = (options) =>
+    commandFn({ domain: "challenge", name: "requests", options });
 
+  // A place is held before any password is compared, and the request is
+  // refused here, uncompared, when the caller's count is full: no more wrong
+  // passwords than the limit are compared for one caller and one username
+  // in the window. Tries with no caller named share one count. The place is
+  // counted when the password is found wrong and given back when it is
+  // found right, so only wrong passwords use the limit up.
+  const {
+    body: { reservation },
+  } = await count({ operation: "reserve", kind: "password", identity: accountRoot });
+
+  // Whether this request's password was compared. One that was not, because
+  // something failed first, gives its place back.
+  let compared = false;
+  try {
+    return await attempt({
+      password,
+      accountRoot,
+      root,
+      settle: async (operation) => {
+        compared = true;
+        await count({ operation, reservation });
+      },
+      context,
+      claims,
+      events,
+      payload,
+      aggregateFn,
+      commandFn,
+      logEventsFn,
+      generateRootFn,
+    });
+  } catch (error) {
+    if (!compared)
+      try {
+        await count({ operation: "release", reservation });
+      } catch {
+        // The place stays held until its time leaves the window. It is
+        // counted as taken meanwhile, and lets no password be compared.
+      }
+    throw error;
+  }
+};
+
+// Compares the password and, when it is right, proves it for the session.
+// `settle` says what becomes of this request's place on the caller's count,
+// once and as soon as the password is compared.
+const attempt = async ({
+  password,
+  accountRoot,
+  root,
+  settle,
+  context,
+  claims,
+  events,
+  payload,
+  aggregateFn,
+  commandFn,
+  logEventsFn,
+  generateRootFn,
+}) => {
   const [account, proof] = await Promise.all([
     aggregateFn(accountRoot, { domain: "account", notFoundThrows: false }),
     aggregateFn(root, { notFoundThrows: false }),
@@ -266,33 +241,18 @@ export default async ({
   // longer password that starts with the right one would compare as right:
   // it is compared all the same, for the time that takes, and is wrong.
   //
-  // A password found right takes its try back from the caller's count, so
-  // that only wrong passwords use the limit up: whoever knows the password
-  // signs in as often as they like. Taken back before anything else is
-  // written, by the id of this request's own try, so no other try is taken
-  // back with it, and numbered just after that try. It is tried once. If the
-  // number is taken, by another try from the same address at the same
-  // moment, or the store does not answer, the try stays counted and the
-  // sign-in goes on all the same.
+  // A password found wrong has its place counted before it is refused. One
+  // found right gives its place back before anything else is written or
+  // answered: whoever knows the password signs in as often as they like. If
+  // either cannot be written the request fails and the place stays held:
+  // nobody is answered while a compared password is neither counted nor
+  // given back.
   const right = async () => {
-    if (
-      !(await deps.compare(password, account?.state.password || dummy)) ||
-      Buffer.byteLength(password) > 72
-    )
-      return false;
-    try {
-      await logEventsFn([
-        {
-          root: counted.root,
-          action: "release-request",
-          correctNumber: counted.number + 1,
-          payload: { requestId: counted.requestId },
-        },
-      ]);
-    } catch {
-      // The try stays counted.
-    }
-    return true;
+    const is =
+      (await deps.compare(password, account?.state.password || dummy)) &&
+      Buffer.byteLength(password) <= 72;
+    await settle(is ? "release" : "commit");
+    return is;
   };
 
   // The challenge for the second proof, when the account asks for one: made

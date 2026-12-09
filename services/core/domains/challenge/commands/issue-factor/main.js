@@ -1,13 +1,6 @@
 
 import deps from "./deps.js";
 
-// Second proofs one caller can be asked for, for one account, within the
-// window, and not answer right: each new second challenge is counted, and
-// taken back by `challenge.answer` when it is answered right. No more than
-// the request times the store keeps, see the event store's handlers.
-const MAX_FLOWS = 5;
-const FLOW_WINDOW = 15 * 60 * 1000;
-
 // Wrong answers a challenge takes before it stops, as `challenge.answer`
 // counts them: a copy, since a command's build holds only its own files.
 const maxFailedAttempts = 5;
@@ -27,60 +20,6 @@ const rootFor = (parts) => {
     hex.slice(16, 20),
     hex.slice(20),
   ].join("-");
-};
-
-// Counts a new second challenge before it is made, and refuses it if the
-// caller's limit for the account is reached. Requests with no caller named
-// share one count.
-//
-// A first proof found right is not counted against whoever sent it, so
-// without this someone who has an account's password, or its mailbox, could
-// start as many second challenges as they liked, with five tries at the
-// second proof on each. Each one made is counted here instead, for the
-// caller together with the account, and stays counted unless it is answered
-// right. Whoever finishes signing in uses up nothing.
-//
-// The count is an aggregate of its own in the challenge store, numbered as
-// `challenge.password` numbers its count: one that loses its number to
-// another at the same moment is read and checked again, until it is written
-// or the limit is reached. A time and an id are all it holds.
-//
-// Answers where it was counted, which is all the challenge keeps of it.
-const countFlow = async ({
-  account,
-  callerHmac,
-  aggregateFn,
-  logEventsFn,
-  generateRootFn,
-}) => {
-  const root = rootFor(["factor-flows", account, callerHmac ?? ""]);
-
-  for (;;) {
-    const count = await aggregateFn(root, { notFoundThrows: false });
-    const recent = (count?.state.requests || []).filter(
-      (requested) => Date.now() - new Date(requested).getTime() < FLOW_WINDOW
-    );
-    if (recent.length >= MAX_FLOWS)
-      throw deps.invalidArgumentError.message(
-        "Too many sign-ins have been started. Try again in a few minutes.",
-        { info: { reason: "requests" } }
-      );
-
-    const requestId = generateRootFn();
-    try {
-      await logEventsFn([
-        {
-          root,
-          action: "request",
-          correctNumber: count ? count.lastEventNumber + 1 : 0,
-          payload: { requested: new Date().toISOString(), requestId },
-        },
-      ]);
-      return { root, requestId };
-    } catch (error) {
-      if (error.statusCode != 412) throw error;
-    }
-  }
 };
 
 // Whether a challenge can no longer sign anyone in: it ended in a refusal,
@@ -106,14 +45,9 @@ const spent = ({ answered, outcome, expires, attempts = 0 }) =>
 // gateway.
 export default async ({
   context,
-  // The caller's name: a keyed hash of its address that the gateway makes,
-  // when the request came through one. The address itself is not passed on.
-  callerHmac,
   options: { proof } = {},
   aggregateFn,
   commandFn,
-  logEventsFn,
-  generateRootFn,
 }) => {
   const first = proof && (await aggregateFn(proof, { notFoundThrows: false }));
   const {
@@ -149,17 +83,33 @@ export default async ({
     );
 
   // A challenge that is not there yet is counted before it is made, for the
-  // account whose second proof it asks for. One that is there is picked up,
-  // and counted no second time.
+  // caller together with the account whose second proof it asks for, by
+  // `challenge.requests`, which refuses it when that count is full. One
+  // that is there is picked up, and counted no second time.
+  //
+  // A first proof found right is not counted against whoever sent it, so
+  // without this someone who has an account's password, or its mailbox,
+  // could start as many second challenges as they liked, with five tries at
+  // the second proof on each. Each one made stays counted unless it is
+  // answered right: whoever finishes signing in uses up nothing.
+  //
+  // It is counted under the challenge's own root. Two requests for one
+  // proof at one moment are counted once, and one sent again after the
+  // challenge could not be made finds its count there and adds none.
   const flow =
     !made &&
-    (await countFlow({
-      account: (factorAccount ?? upgrade.account).root,
-      callerHmac,
-      aggregateFn,
-      logEventsFn,
-      generateRootFn,
-    }));
+    (
+      await commandFn({
+        domain: "challenge",
+        name: "requests",
+        options: {
+          operation: "reserve",
+          kind: "factor",
+          identity: (factorAccount ?? upgrade.account).root,
+          requestId: root,
+        },
+      })
+    ).body.reservation;
 
   // A code is mailed to the address the account has, which is kept encrypted
   // and read here for the one use of handing it to the command that mails.
