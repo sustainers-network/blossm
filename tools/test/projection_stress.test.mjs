@@ -387,6 +387,124 @@ test(
   }
 );
 
+// A replay and the plays of notices, at once. The replay has queued the
+// scene to be played and nothing has delivered it. The scene's registration
+// is played, the scene is deleted and its deletion played. The replay's play
+// is delivered last: it reads the deleted scene and queues a removal, which
+// finds no row and leaves none.
+test("a replay queues a scene, the scene's registration and deletion are played, and the replay's play and write are delivered last: the deleted scene has no row", async () => {
+  const { r, scene, view, notices } = await oneScene({ gone: false });
+  assert.equal((await view.replay()).statusCode, 204);
+  assert.deepEqual(view.tasks(), [{ kind: "play", root: scene }]);
+
+  assert.equal((await view.play(notices[0])).statusCode, 204);
+  assert.equal(view.rows().length, 1);
+  await deleted(r, 0, scene);
+  assert.equal((await view.play(view.notices.pop())).statusCode, 204);
+  assert.deepEqual(view.rows(), []);
+
+  assert.equal((await view.deliver()).statusCode, 204);
+  assert.deepEqual(view.tasks(), [{ kind: "write", root: scene }]);
+  await view.deliver();
+
+  assert.deepEqual(view.rows(), []);
+  await caughtUp(r);
+  await agreed(r);
+});
+
+// The other way round: the replay has read the registered scene and queued
+// its write before anything is played. The registration's notice is played
+// and writes the row first. The replay's write of the same event then lands
+// on it, and the notice comes once more after that. One row, as a clean
+// replay gives, whichever of them the view store took.
+test("a replay's write and a notice's write of the same event land in either order, and the notice comes again: the row is the one a clean replay gives", async () => {
+  for (const replayFirst of [true, false]) {
+    const { r, scene, view, notices } = await oneScene({ gone: false });
+    assert.equal((await view.replay()).statusCode, 204);
+    assert.equal((await view.deliver()).statusCode, 204);
+    assert.deepEqual(view.tasks(), [{ kind: "write", root: scene }]);
+
+    if (replayFirst) await view.deliver();
+    assert.equal((await view.play(notices[0])).statusCode, 204);
+    if (!replayFirst) await view.deliver();
+    assert.equal((await view.play(notices[0])).statusCode, 204);
+
+    assert.equal(view.rows().length, 1);
+    assert.deepEqual(differences(view.rows(), await view.rebuilt()), []);
+    await caughtUp(r);
+    await agreed(r);
+  }
+});
+
+// Two replays at once. The first reads the scene while it is registered and
+// queues its write. The scene is deleted, and no notice of it is played. The
+// second replay reads the deleted scene and queues its removal. Whichever
+// replay's write is delivered last, the scene has no row: the first read an
+// earlier event, and no generation makes up for that.
+test("two replays overlap, one that read a scene before its deletion and one after, and their writes land in either order: the deleted scene has no row", async () => {
+  for (const firstLast of [true, false]) {
+    const { r, scene, view, notices } = await oneScene({ gone: false });
+    assert.equal((await view.play(notices[0])).statusCode, 204);
+    assert.equal(view.rows().length, 1);
+
+    assert.equal((await view.replay()).statusCode, 204);
+    assert.equal((await view.deliver()).statusCode, 204);
+    await deleted(r, 0, scene);
+    view.notices.splice(0);
+    assert.equal((await view.replay()).statusCode, 204);
+    assert.equal((await view.deliver(1)).statusCode, 204);
+    // The first replay's write, then the second's removal.
+    assert.deepEqual(view.tasks(), [
+      { kind: "write", root: scene },
+      { kind: "write", root: scene },
+    ]);
+
+    await view.deliver(firstLast ? 1 : 0);
+    await view.deliver();
+
+    assert.deepEqual(view.rows(), []);
+    await caughtUp(r);
+    await agreed(r);
+  }
+});
+
+// Two replays of the same events, after the view lost its rows: each queues
+// the same root at the same event, and each has its own generation. Their
+// plays and writes are delivered in every order, and the row is back once.
+test("two replays of the same events overlap after the view lost its rows, their tasks delivered in every order: each row is back, as a clean replay gives", async () => {
+  // Of two plays and then two writes, which is delivered first.
+  for (const [play, write] of [
+    [0, 0],
+    [0, 1],
+    [1, 0],
+    [1, 1],
+  ]) {
+    const { r, scene, view, notices } = await oneScene({ gone: false });
+    assert.equal((await view.play(notices[0])).statusCode, 204);
+    view.lose();
+    assert.deepEqual(view.rows(), []);
+    // The notice again does not bring it back: the row took that event.
+    assert.equal((await view.play(notices[0])).statusCode, 204);
+    assert.deepEqual(view.rows(), []);
+
+    assert.equal((await view.replay()).statusCode, 204);
+    assert.equal((await view.replay()).statusCode, 204);
+    assert.deepEqual(view.tasks(), [
+      { kind: "play", root: scene },
+      { kind: "play", root: scene },
+    ]);
+    assert.equal((await view.deliver(play)).statusCode, 204);
+    assert.equal((await view.deliver()).statusCode, 204);
+    await view.deliver(write);
+    await view.deliver();
+
+    assert.equal(view.rows().length, 1);
+    assert.deepEqual(differences(view.rows(), await view.rebuilt()), []);
+    await caughtUp(r);
+    await agreed(r);
+  }
+});
+
 // Sessions start, found scenes, delete some of them and end, while the seed
 // decides when each notice is played, which plays fail and are sent again,
 // which are sent twice, when a replay starts and fails part way, and when
@@ -395,7 +513,7 @@ test(
 //
 // `overlap` says whether two plays of one root may be between their read and
 // their write at once. Pub/Sub and the queue allow it.
-const churn = async (random, { overlap, sessions = 4 }) => {
+const churn = async (random, { overlap, sessions = 4, replays = 2 }) => {
   const r = await start();
   const pick = (list) => list[Math.floor(random() * list.length)];
   const views = names.map((name) => r.view(name));
@@ -433,7 +551,7 @@ const churn = async (random, { overlap, sessions = 4 }) => {
         ({ task }) => overlap || task.kind == "write" || !busy(view, task.root)
       );
 
-  const left = { fail: 4, lost: 4, again: 4, replay: 2 * views.length };
+  const left = { fail: 4, lost: 4, again: 4, replay: replays * views.length };
   const moves = {
     act: {
       when: () => todo.some((steps) => steps.length),
@@ -546,8 +664,8 @@ race("the same with plays of one root overlapping: the sessions view holds what 
 });
 
 // So does the scenes view, where a play that read a scene before its
-// deletion can write after it: the view store takes nothing older than the
-// removal. Before it kept each row's number, seed 71 left a deleted scene
+// deletion can write after it: the view store takes nothing earlier than
+// the removal. Before it kept each row's mark, seed 71 left a deleted scene
 // its row, and eleven of seeds 1 to 500 did (STRESS_SEEDS=500).
 test(
   "the same with plays of one root overlapping: the scenes view holds what a clean replay gives",
@@ -562,6 +680,13 @@ test(
     assert.deepEqual(found, []);
   }
 );
+
+// Six replays of each view in a run, in place of two, so that replays
+// overlap each other as well as the plays of notices: each has its own
+// generation, and their plays and writes are delivered in the seed's order.
+race("the same with plays of one root overlapping and many replays overlapping each other: each view holds what a clean replay gives", async (random) => {
+  await agreed(await churn(random, { overlap: true, replays: 6 }));
+});
 
 // A row says which requests it came from, newest first. A session's row is
 // written when its start is played and never again, so it names the

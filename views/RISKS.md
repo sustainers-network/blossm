@@ -37,29 +37,55 @@ What the views setup leaves open, so nobody has to rediscover it.
   listed, the view stays written and that push is lost, so a client must
   still read again to be sure it is current.
 
-- **A row takes nothing older than it has, from each root by itself.** A
-  play reads its root and then writes or removes the row, and sends with it
-  the number of the root's last event. The view store keeps, for each row,
-  the highest number taken from each root, and keeps it after the row is
-  removed. A write worked out before a deletion and landing after it,
-  from a slow play or from a replay's queue, changes nothing: the deleted
-  scene gets no row back. The same number is taken again, so a replay can
-  write a row again. What this leaves:
-  - A handler has to work a row out from the root's state. One that went by
-    the action it was given, by a fact it read, or by another root replayed
-    into the write would not be put in order by the played root's number.
-    The handlers here go by state, and each row is fed by one root.
-  - What is kept of a row is never taken away. Each view store's
+- **A row takes only a later mark, from each root by itself.** A play reads
+  its root and then writes or removes the row, and sends with it a mark: the
+  number of the root's last event, and a generation, 0 for a play a notice
+  started and the replay's own for a play a replay queued. A replay gets its
+  generation from the view store before it reads any root, one higher each
+  time. The view store keeps, for each row, the greatest mark taken from
+  each root, the number compared before the generation, and keeps it after
+  the row is removed. It takes a write or a removal only when its mark is
+  greater, and refuses one that has no mark. So:
+  - A write worked out before a deletion and landing after it, from a slow
+    play or from a replay's queue, changes nothing: the deleted scene gets
+    no row back.
+  - A notice that comes twice writes once.
+  - A replay writes over what the same events wrote, and of two replays the
+    later one stays, whichever's work is delivered last. A later event
+    outdoes any replay of an earlier one.
+
+  What this leaves:
+  - **A lost row comes back by a replay, not by a notice.** A row that is
+    deleted from the table by hand, or lost, keeps its mark, so the notice
+    of the same event sent again writes nothing. Start a replay.
+  - **Roll out, drain, then replay.** After a handler changes, let the new
+    projection take every notice and the old one's queued work drain, and
+    only then replay, on the active revision. An old revision still running
+    that sees a later event writes over the new one's replay of the event
+    before, and an old revision that starts a replay after the new one gets
+    the later generation.
+  - **A handler works a row out from the root's state alone.** It is not
+    given the action that was played. Each operation names its row by id,
+    and a play has one operation for each row: a query with no id, and two
+    operations for one id, are refused before anything is written. What a
+    handler reads of a fact or of another root is not put in order. The
+    handlers here go by state, and each row is fed by one root.
+  - **What is kept of a row is never taken away.** Each view store's
     `view_marks` table grows by one small row for each id ever written or
-    removed, and a deleted scene leaves its own for good. Dropping a view's
-    schema drops both, and a replay fills both again.
+    removed, and a deleted scene leaves its own for good.
+  - **Resetting.** Dropping a view's schema drops rows, marks and the count
+    of replays together, and a replay fills it again. If event streams are
+    ever reset to lower numbers, stop and drain the projections and drop
+    the view schemas too: with the marks left, the reset history is refused.
+    Dropping the marks while old work is still queued lets that work write.
   - A row written before the view stores and projections that do this were
-    deployed has no number until its root is next played or replayed, and
-    its first marked write is taken whatever it holds.
+    deployed has no mark until its root is next played or replayed.
+
   Gated by `tools/test/projection_stress.test.mjs` against a model of the
   table that uses the stores' own rule (`accepts` in
-  `@blossm/view-store-mutations`). The stores themselves are tested on
-  PostgreSQL and MongoDB in Toolbox, not here, and not as deployed.
+  `@blossm/view-store-mutations`) and the real play and replay handlers.
+  The stores themselves are tested on PostgreSQL and MongoDB in Toolbox,
+  not here, and not as deployed.
 - **A row's trace stops at the last event that was played.** The sessions
   projection is told of a session's start and of nothing after, so a row
   names the requests up to its start. A replay reads the session as it
