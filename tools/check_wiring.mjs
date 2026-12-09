@@ -65,7 +65,7 @@ export const loadProcedures = (root) =>
     });
 
 // Blanks out comments, keeping offsets and line breaks.
-const stripComments = (src) =>
+export const stripComments = (src) =>
   src
     .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
     .replace(
@@ -167,13 +167,55 @@ const isPattern = (src, open, close) => {
   );
 };
 
+// Whether the bracket opened at `open` is inside the argument of a call to
+// `commandFn`: what is written there is handed to another command.
+const handedOn = (src, open) => {
+  let depth = 0;
+  for (let at = open - 1; at >= 0; at--) {
+    if ("}])".includes(src[at])) depth++;
+    else if ("{[(".includes(src[at]) && depth-- === 0) {
+      if (src[at] === "(" && /\bcommandFn\s*$/.test(src.slice(0, at))) return true;
+      depth = 0;
+    }
+  }
+  return false;
+};
+
+// Whether a command's main.js writes events, as far as that can be read
+// without running it: it calls `logEventsFn`, or makes an object with an
+// `events` property that is not handed to another command. Taking `events`
+// out of a value, or passing it on inside a call to `commandFn`, writes
+// nothing. `src` has its comments blanked out.
+export const writesEvents = (src) => {
+  if (/\blogEventsFn\s*\(/.test(src)) return true;
+  const re = /(?:^|[,{\s])events\s*[:,}]/g;
+  let m;
+  while ((m = re.exec(src))) {
+    let depth = 0;
+    let open = src.indexOf("events", m.index);
+    for (; open >= 0; open--) {
+      if ("}])".includes(src[open])) depth++;
+      else if ("{[(".includes(src[open]) && depth-- === 0) break;
+    }
+    if (open < 0 || src[open] !== "{") continue;
+    if (isPattern(src, open, open + balanced(src, open).length)) continue;
+    if (!handedOn(src, open)) return true;
+  }
+  return false;
+};
+
 // The events a command's main.js emits, as far as they can be read without
 // running it: each with its action, the service and domain of the store it is
 // sent to, and the fields of its payload when that is written out. `skipped`
-// counts the ones whose action, domain or service is not a literal. `src` has
+// counts the ones whose action, domain or service is not a literal. One
+// written out inside a call to another command is `carried`: this command
+// hands it on and does not write it. `unread` lists the skipped ones whose
+// action is a template and whose store is known: each with the pattern its
+// action fits, the parts worked out as the code runs left open. `src` has
 // its comments blanked out, and `config` is the command's blossm.yaml.
 export const emittedEvents = (src, config) => {
   const events = [];
+  const unread = [];
   let skipped = 0;
   const re = /(?:^|[,{\s])action\s*(?::\s*(?:"([^"]*)"|'([^']*)'))?/g;
   let m;
@@ -198,6 +240,16 @@ export const emittedEvents = (src, config) => {
     const service = property(flat, "service", config.service);
     if (!action || domain === null || service === null) {
       skipped++;
+      const [, template] = src.slice(at).match(/^action\s*:\s*`([^`]*)`/) || [];
+      if (template != undefined && domain !== null && service !== null)
+        unread.push({
+          pattern: template
+            .split(/\$\{[^}]*\}/)
+            .map((fixed) => fixed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+            .join(".+"),
+          service: service ?? config.service,
+          domain: domain ?? config.domain,
+        });
       continue;
     }
     const payloadAt = event.search(/[,{]\s*payload\s*:\s*\{/);
@@ -205,6 +257,7 @@ export const emittedEvents = (src, config) => {
       action,
       service: service ?? config.service,
       domain: domain ?? config.domain,
+      ...(handedOn(src, open) && { carried: true }),
       payloadFields:
         payloadAt < 0
           ? []
@@ -216,7 +269,7 @@ export const emittedEvents = (src, config) => {
             ) || [],
     });
   }
-  return { events, skipped };
+  return { events, skipped, unread };
 };
 
 // A file of a procedure with its comments blanked out, or null without one.

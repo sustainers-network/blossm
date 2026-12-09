@@ -422,7 +422,7 @@ the caller sees for such an error is unknown.
   account and works neither out.
 - Input: `email` (an email, lowercased), or none: a challenge with no
   email is counted, made, stored and answered as any other, and mailed to
-  nobody, so no code answers it. `account.recover-password` asks for one
+  nobody, so nobody is told its code. `account.recover-password` asks for one
   when there is no address to mail. No password. `options.identity` names
   what the request is counted against in place of the email, for a caller
   that has to answer alike whether or not there is an address.
