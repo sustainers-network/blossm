@@ -36,13 +36,21 @@ const decode = (part) =>
 export const tokenHeader = (token) => decode(token.split(".")[0]);
 export const tokenClaims = (token) => decode(token.split(".")[1]);
 
-export const actor = (name, { network, dir, fetchFn = fetch } = {}) => {
-  const file = path.join(dir, `${name}.json`);
-  const state = fs.existsSync(file)
-    ? JSON.parse(fs.readFileSync(file, "utf8"))
-    : { cookies: {}, notes: {} };
+// With no `dir` the actor is held in memory only: nothing is read from disk
+// or written to it. `timeout` is how long a request may take, in
+// milliseconds.
+export const actor = (
+  name,
+  { network, dir, fetchFn = fetch, timeout = 90000 } = {}
+) => {
+  const file = dir && path.join(dir, `${name}.json`);
+  const state =
+    file && fs.existsSync(file)
+      ? JSON.parse(fs.readFileSync(file, "utf8"))
+      : { cookies: {}, notes: {} };
 
   const save = () => {
+    if (!file) return;
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(file, JSON.stringify(state), { mode: 0o600 });
   };
@@ -68,7 +76,7 @@ export const actor = (name, { network, dir, fetchFn = fetch } = {}) => {
         }),
       },
       ...(body && { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.timeout(timeout),
     });
     // Only a request made as the actor changes what the actor holds.
     if (sendsCookies && !auth.cookies) {

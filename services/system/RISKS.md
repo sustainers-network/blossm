@@ -87,6 +87,12 @@ it is closed.
 
 ## Node
 
+- **Each run of the stress canary leaves nodes nobody verifies.**
+  `tools/stress/canary.mjs` registers about 12 nodes a run, and never more
+  than 20, under `stress-<run tag>-*.e2e.example.com`, each with a
+  principal and a group. It deletes each node's scene. The node, its
+  principal and its group stay, as nothing removes one. An unverified node
+  makes no keys.
 - **A node's verification never expires.** `node.verify` checks the DNS
   record once. A domain that changes hands keeps its old node verified, and
   that node keeps making keys, until someone removes it.
