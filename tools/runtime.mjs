@@ -346,6 +346,30 @@ export default async ({
 
   const store = ({ domain, service }) => storeOf[`${service}.${domain}`];
 
+  // How a procedure reads an aggregate: its own domain's unless it names
+  // another.
+  const aggregateFnOf =
+    (own) =>
+    () =>
+    async (root, { notFoundThrows = true, ...where } = {}) => {
+      const found = await store({ ...own, ...where }).aggregate(root);
+      if (!found && notFoundThrows)
+        throw resourceNotFound.message("This root wasn't found.");
+      return (
+        found &&
+        JSON.parse(
+          JSON.stringify({
+            lastEventNumber: found.headers.lastEventNumber,
+            state: found.state,
+            root: found.headers.root,
+            service: found.headers.service,
+            network: found.headers.network,
+            groups: found.groups,
+          })
+        )
+      );
+    };
+
   for (const dir of commands) {
     const { config, module } = load(dir);
     const { name, domain, service } = config;
@@ -364,28 +388,7 @@ export default async ({
     // How a command reaches stores and other commands, as the functions its
     // deployed service is given do.
     const functions = {
-      aggregateFn:
-        () =>
-        async (root, { notFoundThrows = true, ...where } = {}) => {
-          const found = await store({ domain, service, ...where }).aggregate(
-            root
-          );
-          if (!found && notFoundThrows)
-            throw resourceNotFound.message("This root wasn't found.");
-          return (
-            found &&
-            JSON.parse(
-              JSON.stringify({
-                lastEventNumber: found.headers.lastEventNumber,
-                state: found.state,
-                root: found.headers.root,
-                service: found.headers.service,
-                network: found.headers.network,
-                groups: found.groups,
-              })
-            )
-          );
-        },
+      aggregateFn: aggregateFnOf({ domain, service }),
       commandFn:
         ({ path, idempotency, context, claims, txId, callerHmac }) =>
         ({
