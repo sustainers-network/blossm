@@ -491,7 +491,9 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
           miswired.has(`emit-undeclared ${at}`) ||
           miswired.has(`emit-to-missing-store ${at}`)
         ) {
-          contract.undeclared.push({ action, store: `${service}.${domain}` });
+          const named = `${service}.${domain}`;
+          if (!contract.undeclared.some((e) => e.action == action && e.store == named))
+            contract.undeclared.push({ action, store: named });
           continue;
         }
         if (!contract.emits.some((e) => e.action == action && e.store == store.id))
