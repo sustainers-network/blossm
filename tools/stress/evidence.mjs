@@ -121,6 +121,22 @@ export const placeOf = (config) => {
 
 const ID = /^[\w.-]{1,200}$/;
 
+// Why a command or a request failed, as one of four kinds. What gcloud
+// printed and what Cloud Monitoring answered are looked at for the kind and
+// never repeated: either can hold the address of the account signed in.
+const ROLES = `the account signed in needs roles/pubsub.viewer, roles/cloudtasks.viewer and roles/monitoring.viewer on ${PROJECT}`;
+const DENIED = `permission denied: ${ROLES}`;
+const LOGIN = "the login has expired or is missing: run `gcloud auth login`";
+// `shown` is the command for the owner to run by hand. It holds no token.
+const whyFailed = (error, shown) => {
+  const stderr = typeof error?.stderr == "string" ? error.stderr : "";
+  if (error?.code === "ENOENT") return "gcloud is not installed, or is not on the PATH";
+  if (/PERMISSION_DENIED/.test(stderr)) return DENIED;
+  if (/reauthenticat|gcloud auth login|credentialed accounts|active account/i.test(stderr))
+    return LOGIN;
+  return `it failed for another reason: run \`${shown}\` to see why`;
+};
+
 // Every subscription and queue there is, by id. A subscription is held with
 // the dead-letter policy it has, or null.
 const inventory = async ({ project, location }, run) => {
@@ -128,8 +144,8 @@ const inventory = async ({ project, location }, run) => {
     let found;
     try {
       found = JSON.parse(await run("gcloud", args));
-    } catch {
-      refuse(`gcloud could not list the ${what}`);
+    } catch (error) {
+      refuse(`gcloud could not list the ${what}: ${whyFailed(error, ["gcloud", ...args].join(" "))}`);
     }
     if (!Array.isArray(found) || !found.length) refuse(`no ${what} were listed`);
     const ids = found.map((entry) => {
@@ -193,7 +209,7 @@ const series = async ({ project }, { metric, resource }, from, to, token, reques
       ...(pageToken && { pageToken }),
     });
     let status;
-    let body;
+    let text;
     try {
       const response = await request(url.href, {
         method: "GET",
@@ -201,11 +217,19 @@ const series = async ({ project }, { metric, resource }, from, to, token, reques
         redirect: "error",
       });
       status = response.status;
-      body = JSON.parse(await response.text());
+      text = await response.text();
     } catch {
       refuse(`Cloud Monitoring gave no readable answer for ${metric}`);
     }
-    if (status != 200) refuse(`Cloud Monitoring answered ${status} for ${metric}`);
+    if (status == 403) refuse(`Cloud Monitoring refused ${metric}: ${DENIED}`);
+    if (status == 401) refuse(`Cloud Monitoring refused ${metric}: ${LOGIN}`);
+    if (status != 200) refuse(`Cloud Monitoring answered ${Number(status)} for ${metric}`);
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      refuse(`Cloud Monitoring gave no readable answer for ${metric}`);
+    }
     if (!isObject(body)) refuse(`Cloud Monitoring's answer for ${metric} is not one`);
     for (const partial of ["executionErrors", "unreachable"])
       if (body[partial] !== undefined && !(Array.isArray(body[partial]) && !body[partial].length))
@@ -333,7 +357,8 @@ const readings = async (place, held, { from, to }, token, request, now, sleep) =
 
 // Collects the evidence for the run in `reportDir` and writes it there.
 // Answers the file and the evidence, or throws a refusal with nothing
-// written. `run` runs a command and answers what it printed, `request` is
+// written. `run` runs a command and answers what it printed, or throws with
+// the `code` it failed by and the `stderr` it printed, `request` is
 // `fetch`, and `now` and `sleep` are the clock, in milliseconds.
 export const collect = async ({ reportDir, configFile, run, request, now, sleep }) => {
   let report;
@@ -351,8 +376,11 @@ export const collect = async ({ reportDir, configFile, run, request, now, sleep 
   let token;
   try {
     token = (await run("gcloud", ["auth", "print-access-token"])).trim();
-  } catch {
-    refuse("gcloud gave no access token");
+  } catch (error) {
+    // The command to run by hand throws the token away instead of showing it.
+    refuse(
+      `gcloud gave no access token: ${whyFailed(error, "gcloud auth print-access-token > /dev/null")}`
+    );
   }
   if (!/^\S+$/.test(token)) refuse("gcloud gave no access token");
 
@@ -399,8 +427,10 @@ const main = async () => {
     configFile: fileURLToPath(new URL("../../config.yaml", import.meta.url)),
     run: (command, commandArgs) =>
       new Promise((resolve, reject) =>
-        execFile(command, commandArgs, { maxBuffer: 64 * 1024 * 1024 }, (error, stdout) =>
-          error ? reject(error) : resolve(stdout)
+        // What the command printed as its error goes with the failure, to
+        // be told apart by and never printed.
+        execFile(command, commandArgs, { maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) =>
+          error ? reject(Object.assign(error, { stderr })) : resolve(stdout)
         )
       ),
     request: fetch,

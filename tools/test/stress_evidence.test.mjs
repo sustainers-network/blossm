@@ -466,8 +466,21 @@ test("a series labelled as something else, twice for one resource, or for a reso
 
 test("an answer that is an error, partial or not an answer is refused, without its body being repeated", async () => {
   const answering = (given) => ({ bend: { request: () => given } });
-  await refuses(answering({ status: 403, body: { error: { message: RAW } } }), /^Cloud Monitoring answered 403 for /);
-  await refuses(answering({ status: 500, body: RAW }), /^Cloud Monitoring gave no readable answer for /);
+  // What kind of refusal it was is said, and nothing of the answer, which
+  // can name the account, readable or not.
+  const address = "someone@example.com";
+  for (const body of [{ error: { status: "PERMISSION_DENIED", message: `${RAW} ${address}` } }, `<html>${RAW} ${address}`]) {
+    const denied = await refuses(
+      answering({ status: 403, body }),
+      /^Cloud Monitoring refused pubsub\.googleapis\.com\/subscription\/num_undelivered_messages: permission denied: the account signed in needs roles\/pubsub\.viewer, roles\/cloudtasks\.viewer and roles\/monitoring\.viewer on blossm-network-development$/
+    );
+    const expired = await refuses(
+      answering({ status: 401, body }),
+      /^Cloud Monitoring refused .*: the login has expired or is missing: run `gcloud auth login`$/
+    );
+    assert.ok(!denied.message.includes("@") && !expired.message.includes("@"));
+  }
+  await refuses(answering({ status: 500, body: RAW }), /^Cloud Monitoring answered 500 for /);
   await refuses(answering({ status: 200, body: `<html>${RAW}` }), /^Cloud Monitoring gave no readable answer for /);
   await refuses(answering({ status: 200, body: [] }), /answer for .* is not one$/);
   await refuses(answering({ status: 200, body: { timeSeries: { note: RAW } } }), /answer for .* is not one$/);
@@ -510,11 +523,61 @@ test("an inventory that is empty, unreadable, of another project or place, or ho
     [(w) => (w.subscriptions[0].deadLetterPolicy = {}), /^the dead-letter policy of the subscription command-b cannot be read$/],
   ])
     await refuses(change(bend), pattern);
-  await refuses({ bend: { run: (args) => (args[0] == "tasks" ? `ERROR ${RAW}` : undefined) } }, /^gcloud could not list the queues$/);
+  // A listing that is not JSON.
   await refuses(
-    { bend: { run: (args) => { if (args[0] == "pubsub") throw new Error(`exit 1: ${RAW} ${TOKEN}`); } } },
-    /^gcloud could not list the subscriptions$/
+    { bend: { run: (args) => (args[0] == "tasks" ? `ERROR ${RAW}` : undefined) } },
+    /^gcloud could not list the queues: it failed for another reason: run `gcloud tasks queues list --project=blossm-network-development --location=us-east1 --format=json` to see why$/
   );
+});
+
+test("a gcloud that fails is refused with the kind of failure, and nothing of what it printed", async () => {
+  const address = "someone@example.com";
+  // A command that fails as execFile says it: a code, and what was printed.
+  const failing = (which, code, stderr) => ({
+    bend: {
+      run: (args) => {
+        if (args[0] == which)
+          throw Object.assign(new Error(`Command failed: gcloud ${RAW} ${address}\n${stderr}`), { code, stderr });
+      },
+    },
+  });
+  const denied = `ERROR: (gcloud.pubsub.subscriptions.list) User [${address}] does not have permission to access projects instance [blossm-network-development] (or it may not exist): ${RAW}\n- '@type': type.googleapis.com/google.rpc.ErrorInfo\n  reason: IAM_PERMISSION_DENIED\n  status: PERMISSION_DENIED`;
+  const logins = [
+    `ERROR: (gcloud.auth.print-access-token) There was a problem refreshing your current auth tokens: Reauthentication failed. cannot prompt during non-interactive execution. ${RAW}\nPlease run:\n\n  $ gcloud auth login\n\nto obtain new credentials for [${address}].`,
+    `ERROR: (gcloud.tasks.queues.list) You do not currently have an active account selected. ${RAW}`,
+    `ERROR: (gcloud.auth.print-access-token) Reauthentication required. ${RAW} ${address}`,
+  ];
+  const ROLES = /permission denied: the account signed in needs roles\/pubsub\.viewer, roles\/cloudtasks\.viewer and roles\/monitoring\.viewer on blossm-network-development$/;
+  const LOGIN = /the login has expired or is missing: run `gcloud auth login`$/;
+  const NONE = /gcloud is not installed, or is not on the PATH$/;
+  const commands = {
+    pubsub: ["gcloud could not list the subscriptions", "gcloud pubsub subscriptions list --project=blossm-network-development --format=json"],
+    tasks: ["gcloud could not list the queues", "gcloud tasks queues list --project=blossm-network-development --location=us-east1 --format=json"],
+    // By hand the token is thrown away, not shown.
+    auth: ["gcloud gave no access token", "gcloud auth print-access-token > /dev/null"],
+  };
+  for (const [which, [what, byHand]] of Object.entries(commands)) {
+    const cases = [
+      [1, denied, ROLES],
+      ...logins.map((stderr) => [1, stderr, LOGIN]),
+      // Not found: whatever else is said.
+      ["ENOENT", "", NONE],
+      ["ENOENT", denied, NONE],
+      // Anything else, with or without anything printed, or with a failure
+      // that carries neither a code nor what was printed.
+      [1, `ERROR: (gcloud) ${RAW} for ${address}`, /it failed for another reason: run `(.*)` to see why$/],
+      [null, undefined, /it failed for another reason: run `(.*)` to see why$/],
+      ["EACCES", 7, /it failed for another reason: run `(.*)` to see why$/],
+    ];
+    for (const [code, stderr, pattern] of cases) {
+      const { message } = await refuses(failing(which, code, stderr), pattern);
+      assert.ok(message.startsWith(`${what}: `), message);
+      for (const leaked of ["@", "ERROR", "User [", "Command failed", RAW, TOKEN])
+        assert.ok(!message.includes(leaked), `${leaked} in: ${message}`);
+      const shown = pattern.exec(message)[1];
+      if (shown !== undefined) assert.equal(shown, byHand);
+    }
+  }
 });
 
 test("no access token, or anything but one, is refused before any request", async () => {
@@ -522,10 +585,6 @@ test("no access token, or anything but one, is refused before any request", asyn
     const { seen } = await refuses({ bend: { run: (args) => (args[0] == "auth" ? given : undefined) } }, /^gcloud gave no access token$/);
     assert.equal(seen.requests.length, 0);
   }
-  await refuses(
-    { bend: { run: (args) => { if (args[0] == "auth") throw new Error(`not signed in ${RAW}`); } } },
-    /^gcloud gave no access token$/
-  );
 });
 
 test("an inventory that changed while it was read is refused: a subscription, a queue, a dead-letter policy", async () => {
@@ -758,6 +817,33 @@ test("the command takes --report and nothing else, exits 2 on a refusal, and pri
   assert.equal(
     fs.readFileSync(ran, "utf8"),
     "pubsub subscriptions list --project=blossm-network-development --format=json\n"
+  );
+  assert.deepEqual(fs.readdirSync(run), ["report.json"]);
+});
+
+test("the command tells a gcloud that was refused from one that is not there, and repeats nothing it printed", () => {
+  const { dir, cli } = sandbox();
+  const run = path.join(dir, "run");
+  fs.mkdirSync(run);
+  fs.writeFileSync(path.join(run, "report.json"), JSON.stringify(reportOf()));
+  const gcloud = path.join(dir, "bin", "gcloud");
+  // A gcloud made here that fails as one without the permission does.
+  fs.writeFileSync(
+    gcloud,
+    `#!/bin/sh\necho "ERROR: User [someone@example.com] ${RAW} status: PERMISSION_DENIED" >&2\nexit 1\n`,
+    { mode: 0o755 }
+  );
+  const denied = cli("--report", run);
+  assert.deepEqual(
+    [denied.status, denied.stdout, denied.stderr],
+    [2, "", "gcloud could not list the subscriptions: permission denied: the account signed in needs roles/pubsub.viewer, roles/cloudtasks.viewer and roles/monitoring.viewer on blossm-network-development\n"]
+  );
+  // And none at all.
+  fs.rmSync(gcloud);
+  const none = cli("--report", run);
+  assert.deepEqual(
+    [none.status, none.stdout, none.stderr],
+    [2, "", "gcloud could not list the subscriptions: gcloud is not installed, or is not on the PATH\n"]
   );
   assert.deepEqual(fs.readdirSync(run), ["report.json"]);
 });
