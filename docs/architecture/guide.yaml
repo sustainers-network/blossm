@@ -168,6 +168,12 @@ exceptions:
   - on: C.system.updates.push
     rule: writes-events
     text: Writes no event. It hands a notice to Pushpin for the streams held on a channel.
+  - on: C.core.group.add-principals
+    rule: writes-events
+    text: Writes no event itself. It checks the list it is sent and asks group.change-principals to add them, which writes the events.
+  - on: C.core.group.remove-principals
+    rule: writes-events
+    text: Writes no event itself. It asks group.change-principals to remove the principals it is sent, which writes the events.
   - on: C.core.challenge.issue-factor
     rule: writes-events
     text: Writes no event itself. For a challenge that is not there yet it asks challenge.requests to count it and, when that is allowed, challenge.issue to make it. For one that is there and not used up it asks challenge.issue alone, for another token. One that is used up it refuses.
