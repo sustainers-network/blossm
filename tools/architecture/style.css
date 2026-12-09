@@ -1,5 +1,5 @@
-/* The look comes from the Blossm mark, the cherry blossom: petal pinks, a warm
-   yellow centre, a leaf green, rounded shapes. Legibility comes first. */
+/* The palette comes from the Blossm mark, the cherry blossom: pinks, a warm
+   yellow, a leaf green. Shapes are plain boxes. Legibility comes first. */
 :root {
   color-scheme: light dark;
   --ground: #fffaf7;
@@ -73,7 +73,7 @@ p { margin: 0.4em 0; }
 .toggle input { accent-color: var(--rose); }
 
 main { flex: 1; padding: 1.4rem 1.2rem 3rem; max-width: 1500px; width: 100%; margin: 0 auto; outline: none; }
-/* A view opens like a blossom: briefly, and not at all when motion is unwelcome. */
+/* A view opens briefly, and not at all when motion is unwelcome. */
 .view { animation: open 0.26s ease-out; transform-origin: 50% 20%; }
 @keyframes open { from { opacity: 0; transform: scale(0.965); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .view { animation: none; } * { transition: none !important; } }
@@ -110,17 +110,16 @@ svg a:focus-visible { outline: none; }
 svg a:hover .edge, svg a:focus .edge { stroke-width: 3.6; }
 svg a.dim { opacity: 0.18; }
 
-.flower .petal { fill: var(--petal); stroke: var(--petal-deep); stroke-width: 1.5; transition: fill 0.15s; }
-.flower.f-system .petal { fill: var(--petal-deep); stroke: var(--rose); }
-.flower.f-comms .petal { fill: var(--plum); stroke: var(--plum-ink); }
-.flower.f-views .petal { fill: var(--leaf); stroke: var(--leaf-ink); }
-.flower.f-network .petal { fill: var(--branch); stroke: var(--branch-ink); }
-.flower.out .petal { fill: var(--ground); stroke: var(--line); stroke-dasharray: 4 4; }
-.flower .centre { fill: var(--centre); stroke: var(--card); stroke-width: 3; }
-.flower .count { text-anchor: middle; font-weight: 700; font-size: 15px; fill: var(--centre-ink); }
-.flower .name { text-anchor: middle; font-weight: 650; font-size: 15px; }
-.flower:hover .petal, .flower:focus .petal { fill: var(--petal-deep); }
-.flower:focus .centre { stroke: var(--rose); }
+.box rect { fill: var(--petal); stroke: var(--petal-deep); stroke-width: 2; transition: fill 0.15s; }
+.box.f-system rect { fill: var(--petal-deep); stroke: var(--rose); }
+.box.f-comms rect { fill: var(--plum); stroke: var(--plum-ink); }
+.box.f-views rect { fill: var(--leaf); stroke: var(--leaf-ink); }
+.box.f-network rect { fill: var(--branch); stroke: var(--branch-ink); }
+.box.out rect { fill: var(--ground); stroke: var(--line); stroke-dasharray: 4 4; }
+.box .name { text-anchor: middle; font-weight: 650; font-size: 15px; }
+.box .count { text-anchor: middle; font-size: 11.5px; fill: var(--muted); }
+.box.f-system .count { fill: var(--ink); }
+.box:hover rect, .box:focus rect { stroke-width: 3.6; }
 
 .node rect { fill: var(--petal); stroke: var(--petal-deep); stroke-width: 1.5; }
 .node .dot { fill: var(--centre); stroke: var(--card); stroke-width: 2; }

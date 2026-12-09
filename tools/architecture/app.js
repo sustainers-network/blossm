@@ -110,21 +110,16 @@
       )
     );
 
-  // Atlas: the whole network, one blossom to a domain.
-  const flower = (group, [x, y], count) =>
+  // Atlas: the whole network, one box to a domain. The box is the size the
+  // layout was worked out for, so every line ends on its edge.
+  const BOX = [180, 60];
+  const box = (group, [x, y], count) =>
     s(
       "a",
-      { href: toGroup(group.id), class: `flower f-${group.id.split("/")[0]} ${group.scope == "out" ? "out" : ""}`, "aria-label": `${group.title}, ${count} procedures` },
-      s(
-        "g",
-        { transform: `translate(${x},${y - 14})` },
-        [0, 72, 144, 216, 288].map((turn) =>
-          s("ellipse", { class: "petal", cx: 0, cy: -34, rx: 24, ry: 34, transform: `rotate(${turn})` })
-        ),
-        s("circle", { class: "centre", r: 19 }),
-        s("text", { class: "count", y: 5 }, count),
-        s("text", { class: "name", y: 92 }, group.title)
-      )
+      { href: toGroup(group.id), class: `box f-${group.id.split("/")[0]} ${group.scope == "out" ? "out" : ""}`, "aria-label": `${group.title}, ${count} procedures` },
+      s("rect", { x: x - BOX[0] / 2, y: y - BOX[1] / 2, width: BOX[0], height: BOX[1], rx: 12 }),
+      s("text", { class: "name", x, y: y - 3 }, group.title),
+      s("text", { class: "count", x, y: y + 16 }, `${count} ${count == 1 ? "procedure" : "procedures"}`)
     );
   const atlas = () => {
     const layout = D.layouts[showAll ? "atlas-all" : "atlas"];
@@ -139,7 +134,7 @@
         h(
           "p",
           {},
-          `${total} procedures in ${Object.keys(layout.nodes).length} domains. Each blossom is a domain, and the number at its centre is how many procedures it holds. A line is every call, read, write and delivered event between two domains. Open a blossom to see inside it.`
+          `${total} procedures in ${Object.keys(layout.nodes).length} domains. Each box is a domain, with how many procedures it holds. A line is every call, read, write and delivered event between two domains. Open a domain to see inside it.`
         )
       ),
       canvas(
@@ -153,7 +148,7 @@
             s("path", { class: "hit", d: curve(layout.edges[l.id]) })
           )
         ),
-        Object.entries(layout.nodes).map(([id, at]) => flower(groups.get(id), at, counts.get(id)))
+        Object.entries(layout.nodes).map(([id, at]) => box(groups.get(id), at, counts.get(id)))
       ),
     ];
   };

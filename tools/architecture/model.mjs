@@ -568,7 +568,7 @@ export const model = (root, { doc = DOC } = {}) => {
   ]) {
     const ids = scoped.map((g) => g.id);
     const links = between(new Set(ids));
-    layouts[name] = { links, ...layout(ids, links, { width: 150, height: 170 }) };
+    layouts[name] = { links, ...layout(ids, links, { width: 180, height: 60 }) };
   }
   for (const group of groupList) {
     const inside = components.filter((c) => c.group == group.id).map((c) => c.id);
