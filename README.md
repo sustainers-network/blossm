@@ -46,7 +46,7 @@ and count what they find without failing on it.
   above it, what each setup block does and what each test case tests.
   `yarn check-comments` fails a pull request that adds one with no comment on
   the line above. It does not check that a comment is true.
-- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.1997`.
+- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.1998`.
   Install with Node 24.22.1, Yarn Classic 1.22.22 and
   `yarn install --frozen-lockfile`.
 - **Setup.** One-time setup of an environment, done by the operator, is in
@@ -60,7 +60,7 @@ and count what they find without failing on it.
 - **End-to-end checks** play the deployed network through its public
   gateways: see [tools/e2e/README.md](tools/e2e/README.md). Run them after
   every deploy.
-- **Dead letters** are the notices no command could finish. The owner runs
+- **Dead letters** are the notices no command or projection could finish. The owner runs
   `yarn -s dead-letters check` after every deploy and once a day, sends a
   command's again with `yarn -s dead-letters redrive <an event's hash>`, and
   closes a projection's by replaying it: see

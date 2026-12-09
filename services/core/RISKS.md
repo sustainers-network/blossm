@@ -359,10 +359,13 @@ it is closed.
   Monitoring: the backlog of every subscription and queue after the drain,
   and what each subscription with a dead-letter policy forwarded to its
   dead letters. Cloud Tasks has no dead letters: a task that runs out of
-  tries is deleted, and nothing the export reads counts those. So a pass
-  shows empty queues, not that every task was done. A place for failed
-  tasks to be sent to, or a check of every task's outcome, would close
-  this.
+  its 200 tries, about 8 days, is deleted, and nothing the export reads
+  counts those. A service built with `@blossm/cli` `0.0.1998` writes one
+  `cloud_task_terminal_failure` line to its log for such a task, which the
+  export does not read, and a canary's window is far shorter than the 8
+  days a task takes to get there. So a pass shows empty queues, not that
+  every task was done. The export reading that line, or a check of every
+  task's outcome, would close this.
 - **The stress canary's evidence export has not been run against the
   cloud.** Its metric names, their labels, how a sample is timed and how
   pages end are taken from Google's documentation and tested only against
