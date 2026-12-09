@@ -202,6 +202,58 @@ test("key.create: two notices of one key both run its work for the first time", 
   ]);
 });
 
+// The store reads a step by looking for each of its events on its own. A run
+// that looks while another run commits the step can find one event and not
+// the other. A step is committed whole, so the store looks again for what it
+// missed before deciding (`@blossm/event-store-commit-step` from 0.0.3).
+// Before that this run was refused with 409 as if the step had written
+// something else, which is what a healthy `node.register` was once answered.
+// The step that sets up a key's principal writes two events, so it is the
+// one read here.
+test("key.create: a run reads the principal's step while the other run is committing it", async () => {
+  const r = await start();
+  await sceneGroup(r);
+  const [create] = await r.store("system.key").seed([
+    {
+      root: "some-key-root",
+      action: "create",
+      payload: {
+        name: "some-name",
+        roles: ["some-role"],
+        principal: {
+          root: "some-key-principal-root",
+          service: "core",
+          network,
+        },
+      },
+      context: inNode,
+    },
+  ]);
+  const principals = r.store("core.principal");
+  const until = async (met) => {
+    while (!met()) await new Promise(setImmediate);
+  };
+  // Each run looks three times: for the step's two events and for a third
+  // that would make it another step. The first run's looks find nothing.
+  // The second run's first look comes before the first run's commit, and
+  // its other two after.
+  let looks = 0;
+  principals.before.find = async () => {
+    if (++looks > 4) await until(() => principals.events().length);
+  };
+  principals.before.transaction = () => until(() => looks >= 4);
+
+  const notices = await Promise.all([...r.notify(create), ...r.notify(create)]);
+  await r.settled();
+
+  assert.deepEqual(statuses(notices), [204, 204]);
+  assert.deepEqual(actions(r, "core.principal"), [
+    "add-roles",
+    "set-subject",
+    "set-group-roles",
+  ]);
+});
+
 const principal = { root: "some-principal-root", service: "core", network };
 const upgrade = (r, idempotency = "some-step") =>
   r.request("upgrade.session.core", {
