@@ -99,7 +99,19 @@ yarn -s stress-evidence --report <the run's directory>
 `evidence.mjs` is for the owner to run and nobody else, an agent included:
 it runs `gcloud` as whoever is signed in. It takes that one flag. The
 project and the location are read from `config.yaml`, have to be
-`blossm-network-development` and `us-east1`, and no flag names others. It:
+`blossm-network-development` and `us-east1`, and no flag names others.
+
+Before it can read anything, the account signed in to `gcloud` needs three
+roles on the project, each of them read-only:
+
+- `roles/pubsub.viewer`, to list the subscriptions;
+- `roles/cloudtasks.viewer`, to list the queues;
+- `roles/monitoring.viewer`, to read the metrics.
+
+The owner's account was given the three on `blossm-network-development` on
+2026-12-09.
+
+It:
 
 1. Reads `report.json` and refuses a report evidence cannot be for: not a
    canary's of schema 2, not of the development network, a run that failed
@@ -155,6 +167,18 @@ and the reading:
   (`executionErrors` or `unreachable`), and pages that do not end;
 - a listing that is empty, names another project or location, or holds a
   name twice; a `gcloud` that fails; no token.
+
+When `gcloud` fails, or Cloud Monitoring refuses a request, the refusal
+says which of four things it was, and repeats nothing of what either said,
+since that can hold the account's address:
+
+- permission denied, with the three roles above: `gcloud` printed
+  `PERMISSION_DENIED`, or Cloud Monitoring answered 403;
+- the login has expired or is missing, with `gcloud auth login` to run:
+  `gcloud` asked to be signed in to again, or Cloud Monitoring answered 401;
+- `gcloud` is not installed, or is not on the `PATH`;
+- anything else, with the `gcloud` command to run by hand to see why. For
+  the token that command ends in `> /dev/null`, so that no token is shown.
 
 A count above zero is a reading like any other and is written. `--attach`
 is what fails the run for it.
