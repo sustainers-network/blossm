@@ -222,7 +222,7 @@
     s(
       "a",
       { href: toGroup(group.id), class: `box f-${group.id.split("/")[0]} ${group.scope == "out" ? "out" : ""}`, "aria-label": `${group.title}, ${count} procedures` },
-      s("rect", { x: x - BOX[0] / 2, y: y - BOX[1] / 2, width: BOX[0], height: BOX[1], rx: 12 }),
+      s("rect", { x: x - BOX[0] / 2, y: y - BOX[1] / 2, width: BOX[0], height: BOX[1] }),
       s("text", { class: "name", x, y: y - 3 }, group.title),
       s("text", { class: "count", x, y: y + 16 }, `${count} ${count == 1 ? "procedure" : "procedures"}`)
     );
@@ -303,7 +303,7 @@
       s(
         "a",
         { href: toProcedure(c.id), class: `node k-${c.kind} ${c.group == id ? "" : "ghost"}`, "aria-label": `${KIND[c.kind]} ${title(c)}` },
-        s("rect", { x: x - 100, y: y - 23, width: 200, height: 46, rx: 23 }),
+        s("rect", { x: x - 100, y: y - 23, width: 200, height: 46 }),
         s("circle", { class: "dot", cx: x - 80, cy: y, r: 6 }),
         s("text", { class: "name", x: x - 66, y: y - 2 }, c.kind.endsWith("gateway") ? KIND[c.kind] : c.name),
         s("text", { class: "tag", x: x - 66, y: y + 13 }, c.group != id ? `${KIND[c.kind]} in ${groups.get(c.group).title}` : D.contracts[c.id].routes ? many(D.contracts[c.id].routes.length, "route") : KIND[c.kind])
