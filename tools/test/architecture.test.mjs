@@ -630,7 +630,7 @@ test("the safety rules refuse credentials, addresses and local paths, and allow 
   for (const text of [
     'import errors from "@blossm/errors";',
     "fetch(`http://${process.env.MAIN_CONTAINER_NAME}`)",
-    "@blossm/cli 0.0.1993",
+    "@blossm/cli 0.0.1997",
     "a@b",
     "session.save answers 202 from main.js, see RISKS.md",
   ]) {

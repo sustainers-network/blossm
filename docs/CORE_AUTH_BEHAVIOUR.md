@@ -29,7 +29,7 @@ name the procedure has. The check works the id out from the procedure.
 
 ## Rules every row shares
 
-Read from the Toolbox packages that `@blossm/cli` 0.0.1993 builds with. None of
+Read from the Toolbox packages that `@blossm/cli` 0.0.1997 builds with. None of
 this is tested in this repository except where an end-to-end scenario is named.
 
 **Addresses.** A command route is `POST https://c.<domain>.<service>.<network>/<name>`
@@ -157,12 +157,14 @@ the caller sees for such an error is unknown.
   (a session that a connection's start, or one after it, made). The
   `key.valid` fact is asked about it on every such start, with nothing
   remembered, and has to answer that it is valid, or 401 "This key isn't
-  valid.": for a key that is revoked, was never made or has no root, and for
-  a token of another network that names neither, all alike. A start with no
+  valid.": for a key that is revoked, was never made or has no root, for one
+  whose node's scene is deleted or whose principal is out of that scene's
+  group, and for a token of another network that names neither, all alike. A start with no
   token or with one of this network and no `key` is not checked. A key made,
   its connection opened, sessions started from the connection and from the
-  sessions it started, signed in or not, and the key revoked are run with
-  the real commands and facts in `tools/test/concurrent_runs.test.mjs`.
+  sessions it started, signed in or not, and the key revoked, its scene
+  deleted or its principal put out of the group are run with the real
+  commands and facts in `tools/test/concurrent_runs.test.mjs`.
 - Result: 202. Body: `context` (network, session, device, and for another
   network `origin`: the checked key's root and nothing else) and
   `receipt.session`. Every command that signs a token for the session
@@ -2329,28 +2331,43 @@ the caller sees for such an error is unknown.
 - Caller: as for `key.create`, with the key's root.
 - Input: none besides the root.
 - Preconditions: the key belongs to the node the session is in, or 403.
-- Result: 202. From the next request the key authenticates nothing, and a
-  connection token it opened is refused on strict routes.
-- Events: `revoke` on the key root, numbered, in system.key. Principal
-  `remove-roles` (NodeNetwork) in core.principal, not numbered. Once those
-  are written, a call to `group.change-principals` with `operation: set`
-  and the key's principal holding nothing in the scene's group, which
-  writes the group's record of it, takes it off the list of admins if it
-  was promoted, and takes its roles. No role in a group is written here.
-- Timing: the revocation is written before the answer, and so is what the
-  key held in the group. The NodeNetwork removal is queued.
-- Idempotency: a repeat on a revoked key queues the NodeNetwork removal
-  again, asks for the key's place in the group again, which writes nothing
-  when it holds none, and answers 202.
-- Concurrency: of two at once, one is answered 412.
-- Failure: if the revocation is refused nothing else is written. When the
-  call for the key's place in the group fails the request does, with the
-  key revoked: repeating the command asks again.
+- Result: 202, answered only once the key is revoked, what it held is taken
+  away and `complete-revocation` is stored. From the moment `revoke` is
+  stored the key authenticates nothing, and a connection token it opened is
+  refused on strict routes, whether or not the rest has happened. 204 for a
+  key that is already revoked, once the same is true of it.
+- Events: `revoke` on the key root, numbered, in system.key. It names what is
+  to be taken away, as references: the key's principal, the node and the
+  scene's group, and its own number. The command is then run for that
+  stored event, by the request before it answers and by the event's notice,
+  in three steps that are each kept once: `node-role` writes the principal's
+  `remove-roles` (NodeNetwork over the node) in core.principal;
+  `group-membership` calls `group.change-principals` with `operation: set`
+  and the principal holding nothing in the scene's group, which writes the
+  group's record of it, takes it off the list of admins if it was promoted,
+  and takes its roles; `complete` writes `complete-revocation` on the key,
+  numbered right after `revoke`, with the `revoke` event's hash. No role in
+  a group is written here.
+- Timing: everything above is stored before a 202 or 204. Nothing is queued.
+- Idempotency: a repeat on a revoked key writes no second `revoke`. It runs
+  the stored `revoke` event's work again from the number that event names:
+  steps already kept are not written again, and a revocation already
+  finished is answered 204 with nothing written.
+- Concurrency: of two requests at once, one writes `revoke` and the other is
+  answered 412; asked again it is answered 204. The request and the notice
+  of one revocation, and two notices of it, write each step once. Run at one
+  moment in `tools/test/concurrent_runs.test.mjs`.
+- Failure: if the revocation is refused nothing else is written. When a step
+  fails after it, the request fails with the key revoked, and the event's
+  notice does the rest, sent again until `complete-revocation` is stored,
+  as does the request made again. Stopped before each step in turn, and
+  finished each way, in `tools/test/concurrent_runs.test.mjs`.
 - Tests: `services/system/domains/key/commands/revoke/test/unit/main.js`,
   `services/system/domains/key/commands/revoke/blossm.yaml`,
   `tools/e2e/scenarios/5_node.mjs`
 - Assumed: revoking a key that is the group's only listed admin. An updates
-  stream the key's connection holds open.
+  stream the key's connection holds open. A notice that fails about 20 times.
+  A key revoked before its own setup finished.
 - Risks: `services/system/RISKS.md` (Key and connection),
   `services/core/RISKS.md` (Principal)
 
@@ -2358,14 +2375,20 @@ the caller sees for such an error is unknown.
 
 - Procedure: `services/system/domains/key/facts/state`
 - Caller: internal only, no gateway route. Gateways of this deployment ask it
-  to check a Basic key and to tell whether a key is revoked, and the `valid`
-  fact asks it for the same.
+  to check a Basic key and to tell whether a key is still good, and the
+  `valid` fact asks it for the same.
 - Input: the key's root.
 - Result: 200. The key's root, the hash of its secret, its scene, principal,
-  network and domain. 401 for a revoked key.
-- Failure: a key that does not exist is not found. A store failure is thrown,
-  and the gateway does not let the request through.
+  network and domain. 401 "This key isn't valid." for a revoked key, and the
+  same for a key whose stored scene is deleted, has no events, or has a
+  group the key's stored principal holds no role in: after the revoked
+  check the fact asks `scene.deleted` with the key's own scene and
+  principal, on every request, and answers only when that says `false`.
+- Failure: a key that does not exist is not found. A failure of the key
+  store, or of `scene.deleted` other than its 401 and 404, is thrown, and
+  the gateway does not let the request through.
 - Tests: `services/system/domains/key/facts/state/test/unit/main.js`,
+  `services/system/domains/key/facts/state/blossm.yaml`,
   `tools/e2e/scenarios/5_node.mjs`
 - Assumed: a gateway whose core network is another network. It cannot read
   this fact.
@@ -2381,7 +2404,8 @@ the caller sees for such an error is unknown.
 - Result: 200, `valid: true` or `valid: false` and nothing else. A key is
   valid when the `state` fact answers for its root, which is what a strict
   route's key check asks, so a key is refused here exactly when it is there:
-  `false` when `state` answers 401 (revoked) or 404 (no such key), and for a
+  `false` when `state` answers 401 (revoked, or its scene deleted or closed
+  to it) or 404 (no such key), and for a
   key with no root, an empty one or one that is not a string, without asking.
   Nothing is remembered between requests.
 - Failure: any other failure of `state` is thrown, and the caller does not
@@ -2397,14 +2421,19 @@ the caller sees for such an error is unknown.
 - Procedure: `services/system/domains/key/event_store`
 - Caller: the key commands and the `state` fact, inside the deployment. On no
   gateway. The `valid` fact reads it only through `state`. Each `create`
-  event's notice is pushed to `key.create`.
-- Input: actions `create`, `complete`, `revoke`. State holds the hash of the
-  secret, never the secret, the role ids asked for, and after `complete` its
-  `source` (the hash of the `create` event) and `key`.
+  event's notice is pushed to `key.create`, and each `revoke` event's to
+  `key.revoke`.
+- Input: actions `create`, `complete`, `revoke`, `complete-revocation`. State
+  holds the hash of the secret, never the secret, the role ids asked for,
+  after `complete` its `source` (the hash of the `create` event) and `key`,
+  after `revoke` the time and `cleanup` (the `revoke` event's number and
+  references to the principal, node and group), and after
+  `complete-revocation` `cleaned` (the hash of the `revoke` event).
 - Result: each action's payload is merged over the state. The store keeps one
-  `complete` per `create` event for the command.
+  `complete` per `create` event and one per `revoke` event for the commands.
 - Failure: a number already taken is 412. `create` is numbered 0 and
-  `complete` 1, so both are written before `key.create` answers.
+  `complete` 1, so both are written before `key.create` answers. `revoke`
+  takes the next number and `complete-revocation` the one after.
 - Tests: `services/system/domains/key/event_store/blossm.yaml`
 - Assumed: none noted.
 - Risks: `services/system/RISKS.md` (Key and connection)

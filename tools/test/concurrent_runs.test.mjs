@@ -109,7 +109,11 @@ const start = async () => {
       `${system}/connection/commands/open`,
       `${core}/session/commands/start`,
     ],
-    facts: [`${system}/key/facts/state`, `${system}/key/facts/valid`],
+    facts: [
+      `${system}/key/facts/state`,
+      `${system}/key/facts/valid`,
+      `${core}/scene/facts/deleted`,
+    ],
   });
   await r.store("core.session").seed([{ root: session.root, action: "start" }]);
   return r;
@@ -142,6 +146,20 @@ const sceneGroup = (r) =>
       root: inNode.group.root,
       action: "set-admins",
       payload: { admins: [inNode.principal.root] },
+    },
+  ]);
+// The node's scene, registered and finished, in that group.
+const nodeScene = (r) =>
+  r.store("core.scene").seed([
+    {
+      root: inNode.scene.root,
+      action: "register",
+      payload: { group: inNode.group, principal: inNode.principal },
+    },
+    {
+      root: inNode.scene.root,
+      action: "complete",
+      payload: { source: "some-register-event-hash" },
     },
   ]);
 const verifiedNode = async (r) => {
@@ -1640,21 +1658,187 @@ test("key.create, then key.revoke twice: the key's place in the scene's group is
   assert.deepEqual(await inGroup(), []);
   const written = actions(r, "core.group");
 
-  // Revoked again, the key holds nothing in the group and nothing is written
-  // there.
-  assert.equal((await revoke()).statusCode, 202);
+  // Revoked again: the stored revocation is found finished, and nothing is
+  // written anywhere.
+  const everything = () => JSON.stringify(r.committedState());
+  const stored = everything();
+  assert.equal((await revoke()).statusCode, 204);
   const notices = await r.settled();
   assert.deepEqual(
     statuses(notices),
     notices.map(() => 204)
   );
+  assert.equal(everything(), stored);
   assert.deepEqual(actions(r, "core.group"), written);
-  assert.deepEqual(actions(r, "system.key"), ["create", "complete", "revoke"]);
+  assert.deepEqual(actions(r, "system.key"), [
+    "create",
+    "complete",
+    "revoke",
+    "complete-revocation",
+  ]);
   assert.deepEqual(
     actions(r, "core.principal").filter((action) => action == "set-group-roles").length,
     2
   );
   noGroupRoleDeltas(r);
+});
+
+// What a revoked key held is taken away for its stored `revoke` event, as a
+// key's principal is set up for its `create` event: step by step, each kept
+// once, by the request and by the event's notice.
+const madeKey = async () => {
+  const r = await start();
+  await verifiedNode(r);
+  await nodeScene(r);
+  const created = await r.request("create.key.system", {
+    payload: { name: "some-name", roles: ["NodeNetwork"] },
+    context: inNode,
+    claims,
+  });
+  const earlier = (await r.settled()).length;
+  const [{ payload: key }] = r.store("system.key").events();
+  const roles = async () =>
+    (
+      (await r.store("core.principal").aggregate(key.principal.root)).state.roles || []
+    ).map(({ id }) => id);
+  return {
+    r,
+    key,
+    // The notices sent since the key was made, each once it is answered.
+    settled: async () => (await r.settled()).slice(earlier),
+    roles,
+    revoke: () =>
+      r.request("revoke.key.system", {
+        root: created.body.root,
+        context: inNode,
+        claims,
+      }),
+    // What the key's root and secret, or a token that names the key, are
+    // good for: a session for the node's network.
+    authenticates: async () =>
+      (
+        await r.request("start.session.core", {
+          payload: { device: { type: "desktop", platform: "browser", agent: "some-agent" } },
+          context: {
+            network: key.network,
+            key: { root: created.body.root, service: "core", network },
+          },
+        })
+      ).statusCode,
+    revocation: () =>
+      r.store("system.key").events().find(({ headers }) => headers.action == "revoke"),
+    count: (name, action) =>
+      actions(r, name).filter((written) => written == action).length,
+  };
+};
+const cleaned = ["create", "complete", "revoke", "complete-revocation"];
+
+test("key.revoke: the request and the notice both take away what the key held", async () => {
+  const { r, roles, revoke, count, settled } = await madeKey();
+  assert.deepEqual((await roles()).sort(), ["GroupMember", "NodeNetwork"]);
+  r.store("core.principal").before.transaction = rendezvous(2);
+
+  const reply = await revoke();
+  const notices = await settled();
+
+  assert.equal(reply.statusCode, 202);
+  assert.ok(notices.length);
+  assert.deepEqual(statuses(notices), notices.map(() => 204));
+  assert.deepEqual(actions(r, "system.key"), cleaned);
+  assert.deepEqual(await roles(), []);
+  // Each is written once, whoever got there first.
+  assert.equal(count("core.principal", "remove-roles"), 1);
+  assert.equal(count("core.principal", "set-group-roles"), 2);
+  noGroupRoleDeltas(r);
+});
+
+test("key.revoke: a notice sent again, and twice at one moment, writes nothing", async () => {
+  const { r, revoke, revocation } = await madeKey();
+  assert.equal((await revoke()).statusCode, 202);
+  await r.settled();
+  const stored = JSON.stringify(r.committedState());
+
+  const again = await Promise.all([
+    ...r.notify(revocation()),
+    ...r.notify(revocation()),
+  ]);
+  await r.settled();
+
+  assert.deepEqual(statuses(again), again.map(() => 204));
+  assert.equal(JSON.stringify(r.committedState()), stored);
+});
+
+// A stop after each thing the revocation writes: the store or command the
+// next one needs is not reached, by the request or by the notice. The key
+// is revoked all the same, and what is left is done by whichever comes
+// next: the notice sent again, or the request made again.
+for (const [stopped, down, left] of [
+  [
+    "before the key's role over the node is taken away",
+    (r) => r.store("core.principal"),
+    ["GroupMember", "NodeNetwork"],
+  ],
+  [
+    "before its place in the group is taken away",
+    (r) => r.store("core.group"),
+    ["GroupMember"],
+  ],
+  [
+    "before the revocation is stored as finished",
+    (r) => r.store("system.key"),
+    [],
+  ],
+])
+  for (const repair of ["the notice sent again", "the request made again"])
+    test(`key.revoke: stopped ${stopped}, the key authenticates nothing, and ${repair} finishes it`, async () => {
+      const { r, roles, revoke, authenticates, revocation, count, settled } =
+        await madeKey();
+      assert.equal(await authenticates(), 202);
+      // From the moment the revocation is stored.
+      const unreachable = new Error("not reached");
+      down(r).before.transaction = async () => {
+        if (revocation()) throw unreachable;
+      };
+
+      const reply = await revoke();
+      const notices = await settled();
+
+      // Neither is told it is done, so the revocation's notice is sent
+      // again. A notice of what the group wrote by then is answered 204.
+      assert.equal(reply.error, unreachable);
+      assert.deepEqual(statuses(notices).filter((status) => status != 204), [503]);
+      assert.deepEqual(actions(r, "system.key"), cleaned.slice(0, 3));
+      assert.deepEqual((await roles()).sort(), left);
+      // The key is refused at once, before what it held is taken away.
+      assert.equal(await authenticates(), 401);
+
+      delete down(r).before.transaction;
+      if (repair == "the notice sent again")
+        assert.deepEqual(statuses(await Promise.all(r.notify(revocation()))), [204]);
+      else assert.equal((await revoke()).statusCode, 204);
+      await r.settled();
+
+      assert.deepEqual(actions(r, "system.key"), cleaned);
+      assert.deepEqual(await roles(), []);
+      assert.equal(count("system.key", "revoke"), 1);
+      assert.equal(count("core.principal", "remove-roles"), 1);
+      assert.equal(count("core.principal", "set-group-roles"), 2);
+      noGroupRoleDeltas(r);
+      assert.equal(await authenticates(), 401);
+    });
+
+test("key.revoke: two requests at one moment revoke the key once, and the one refused finishes by asking again", async () => {
+  const { r, roles, revoke, count } = await madeKey();
+  r.store("system.key").before.transaction = rendezvous(2);
+
+  const replies = await Promise.all([revoke(), revoke()]);
+  await r.settled();
+
+  assert.deepEqual(statuses(replies).sort(), [202, 412]);
+  assert.equal((await revoke()).statusCode, 204);
+  assert.deepEqual(actions(r, "system.key"), cleaned);
+  assert.deepEqual(await roles(), []);
+  assert.equal(count("core.principal", "remove-roles"), 1);
 });
 
 // Nothing overlaps here: one key's life, with every command and both key
@@ -1663,6 +1847,7 @@ test("key.create, then key.revoke twice: the key's place in the scene's group is
 test("session.start: a connection and the sessions that come from it start sessions for its network until its key is revoked", async () => {
   const r = await start();
   await verifiedNode(r);
+  await nodeScene(r);
   const created = await r.request("create.key.system", {
     payload: { name: "some-name", roles: ["some-role"] },
     context: inNode,
@@ -1781,6 +1966,66 @@ test("session.start: a connection and the sessions that come from it start sessi
   }
   assert.equal(sessions(), before + 5);
   await r.settled();
+});
+
+test("session.start: a key's connection and its sessions start nothing once the node's scene is deleted, or the key is put out of its group", async () => {
+  for (const end of [
+    // The scene's admin deletes it.
+    (r) =>
+      r.request("delete.scene.core", {
+        payload: { scene: inNode.scene },
+        context: inNode,
+      }),
+    // The scene's admin puts the key's principal out of the group.
+    (r, key) =>
+      r.request("change-principals.group.core", {
+        root: inNode.group.root,
+        options: { operation: "set", principals: [{ ...key.principal, roles: [] }] },
+        context: inNode,
+        claims,
+      }),
+  ]) {
+    const r = await start();
+    await verifiedNode(r);
+    await nodeScene(r);
+    const created = await r.request("create.key.system", {
+      payload: { name: "some-name", roles: ["some-role"] },
+      context: inNode,
+      claims,
+    });
+    await r.settled();
+    const [{ payload: key }] = r.store("system.key").events();
+    const asKey = { key: { root: created.body.root, service: "core", network } };
+    // What a gateway reads for a key's root and secret, and for a token that
+    // names a key.
+    const begin = () =>
+      r.request("start.session.core", {
+        payload: { device: { type: "desktop", platform: "browser", agent: "some-agent" } },
+        context: { network: key.network, ...asKey },
+      });
+    const started = await begin();
+    assert.equal(started.statusCode, 202);
+    const derived = started.body.context;
+
+    assert.equal((await end(r, key)).statusCode, 202);
+    await r.settled();
+
+    // At once, with the key never revoked: its connection and the session
+    // it started are refused as a revoked key's are.
+    assert.ok(!actions(r, "system.key").includes("revoke"));
+    for (const context of [{ network: key.network, ...asKey }, derived]) {
+      const refused = await r.request("start.session.core", {
+        payload: { device: { type: "desktop", platform: "browser", agent: "some-agent" } },
+        context,
+      });
+      assert.deepEqual(refused.error.toJSON(), {
+        statusCode: 401,
+        code: "InvalidCredentials",
+        message: "This key isn't valid.",
+        info: {},
+      });
+    }
+  }
 });
 
 // Emails. A session is saved to one, an account is given one, and a password

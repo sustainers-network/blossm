@@ -61,11 +61,11 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.1993`, from Toolbox source
-`7c3b0524a8286f3dc91649aa908b55a7ea8a59cd`.
+since is `@blossm/cli` `0.0.1997`, from Toolbox source
+`68f5c915ff83d351782e3f0b33f462f47547b21c`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.1993` on
-2026-12-08. `0.0.1993` makes a command gateway's build test wait until the
+`package.json` pins `@blossm/cli` to an exact version: `0.0.1997` on
+2026-12-09. `0.0.1993` makes a command gateway's build test wait until the
 gateway listens: with `0.0.1992` the `system.connection` gateway's build was
 refused a connection twice. Do not deploy with an earlier CLI than `0.0.1992`: from it on a
 command gateway names each caller with a keyed hash of its address, commands
@@ -329,7 +329,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1993` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1997` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
