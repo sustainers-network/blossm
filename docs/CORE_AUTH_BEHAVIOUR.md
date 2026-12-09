@@ -1617,42 +1617,36 @@ the caller sees for such an error is unknown.
   `principal` in the token. For a group that exists (a root is sent) the
   caller must be on the group's list of admins and have come through a network
   the group lets in, or 403. With no root anyone with a principal makes a new
-  group.
+  group. `group.change-principals` decides both.
 - Input: `principals`, each with `root`, `service`, `network` and `roles`
   (GroupAdmin, GroupMember). At most 100 a request, or 400. An empty root,
   service or role list is 400. An entry repeated with the same root, service
   and network is added once, with all its roles. Entries that share a root and
   differ in service or network stay apart, though a principal is its root
-  alone everywhere else: each gets an event on that one root, and for a new
-  group the caller's roles are taken from the first such entry only.
-- Preconditions: someone to be promoted who is off the list and still holds
-  the admin role is refused with 409: their last change is still being
-  written.
-- Result: 202, or 204 when nothing changes. For a new group the body holds
-  `receipt.group`, and the caller is its first admin.
-- Events: principal `add-roles` for each principal who gains a role, in
-  core.principal. Group `add-admins` for anyone promoted, numbered in a group
-  that exists. For a new group also `add-networks` with the caller's network.
-  The group events are in core.group.
-- Timing: in a group that exists the admin list is written before the answer
-  and the roles are queued after it. For a new group everything is queued.
-- Idempotency: a repeat with the same `headers.idempotency` is dropped event
-  by event. Without one, a repeat changes nothing only once the queued roles
-  are written: before that it finds them missing and queues them again, which
-  adds nothing twice. A repeat that makes a new group makes another: the root
-  is new each time.
-- Concurrency: of two changes to one group's admins at once, one is answered
-  412 and writes nothing. Additions that promote no one are not numbered and
-  do not compete.
-- Failure: if the list is refused nothing is queued. A role that is never
-  written after the list leaves the two disagreeing: repeating the change
-  writes the role again.
+  alone everywhere else: both name one record, and the request is then
+  answered 412.
+- Preconditions: none of its own. Nobody is told to wait for a change before
+  theirs.
+- Result: what `group.change-principals` answers for `add`, passed on: 202
+  once each principal named holds what it is to hold, or 204 when nothing
+  changes. For a new group the body holds `receipt.group`, and the caller is
+  its first admin.
+- Events: none of its own. It calls `group.change-principals` with
+  `operation: add` and the principals as sent.
+- Timing: answers after that call, which answers once the roles are written.
+- Idempotency: a repeat finds what it asks for held and answers 204. A repeat
+  while the roles of the first are not yet written sends them again and
+  answers 202. A repeat that makes a new group makes another: the root is new
+  each time.
+- Concurrency: of two changes to one group at once, one is answered 412 and
+  writes nothing. An addition that promotes no one competes too.
+- Failure: whatever `group.change-principals` fails with is passed on.
 - Tests: `services/core/domains/group/commands/add_principals/test/unit/main.js`,
   `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/6_admins.mjs`,
   `tools/e2e/scenarios/8_networks.mjs`
-- Assumed: an addition and a removal of one person crossing. A queued role
-  that is lost. A repeat before the queued roles are written. One root named
-  with two services or networks. A caller on a second network.
+- Assumed: one root named with two services or networks. A caller on a second
+  network. The generated steps against the real owner, which only a build
+  runs.
 - Risks: `services/core/RISKS.md` (Group, Principal, Retries)
 
 ### C.core.group.remove-principals
@@ -1663,32 +1657,125 @@ the caller sees for such an error is unknown.
   `principal` in the token and a root. The caller must have come through a
   network the group lets in and be in the group, or 403. A member may remove
   only themselves. An admin may remove anyone but themselves.
+  `group.change-principals` decides all of it.
 - Input: `principals`, each with `root`, `service`, `network` and optionally
   `roles` (GroupAdmin). With no roles the principal leaves the group. With
   GroupAdmin they become a member again. No limit on how many are named.
-- Preconditions: someone on the list who does not hold the admin role yet is
-  refused with 409: their promotion is still being written.
-- Result: 202, or 204 when nothing changes.
-- Events: principal `remove-roles` for each principal changed, in
-  core.principal. Group `remove-admins` naming everyone changed, numbered, in
-  core.group.
-- Timing: the admin list is written before the answer. The roles are queued
-  after it, so a scene token of someone put out works for a moment longer.
-- Idempotency: once the queued removals are written, a repeat finds nothing to
-  change and answers 204. Before that it finds the roles still held, writes
-  the admin list again and queues the removals again, which takes nothing
-  twice.
-- Concurrency: of two changes to one group's admins at once, one is answered
-  412 and writes nothing.
-- Failure: if the list is refused nothing is queued. A role removal that is
-  never written leaves the person off the list and holding the role: repeating
-  the removal writes it again.
+- Preconditions: none of its own. Nobody is told to wait for a change before
+  theirs.
+- Result: what `group.change-principals` answers for `remove`, passed on: 202
+  once each principal named holds what it is to hold, or 204 when nothing
+  changes.
+- Events: none of its own. It calls `group.change-principals` with
+  `operation: remove` and the principals as sent.
+- Timing: answers after that call, which answers once the roles are taken.
+  A scene token of someone put out works until its gateway reads the roles
+  again.
+- Idempotency: a repeat finds nothing to change and answers 204. A repeat
+  while the first has not reached the principal sends it there again and
+  answers 202.
+- Concurrency: of two changes to one group at once, one is answered 412 and
+  writes nothing.
+- Failure: whatever `group.change-principals` fails with is passed on.
 - Tests: `services/core/domains/group/commands/remove_principals/test/unit/main.js`,
   `tools/e2e/scenarios/4_team.mjs`, `tools/e2e/scenarios/6_admins.mjs`
-- Assumed: a removal and an addition crossing. A queued removal that is lost.
-  A repeat before the queued removals are written. A request that names very
-  many principals.
+- Assumed: a request that names very many principals. The generated steps
+  against the real owner, which only a build runs.
 - Risks: `services/core/RISKS.md` (Group, Principal)
+
+### C.core.group.change-principals
+
+- Procedure: `services/core/domains/group/commands/change_principals`
+- Caller: internal only, no gateway route. Called by `group.add-principals`,
+  `group.remove-principals`, `scene.register`, `key.create`, `key.revoke`,
+  `challenge.answer` and `challenge.password`. For `add` and `remove` on a
+  group that exists it asks what those rows say of the caller in the context,
+  read from the group's list of admins and, for a member who leaves, from the
+  group's record of them, or 403. `set` and `move` ask nobody: the commands
+  that send them have decided already.
+- Input: no payload. The group's `root`, and `options.operation`, one of
+  `add`, `remove`, `set` and `move`, or 400. For the first three
+  `principals`, each with `root`, `service`, `network` and `roles`. For
+  `move`, `from` and `to`, a principal each. For a `set` that makes a group,
+  `network`.
+- Preconditions: for `add`, `remove` and `move` the group exists, or 404. An
+  `add` with no root makes a group with the caller as admin and the caller's
+  network let in. A `set` on a root with no group makes one there.
+- Result: 202 once something was written and is written to each principal,
+  or once a record that had not reached its principal has. With
+  `receipt.group` when a group was made. 204 when every record, its
+  principal and what was asked agree already.
+- Events: all in core.group and in one write. For each principal whose
+  record is to say something else, `set-principal-roles` on a root worked
+  out from the group and the principal (SHA-256 of `group.principal`, the
+  group's network, service and root and the principal's root, shaped as a
+  uuid), numbered at that root's next number, with the group, the principal,
+  the roles it is to hold, all of them and lowest first, and `revision`,
+  which is that number. With them `set-admins` on the group with its whole
+  list of admins, numbered at the group's next number, written when the list
+  is the same too. For a new group also `add-networks`. `add` gives the
+  roles named beside what the record holds, and GroupMember always. `remove`
+  takes GroupAdmin when it is named and everything when no role is. `set`
+  gives exactly what is named. `move` gives `to` what both hold, `from`
+  nothing, and `from`'s place on the list to `to`.
+- Timing: the write is confirmed first. Then `group.apply-principal` is
+  called for each record written, and for each that agrees with what was
+  asked and was never finished, and the answer waits for all of them.
+- Idempotency: a repeat finds the records as asked. It answers 204 when each
+  is finished and its principal holds what it says. When one is not
+  finished it is sent to its principal again and the answer is 202. When one
+  is finished and its principal holds something else it is written again at
+  a new revision.
+- Concurrency: every change takes the group's next number, so of two changes
+  to one group read from the same state one is written and the other is
+  answered 412 with nothing written, roles included. A change sent by
+  someone put out between its read and its write loses its number the same
+  way. Changes to one principal each write a later revision, and the
+  principal's store keeps the highest it is sent: roles that arrive late,
+  twice or out of order end at the last record. Run under seeds, with the
+  roles delivered in every order, in `tools/test/stress_invariants.test.mjs`.
+- Failure: a taken number is 412. When the write is stored and a record does
+  not reach its principal, the failure is passed on with the record kept:
+  the record's notice sends it again, and so does the same change sent again.
+- Tests: `services/core/domains/group/commands/change_principals/test/unit/main.js`,
+  `services/core/domains/group/commands/change_principals/blossm.yaml`
+- Assumed: the generated steps against real stores and the real
+  `group.apply-principal`, which only a build runs. One root named twice in
+  one request with a different service or network.
+- Risks: `services/core/RISKS.md` (Group, Principal)
+
+### C.core.group.apply-principal
+
+- Procedure: `services/core/domains/group/commands/apply_principal`
+- Caller: internal only, no gateway route. Called by
+  `group.change-principals`, and pushed the notice of every
+  `set-principal-roles` event in core.group.
+- Input: no payload. A call names a record in `options`: `slice`, the root
+  it is on, and `revision`, its number there, or 400. A notice names the
+  event.
+- Preconditions: the event named is stored and is a `set-principal-roles`,
+  or 404 or 400.
+- Result: 204 once the event's work is stored as done, whoever did it.
+- Events: principal `set-group-roles` in core.principal, as the step
+  `principal-roles`: the group as `subject`, the roles the record says, each
+  in the shape the principal store keeps a role in, and the record's
+  `revision`. Then `complete-principal-roles` on the record in core.group,
+  not numbered, with the event's hash and the revision.
+- Timing: waits for both writes.
+- Idempotency: the step and the completion are each kept once for an event,
+  so a second run writes nothing. A finished event answers its stored
+  completion.
+- Concurrency: the call and the notice run the same steps at one moment and
+  one of each is kept. A record's roles written after a later record's are
+  a lower revision, and the principal's store leaves what it holds.
+- Failure: a step the principal's store refuses leaves the event unfinished:
+  the notice is answered 503 and sent again, and a call fails.
+- Tests: `services/core/domains/group/commands/apply_principal/test/unit/main.js`,
+  `services/core/domains/group/commands/apply_principal/blossm.yaml`
+- Assumed: the generated steps against real stores, which only a build runs.
+  A notice that is given up on: the record then waits for the same change to
+  be sent again.
+- Risks: `services/core/RISKS.md` (Principal)
 
 ### C.core.group.add-networks
 
@@ -1759,21 +1846,23 @@ the caller sees for such an error is unknown.
 ### S.core.group
 
 - Procedure: `services/core/domains/group/event_store`
-- Caller: the group commands, `scene.register`, `challenge.answer` (a merge)
-  and `key.revoke`, inside the deployment. On no gateway.
-- Input: actions `add-admins`, `remove-admins`, `replace-admins`,
-  `add-networks`, `remove-networks`. State is `admins` (principal roots) and
-  `networks`.
-- Result: additions skip what is there, removals skip what is not.
-  `replace-admins` gives the first root's place to the second only if the
-  first still has one.
-- Failure: a number already taken is 412. Writers that send no number
-  (`scene.register`, a merge, `key.revoke`) are queued and land in the order
-  the queue delivers them.
+- Caller: `group.change-principals`, `group.apply-principal`,
+  `group.add-networks` and `group.remove-networks`, inside the deployment. On
+  no gateway.
+- Input: actions `set-admins`, `set-principal-roles`,
+  `complete-principal-roles`, `add-networks`, `remove-networks`. A group's
+  state is `admins` (principal roots) and `networks`. A root worked out from
+  a group and one principal holds the group's record of that principal:
+  `group`, `principal`, the `roles` it is to hold, the `revision` that is,
+  and `applied`, the highest revision written to the principal.
+- Result: `set-admins` replaces the list whole. `set-principal-roles`
+  replaces the record's roles and revision. `complete-principal-roles` keeps
+  the highest revision it is sent. A network addition skips what is there, a
+  removal what is not.
+- Failure: a number already taken is 412, for every event sent with it.
 - Tests: `services/core/domains/group/event_store/blossm.yaml`
-- Assumed: an unnumbered writer landing between two numbered ones. The list
-  has no size limit.
-- Risks: `services/core/RISKS.md` (Principal)
+- Assumed: the list has no size limit. A record is never deleted.
+- Risks: `services/core/RISKS.md` (Group, Principal)
 
 ## Principal
 
@@ -1817,23 +1906,30 @@ the caller sees for such an error is unknown.
 ### S.core.principal
 
 - Procedure: `services/core/domains/principal/event_store`
-- Caller: `session.save` through the challenge, `account.register`, the
-  group commands, `scene.register`, `key.create` and `key.revoke`, inside the
-  deployment. On no gateway.
-- Input: actions `add-roles`, `remove-roles`, `set-subject`. A role is an id
-  and a subject (root, domain, service, network). Indexed by subject and by
-  `roles.subject.root`.
+- Caller: `session.save` through the challenge, `account.register`,
+  `group.apply-principal` and `key.create`, inside the deployment. On no
+  gateway.
+- Input: actions `add-roles`, `remove-roles`, `set-subject`,
+  `set-group-roles`. A role is an id and a subject (root, domain, service,
+  network). Indexed by subject and by `roles.subject.root`.
+  `set-group-roles` holds a group as `subject`, every role held in it and a
+  `revision`. The state also keeps `groupRoleRevisions`: for each group, the
+  highest revision written.
 - Result: `add-roles` skips roles held, `remove-roles` skips roles not held,
-  `set-subject` replaces the subject. To compare them a role's five parts are
-  joined by colons, and a role that is added, or kept through a removal, is
-  rebuilt by splitting at the colons again. A part that holds a colon is
-  therefore stored cut short and shifted, and two different roles can join to
-  the same text and be taken for one. Nothing refuses such a part.
+  `set-subject` replaces the subject. Both leave out any role whose subject
+  is a group: only `set-group-roles` changes those. It replaces everything
+  held in its group with its roles and keeps its revision, also when it
+  holds nothing. A lower revision than the one kept for the group changes
+  nothing. The same revision is written again as it is. To compare them a
+  role's five parts are joined by colons, and a role that is added, or kept
+  through a removal, is rebuilt by splitting at the colons again. A part
+  that holds a colon is therefore stored cut short and shifted, and two
+  different roles can join to the same text and be taken for one. Nothing
+  refuses such a part.
 - Failure: a number already taken is 412 (only a merge numbers its event).
-  Everything else is queued and lands in the order the queue delivers it.
 - Tests: `services/core/domains/principal/event_store/blossm.yaml`
-- Assumed: an addition and a removal of one role crossing in the queue. A
-  colon in a role part: no part written today holds one, and no test tries.
+- Assumed: a colon in a role part: no part written today holds one, and no
+  test tries. A group's revision is never deleted.
 - Risks: `services/core/RISKS.md` (Principal)
 
 ## Role

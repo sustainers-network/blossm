@@ -1,0 +1,187 @@
+name: change-principals
+domain: group
+service: core
+
+# The command takes no payload fields. What is asked of a group is named in
+# `options` by the command that calls this one, `group.add-principals`,
+# `group.remove-principals`, `scene.register`, `key.create`, `key.revoke`,
+# `challenge.answer` or `challenge.password`, and is never a caller's to
+# choose: no gateway has a route here.
+payload: {}
+
+dependencies:
+  "@blossm/uuid": "*"
+  "@blossm/errors": "*"
+
+devDependencies:
+  "mocha": "^11.6.0"
+
+# What the build runs against this command before deploying it.
+testing:
+  # Payloads for the validation made from `payload` above.
+  validate:
+    # Each of these must pass validation.
+    ok:
+      # An empty payload. No `bad` list is given, so the build tries no payload
+      # that should fail.
+      - {}
+
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
+  dependencies:
+    # The real command that writes each record to its principal.
+    - name: apply-principal
+      domain: group
+      service: core
+      procedure: command
+    # The principal store, which that command writes and this one reads.
+    - domain: principal
+      service: core
+      procedure: event-store
+
+  # Requests the build posts to the running command, in order and against the
+  # same stores. `root` is the group acted on.
+  steps:
+    # 0. A group that is not there is made with exactly what is named: 202,
+    # with the group.
+    - root: some-founded-group-root
+      options:
+        operation: set
+        network: local.network
+        principals:
+          - root: some-founder-root
+            service: core
+            network: local.network
+            roles:
+              - GroupMember
+              - GroupAdmin
+      response:
+        receipt:
+          group:
+            root: some-founded-group-root
+            service:
+            network:
+      code: 202
+
+    # 1. The same asked again: 204, and nothing is written.
+    - root: some-founded-group-root
+      options:
+        operation: set
+        network: local.network
+        principals:
+          - root: some-founder-root
+            service: core
+            network: local.network
+            roles:
+              - GroupMember
+              - GroupAdmin
+      code: 204
+
+    # 2. The group's admin adds a member: 202.
+    - root: some-founded-group-root
+      options:
+        operation: add
+        principals:
+          - root: some-member-root
+            service: core
+            network: local.network
+            roles:
+              - GroupMember
+      context:
+        network: local.network
+        principal:
+          root: some-founder-root
+          service: core
+          network: local.network
+      code: 202
+
+    # 3. A member adds someone: 403, only an admin may.
+    - root: some-founded-group-root
+      options:
+        operation: add
+        principals:
+          - root: some-other-root
+            service: core
+            network: local.network
+            roles:
+              - GroupMember
+      context:
+        network: local.network
+        principal:
+          root: some-member-root
+          service: core
+          network: local.network
+      code: 403
+
+    # 4. The admin's place and roles are moved to another principal: 202.
+    - root: some-founded-group-root
+      options:
+        operation: move
+        from:
+          root: some-founder-root
+          service: core
+          network: local.network
+        to:
+          root: some-account-principal-root
+          service: core
+          network: local.network
+      code: 202
+
+    # 5. The first admin is one no longer, and removes nobody: 403.
+    - root: some-founded-group-root
+      options:
+        operation: remove
+        principals:
+          - root: some-member-root
+            service: core
+            network: local.network
+      context:
+        network: local.network
+        principal:
+          root: some-founder-root
+          service: core
+          network: local.network
+      code: 403
+
+    # 6. The principal that took the place removes the member: 202.
+    - root: some-founded-group-root
+      options:
+        operation: remove
+        principals:
+          - root: some-member-root
+            service: core
+            network: local.network
+      context:
+        network: local.network
+        principal:
+          root: some-account-principal-root
+          service: core
+          network: local.network
+      code: 202
+
+    # 7. Removing someone who is not in the group changes nothing: 204.
+    - root: some-founded-group-root
+      options:
+        operation: remove
+        principals:
+          - root: some-member-root
+            service: core
+            network: local.network
+      context:
+        network: local.network
+        principal:
+          root: some-account-principal-root
+          service: core
+          network: local.network
+      code: 204
+
+    # 8. Nothing asked: 400.
+    - root: some-founded-group-root
+      code: 400
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-group-change-principals@blossm-network-development.iam.gserviceaccount.com

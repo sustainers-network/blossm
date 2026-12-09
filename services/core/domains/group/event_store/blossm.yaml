@@ -8,16 +8,20 @@ isPublic: true
 # The actions an event in this store can have. The store refuses an event with
 # any other.
 actions:
-  # Who runs the group. Members and their roles live on each principal; the
-  # admins are listed here as well, so that the group's commands decide who
-  # may change it from a record that changes in order. A command that changes
-  # an existing group's admins numbers its event, so two such changes can't
-  # both be written from the same state.
+  # Who runs the group: the whole list of admins. `group.change-principals`
+  # writes it with every change to who is in the group, an unchanged list
+  # too, and numbers it, so that two changes read from the same state can't
+  # both be written.
+  - set-admins
+  # Everything one principal is to hold in the group, on a root worked out
+  # from the two, with its revision: the event's own number there.
+  # `group.change-principals` writes it, numbered, with the list above.
+  - set-principal-roles
+  # That revision is written to the principal. `group.apply-principal`
+  # writes it once it is.
+  - complete-principal-roles
   - add-admins
-  # Sent for everyone put out of the group, admin or not.
   - remove-admins
-  # Two roots: the first gives its place to the second, if it still has one.
-  # A session's principal hands over to its account's this way.
   - replace-admins
   - add-networks
   - remove-networks
@@ -30,6 +34,23 @@ schema:
   # Principal roots.
   admins:
     - String
+  # Only on a root worked out from a group and one principal: the two, the
+  # roles the principal is to hold in the group, the revision that is, and
+  # the highest revision written to the principal so far. `source` is on a
+  # `complete-principal-roles`: the hash of the event it finished.
+  group:
+    root: String
+    service: String
+    network: String
+  principal:
+    root: String
+    service: String
+    network: String
+  roles:
+    - String
+  revision: Number
+  applied: Number
+  source: String
 
 dependencies:
   "@blossm/array-difference": "*"
@@ -51,8 +72,8 @@ testing:
       payload:
         networks:
           - some.network
-    # An admin added, on the same root. The state must hold the admin.
-    - action: add-admins
+    # The admins set, on the same root. The state must hold the admin.
+    - action: set-admins
       payload:
         admins:
           - some-principal-root
@@ -69,10 +90,9 @@ testing:
   # with `state` (empty when left out) and `payload`. The answer must equal
   # `result`, or the payload when no result is given.
   handlers:
-    - action: add-admins
+    - action: set-admins
       examples:
-        # Adding an admin who is one already and one who is not: only the new
-        # one is added, and the networks are kept.
+        # The list is replaced whole, and the networks are kept.
         - state:
             networks:
               - some.network
@@ -80,83 +100,94 @@ testing:
               - some-root
           payload:
             admins:
-              - some-root
               - some-other-root
           result:
             networks:
               - some.network
             admins:
-              - some-root
               - some-other-root
-        # Adding an admin to a group with no state: the list starts with them.
+    - action: set-principal-roles
+      examples:
+        # A principal's roles in the group, with their revision.
         - state: {}
           payload:
-            admins:
-              - some-root
+            group:
+              root: some-group-root
+              service: core
+              network: some.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: some.network
+            roles:
+              - GroupMember
+            revision: 0
+        # A later revision that holds nothing replaces the roles, and what
+        # was written to the principal so far stays named.
+        - state:
+            group:
+              root: some-group-root
+              service: core
+              network: some.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: some.network
+            roles:
+              - GroupMember
+            revision: 0
+            applied: 0
+          payload:
+            group:
+              root: some-group-root
+              service: core
+              network: some.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: some.network
+            roles: []
+            revision: 2
           result:
-            admins:
-              - some-root
-    - action: replace-admins
+            group:
+              root: some-group-root
+              service: core
+              network: some.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: some.network
+            roles: []
+            revision: 2
+            applied: 0
+    - action: complete-principal-roles
       examples:
-        # The first root is an admin: the second takes its place and the other
-        # admin stays.
+        # A revision written to the principal is named.
         - state:
-            admins:
-              - some-root
-              - some-other-root
+            roles:
+              - GroupMember
+            revision: 0
           payload:
-            admins:
-              - some-root
-              - some-new-root
+            source: some-event-hash
+            revision: 0
           result:
-            admins:
-              - some-new-root
-              - some-other-root
-        # No place to give.
+            roles:
+              - GroupMember
+            revision: 0
+            applied: 0
+        # An earlier revision finished after a later one: the later one
+        # stays named.
         - state:
-            admins:
-              - some-other-root
+            roles: []
+            revision: 2
+            applied: 2
           payload:
-            admins:
-              - some-root
-              - some-new-root
+            source: some-event-hash
+            revision: 0
           result:
-            admins:
-              - some-other-root
-        # The second is already an admin.
-        - state:
-            admins:
-              - some-root
-              - some-other-root
-          payload:
-            admins:
-              - some-root
-              - some-other-root
-          result:
-            admins:
-              - some-other-root
-    - action: remove-admins
-      examples:
-        # Removing an admin and someone who is not one: the admin goes and the
-        # other admin stays.
-        - state:
-            admins:
-              - some-root
-              - some-other-root
-          payload:
-            admins:
-              - some-root
-              - some-member-root
-          result:
-            admins:
-              - some-other-root
-        # Removing from a group with no state: the admins are an empty list.
-        - state: {}
-          payload:
-            admins:
-              - some-root
-          result:
-            admins: []
+            roles: []
+            revision: 2
+            applied: 2
     - action: add-networks
       examples:
         # Adding a network that is in already and one that is not: only the new

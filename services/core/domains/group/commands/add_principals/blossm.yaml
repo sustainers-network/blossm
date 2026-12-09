@@ -22,14 +22,10 @@ payload:
       network: domain
 
 dependencies:
-  "@blossm/uuid": "*"
   "@blossm/errors": "*"
 
 devDependencies:
   "mocha": "^11.6.0"
-  "chai": "^5.2.0"
-  "sinon": "^21.0.0"
-  "sinon-chai": "^4.0.0"
 
 # What the build runs against this command before deploying it.
 testing:
@@ -118,6 +114,17 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The real command that owns who is in a group: it decides who may and
+    # writes everything.
+    - name: change-principals
+      domain: group
+      service: core
+      procedure: command
+    # The real command that one calls to write each principal its roles.
+    - name: apply-principal
+      domain: group
+      service: core
+      procedure: command
     # The principal store, where each member's roles in the group are written.
     - domain: principal
       service: core
@@ -143,29 +150,10 @@ testing:
         - domain: group
           service: core
           root: some-group-root
-          action: add-admins
+          action: set-admins
           payload:
             admins:
               - some-admin-root
-        # The same admin's member and admin roles, on the principal.
-        - domain: principal
-          service: core
-          root: some-admin-root
-          action: add-roles
-          payload:
-            roles:
-              - id: GroupMember
-                subject:
-                  root: some-group-root
-                  domain: group
-                  service: core
-                  network: local.network
-              - id: GroupAdmin
-                subject:
-                  root: some-group-root
-                  domain: group
-                  service: core
-                  network: local.network
       payload:
         principals:
           - roles:

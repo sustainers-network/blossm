@@ -29,18 +29,8 @@ payload:
               - GroupAdmin
         optional: true
 
-dependencies:
-  # At least the runtime that writes a numbered event before queuing the
-  # command's other events. With an older one, a refused removal would still
-  # remove the member's roles.
-  "@blossm/command": ">=0.0.338"
-  "@blossm/errors": "*"
-
 devDependencies:
   "mocha": "^11.6.0"
-  "chai": "^5.2.0"
-  "sinon": "^21.0.0"
-  "sinon-chai": "^4.0.0"
 
 # What the build runs against this command before deploying it.
 testing:
@@ -141,6 +131,17 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The real command that owns who is in a group: it decides who may and
+    # writes everything.
+    - name: change-principals
+      domain: group
+      service: core
+      procedure: command
+    # The real command that one calls to write each principal its roles.
+    - name: apply-principal
+      domain: group
+      service: core
+      procedure: command
     # The principal store, where each member's roles in the group are removed.
     - domain: principal
       service: core
@@ -165,36 +166,48 @@ testing:
         - domain: group
           service: core
           root: some-group-root
-          action: add-admins
+          action: set-admins
           payload:
             admins:
               - some-admin-root
               - some-deputy-root
-        # The first admin's member and admin roles.
-        - domain: principal
+        # The group's record of a plain member, removed in step 0, on the root worked out from the
+        # group and that principal.
+        - domain: group
           service: core
-          root: some-admin-root
-          action: add-roles
+          root: 56d38545-7f5c-4510-920b-2a00f8926016
+          action: set-principal-roles
           payload:
+            group:
+              root: some-group-root
+              service: core
+              network: local.network
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
             roles:
-              - id: GroupMember
-                subject:
-                  root: some-group-root
-                  domain: group
-                  service: core
-                  network: local.network
-              - id: GroupAdmin
-                subject:
-                  root: some-group-root
-                  domain: group
-                  service: core
-                  network: local.network
-        # A plain member, removed in step 0.
+              - GroupMember
+            revision: 0
+        # That record is written to the principal.
+        - domain: group
+          service: core
+          root: 56d38545-7f5c-4510-920b-2a00f8926016
+          action: complete-principal-roles
+          payload:
+            source: some-event-hash
+            revision: 0
+        # What the record says, held by the principal.
         - domain: principal
           service: core
           root: some-principal-root
-          action: add-roles
+          action: set-group-roles
           payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: local.network
             roles:
               - id: GroupMember
                 subject:
@@ -202,12 +215,44 @@ testing:
                   domain: group
                   service: core
                   network: local.network
-        # A plain member, who leaves in step 5.
+            revision: 0
+        # The group's record of a plain member, who leaves in step 5, on the root worked out from the
+        # group and that principal.
+        - domain: group
+          service: core
+          root: c323f9c8-1547-46c0-80b2-fd572bf02c95
+          action: set-principal-roles
+          payload:
+            group:
+              root: some-group-root
+              service: core
+              network: local.network
+            principal:
+              root: some-leaver-root
+              service: core
+              network: local.network
+            roles:
+              - GroupMember
+            revision: 0
+        # That record is written to the principal.
+        - domain: group
+          service: core
+          root: c323f9c8-1547-46c0-80b2-fd572bf02c95
+          action: complete-principal-roles
+          payload:
+            source: some-event-hash
+            revision: 0
+        # What the record says, held by the principal.
         - domain: principal
           service: core
           root: some-leaver-root
-          action: add-roles
+          action: set-group-roles
           payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: local.network
             roles:
               - id: GroupMember
                 subject:
@@ -215,12 +260,45 @@ testing:
                   domain: group
                   service: core
                   network: local.network
-        # The second admin's member and admin roles.
+            revision: 0
+        # The group's record of the second admin, on the root worked out from the
+        # group and that principal.
+        - domain: group
+          service: core
+          root: 43d9df81-b0f2-4d38-adcb-8887a645dcc1
+          action: set-principal-roles
+          payload:
+            group:
+              root: some-group-root
+              service: core
+              network: local.network
+            principal:
+              root: some-deputy-root
+              service: core
+              network: local.network
+            roles:
+              - GroupMember
+              - GroupAdmin
+            revision: 0
+        # That record is written to the principal.
+        - domain: group
+          service: core
+          root: 43d9df81-b0f2-4d38-adcb-8887a645dcc1
+          action: complete-principal-roles
+          payload:
+            source: some-event-hash
+            revision: 0
+        # What the record says, held by the principal.
         - domain: principal
           service: core
           root: some-deputy-root
-          action: add-roles
+          action: set-group-roles
           payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: local.network
             roles:
               - id: GroupMember
                 subject:
@@ -234,6 +312,7 @@ testing:
                   domain: group
                   service: core
                   network: local.network
+            revision: 0
       payload:
         principals:
           - root: some-principal-root

@@ -79,7 +79,7 @@ testing:
         - domain: group
           service: core
           root: some-group-root
-          action: add-admins
+          action: set-admins
           payload:
             admins:
               - some-principal-root
@@ -87,7 +87,7 @@ testing:
         - domain: group
           service: core
           root: some-member-group-root
-          action: add-admins
+          action: set-admins
           payload:
             admins:
               - some-other-principal-root
