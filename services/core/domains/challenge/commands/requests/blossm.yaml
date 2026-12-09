@@ -1,0 +1,181 @@
+name: requests
+domain: challenge
+service: core
+
+# The command refuses a request (403) whose context does not name a session:
+# every command that calls it runs for one. The build first posts with an
+# empty context and expects that 403.
+contexts:
+  - session
+
+# The command takes no payload fields. What is asked of a count is named in
+# `options` by the command that calls this one, `challenge.password`,
+# `challenge.issue-factor` or `challenge.answer`, and is never a caller's to
+# choose: no gateway has a route here.
+payload: {}
+
+dependencies:
+  "@blossm/errors": "*"
+
+devDependencies:
+  "mocha": "^11.6.0"
+
+# What the build runs against this command before deploying it.
+testing:
+  # Payloads for the validation made from `payload` above.
+  validate:
+    # Each of these must pass validation.
+    ok:
+      # An empty payload. No `bad` list is given, so the build tries no payload
+      # that should fail.
+      - {}
+
+  # Procedures the build starts beside this command, each the real thing.
+  dependencies:
+    # The challenge store, the command's own: every count is an aggregate in
+    # it.
+    - domain: challenge
+      procedure: event-store
+      service: core
+
+  # Requests the build posts to the running command, in order.
+  steps:
+    # A password's place is held on a count that has room: 200, with where it
+    # is held.
+    - options:
+        operation: reserve
+        kind: password
+        identity: some-identity
+      callerHmac: "1111111111111111111111111111111111111111111111111111111111111111"
+      context:
+        session:
+          root: some-session-root
+          service: core
+          network: local.network
+      response:
+        reservation:
+          root:
+          requestId:
+      code: 200
+
+    # A second proof's place is counted under the id it is given: 200, with
+    # that id.
+    - options:
+        operation: reserve
+        kind: factor
+        identity: some-identity
+        requestId: some-challenge-root
+      callerHmac: "1111111111111111111111111111111111111111111111111111111111111111"
+      context:
+        session:
+          root: some-session-root
+          service: core
+          network: local.network
+      response:
+        reservation:
+          root:
+          requestId: some-challenge-root
+      code: 200
+
+    # A sixth password for one account from one caller within 15 minutes:
+    # 409, and no place is held. The count's root is the one worked out from
+    # `identity` and the name in `callerHmac`.
+    - pre:
+        # One of five tries counted for the caller, dated so that it is always
+        # within the last 15 minutes.
+        - domain: challenge
+          service: core
+          root: 0abc2e3d-9d0b-4434-84ee-487b5b00148c
+          action: request
+          payload:
+            requested: 9999-12-31T00:00:00.000Z
+            requestId: some-request-id-1
+        # One of five tries counted for the caller, dated so that it is always
+        # within the last 15 minutes.
+        - domain: challenge
+          service: core
+          root: 0abc2e3d-9d0b-4434-84ee-487b5b00148c
+          action: request
+          payload:
+            requested: 9999-12-31T00:00:00.000Z
+            requestId: some-request-id-2
+        # One of five tries counted for the caller, dated so that it is always
+        # within the last 15 minutes.
+        - domain: challenge
+          service: core
+          root: 0abc2e3d-9d0b-4434-84ee-487b5b00148c
+          action: request
+          payload:
+            requested: 9999-12-31T00:00:00.000Z
+            requestId: some-request-id-3
+        # One of five tries counted for the caller, dated so that it is always
+        # within the last 15 minutes.
+        - domain: challenge
+          service: core
+          root: 0abc2e3d-9d0b-4434-84ee-487b5b00148c
+          action: request
+          payload:
+            requested: 9999-12-31T00:00:00.000Z
+            requestId: some-request-id-4
+        # One of five tries counted for the caller, dated so that it is always
+        # within the last 15 minutes.
+        - domain: challenge
+          service: core
+          root: 0abc2e3d-9d0b-4434-84ee-487b5b00148c
+          action: request
+          payload:
+            requested: 9999-12-31T00:00:00.000Z
+            requestId: some-request-id-5
+      options:
+        operation: reserve
+        kind: password
+        identity: some-limited-identity
+      callerHmac: "7777777777777777777777777777777777777777777777777777777777777777"
+      context:
+        session:
+          root: some-session-root
+          service: core
+          network: local.network
+      code: 409
+
+    # A place that was never held cannot be counted: 500, since only a
+    # caller's mistake asks for it.
+    - options:
+        operation: commit
+        reservation:
+          root: some-count-root
+          requestId: some-unknown-request-id
+      context:
+        session:
+          root: some-session-root
+          service: core
+          network: local.network
+      code: 500
+
+    # Taking back a place the count does not hold takes nothing back: 204.
+    - options:
+        operation: release
+        reservation:
+          root: some-count-root
+          requestId: some-unknown-request-id
+      context:
+        session:
+          root: some-session-root
+          service: core
+          network: local.network
+      code: 204
+
+    # Nothing asked: 400.
+    - context:
+        session:
+          root: some-session-root
+          service: core
+          network: local.network
+      code: 400
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-challenge-requests@blossm-network-development.iam.gserviceaccount.com
