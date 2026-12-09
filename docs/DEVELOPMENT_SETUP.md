@@ -834,12 +834,18 @@ yarn -s register-node \
   --core-network development.blossm.network \
   --node-network <the other network's domain, lower case> \
   --email <an address you can read> \
-  --out <an absolute path, outside every repository, of a file that is not there> \
+  --out <an absolute path of a file that is not there, in a directory of yours alone> \
   --key-name '<a label for the key>'
 ```
 
 `--core-network` is given every time and has to be
 `development.blossm.network`, the one network the tool may be pointed at.
+
+`--out` has to be in a directory that is there, is owned by you, is not
+writable by your group or by anyone else, and is in no repository: no
+directory above it holds a `.git`. Nothing may be at the path, a link
+included. A directory made with `mkdir -m 700` under your home, outside
+your checkouts, will do. The directories above it are not looked at.
 
 What it does, in order, each a request to this network's gateways:
 
@@ -860,11 +866,18 @@ What it does, in order, each a request to this network's gateways:
 
    Publish it, wait for it to be served, and press Enter to have it checked
    again, as often as it takes. With `--no-wait` the run stops there, exit
-   code 3.
-5. It makes the output file, empty, readable and writable by you alone, and
-   refuses if anything is at that path. Only then `key.create`, once.
-6. It writes the secret to the file, its exact bytes with no newline, and
-   has the disk take it before it goes on.
+   code 3. Verified now or before, the answer names the network the node
+   was registered for, and the run stops there, with nothing made, if that
+   is not `--node-network`: this is what finds a `--scene` of another
+   network's node.
+5. It looks at the directory again, since a sign-in and a wait for DNS have
+   passed, makes the output file, empty, readable and writable by you alone,
+   and refuses if anything is at that path. Only then `key.create`, once.
+6. It checks that the path still leads to the file it made, writes the
+   secret to it, its exact bytes with no newline, and has the disk take the
+   file and the directory's entry before it goes on. If the file or its
+   directory was moved or replaced in the meantime the secret is written
+   nowhere, and the key is named for you to revoke.
 7. `connection.open` with the key's root and the secret. Only a 200 with a
    token for the node's network counts. The token is dropped.
 
@@ -887,7 +900,13 @@ each run signs in again with a new code.
 | After the node was registered, verified or not | The node and its scene | The same command with `--scene <the scene's root, as printed>`. It registers nothing, enters the scene and goes on from the DNS check |
 | "Making the key failed" | No file. Perhaps a key nobody holds the secret of, which opens nothing | The same command with `--scene`. It makes another key |
 | "did not open a connection", or the run died after "Made the key" | The file with the secret, and the key | Only the proof: `yarn -s register-node --core-network development.blossm.network --node-network <domain> --out <the file> --prove <the key's root>` |
-| "could not be written whole" | A file with part of a secret, and a key | Revoke that key (`key.revoke` with its root, from a session in the node's scene), remove the file, then the same command with `--scene` |
+| "could not be written whole" | A key, and a file with part of its secret, or no file when nothing was written | Revoke that key (`key.revoke` with its root, from a session in the node's scene), remove the file, then the same command with `--scene` |
+| "moved or replaced while the key ... was made" | A key whose secret was written nowhere | Revoke that key, find out what replaced the file, then the same command with `--scene` |
+| The run was killed between making the file and the key's answer | An empty file, and perhaps a key nobody holds the secret of | Remove the empty file, then the same command with `--scene` |
+
+The proof reads only a plain file that is yours, readable and writable by
+you alone, with one name and no link in its place, and reads it through the
+one opening it checked.
 
 The same command without `--scene` registers a second node for the same
 domain, with another root and so another DNS record: a node is known by the

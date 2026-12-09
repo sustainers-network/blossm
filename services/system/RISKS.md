@@ -177,10 +177,20 @@ it is closed.
     it from the disk.
   - A run without `--scene` after a node was registered makes a second
     node for the same domain. Nothing here lists or removes a node.
-  - With `--scene` the tool cannot tell which network a verified node was
-    registered for until the key's connection token names it. A scene of
-    another verified node gets a key before the proof fails, and that key
-    is the owner's to revoke.
+  - It needs `node.verify` to answer the node's network, which it does from
+    this change on. Against a `node.verify` deployed before it, every run
+    stops at the DNS check with nothing made.
+  - The file is made, checked and removed by its path, since Node opens no
+    file relative to an open directory. The tool checks that the path still
+    leads to the file it made before it writes and before it removes, and
+    writes only to the file it holds open. Something that replaces the file
+    or its directory in the moment between a check and a removal can still
+    have an empty file of its own removed. Only someone who can write to the
+    owner's own directory can do that.
+  - Only the file's own directory has to be the owner's alone. A directory
+    above it that someone else can write to lets them replace it, which the
+    tool finds out when it looks again and stops, with a key to revoke if
+    one was already made.
   - The mailed code is read from the terminal in raw mode. A terminal that
     records its input, or a screen share, is outside the tool.
 - **A key nobody holds the secret of stays.** Nothing lists a node's keys or

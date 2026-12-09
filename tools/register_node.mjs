@@ -42,6 +42,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { actor, tokenClaims } from "./e2e/actor.mjs";
+import { errorName } from "./e2e/shown.mjs";
 
 // The one network this tool may be pointed at. ponytail: one name, as the
 // stress canary pins it; make it a list when there is a second environment.
@@ -115,12 +116,32 @@ export const options = (argv) => {
   };
 };
 
-// Where the secret may be kept: an absolute path, in a directory that is
-// there and is in no repository, so that the secret cannot be committed.
-// With `kept` the file has to be there, a plain file; without, nothing may
-// be there, a link that leads nowhere included. Answers the path with its
-// directory's links followed.
-export const place = (out, { kept = false } = {}) => {
+// Whether two readings are of the same file or directory.
+const same = (a, b) => a.dev === b.dev && a.ino === b.ino;
+
+// Why a directory may not hold the secret, or nothing. It has to be the
+// owner's own, with nobody else able to write to it, so that nobody else
+// can put something in the file's place: owned by the user who runs the
+// tool and not writable by its group or by others. And it has to be in no
+// repository, so that the secret cannot be committed. `dir` is a path with
+// its links followed, and `held` what is known of the directory there.
+const unfit = (dir, held) => {
+  if (!held.isDirectory()) return "--out is in something that is not a directory.";
+  if (held.uid !== process.getuid() || held.mode & 0o022)
+    return "--out is in a directory that is not yours alone: it has to be owned by you and writable by nobody else.";
+  for (let at = dir; ; at = path.dirname(at)) {
+    if (fs.existsSync(path.join(at, ".git")))
+      return "--out is inside a repository. Keep the secret somewhere that is never committed.";
+    if (at == path.dirname(at)) return;
+  }
+};
+
+// Where the secret is to be kept: an absolute path, in a directory that is
+// fit for it, with nothing there yet, a link that leads nowhere included.
+// Answers the path with its directory's links followed. This is a first
+// look, so that a path that will not do is refused before anything is
+// sent: `reserve` looks again when the file is made.
+export const place = (out) => {
   if (!path.isAbsolute(out)) refuse("--out has to be an absolute path.", 2);
   let dir;
   try {
@@ -128,16 +149,11 @@ export const place = (out, { kept = false } = {}) => {
   } catch {
     refuse("--out is in a directory that is not there.", 2);
   }
-  if (!fs.statSync(dir).isDirectory()) refuse("--out is in something that is not a directory.", 2);
-  for (let at = dir; ; at = path.dirname(at)) {
-    if (fs.existsSync(path.join(at, ".git")))
-      refuse("--out is inside a repository. Keep the secret somewhere that is never committed.", 2);
-    if (at == path.dirname(at)) break;
-  }
+  const problem = unfit(dir, fs.statSync(dir));
+  if (problem) refuse(problem, 2);
   const file = path.join(dir, path.basename(out));
   const found = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (kept && !found?.isFile()) refuse("--out is not a file an earlier run kept.", 2);
-  if (!kept && found)
+  if (found)
     refuse(
       found.isSymbolicLink()
         ? "--out is a link. Name a file that is not there yet."
@@ -147,25 +163,126 @@ export const place = (out, { kept = false } = {}) => {
   return file;
 };
 
-// Makes the file, empty, for the owner alone. Fails when anything is there,
-// and never follows a link. The mode is set again on the open file, so that
-// no umask leaves it wider or narrower.
+// Makes the file, empty, for the owner alone, and holds on to it and to its
+// directory. Time has passed since `place` looked, a sign-in and perhaps a
+// long wait for DNS, so the directory is opened and looked at again here:
+// still where its path leads, still fit. The file is made only if nothing
+// is there, never through a link, and its mode is set on the open file, so
+// that no umask leaves it wider or narrower.
+//
+// Node opens a file by its path alone, so what is held is checked against
+// the path afterwards, and again before every use: `bound` says whether the
+// path still leads, through the same directory, to the very file that was
+// made, with no other name. What the tool writes goes to the open file.
+// What it removes it removes by path, and only while `bound` and empty.
+// Throws a Refusal when the directory will not do, and anything else when
+// the file cannot be made.
 const reserve = (file) => {
-  const { O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW } = fs.constants;
-  const fd = fs.openSync(file, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600);
-  fs.fchmodSync(fd, 0o600);
-  return fd;
+  const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW, O_DIRECTORY } = fs.constants;
+  const dir = path.dirname(file);
+  const dirFd = fs.openSync(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  const held = fs.fstatSync(dirFd);
+  let fd;
+  const close = () => {
+    for (const open of [fd, dirFd]) if (open !== undefined) fs.closeSync(open);
+  };
+  const there = () => {
+    try {
+      return fs.realpathSync(dir) == dir && same(fs.statSync(dir), held);
+    } catch {
+      return false;
+    }
+  };
+  const bound = () => {
+    try {
+      const made = fs.fstatSync(fd);
+      return there() && made.isFile() && made.nlink === 1 && same(fs.lstatSync(file), made);
+    } catch {
+      return false;
+    }
+  };
+  try {
+    if (!there()) refuse("--out is in a directory that was replaced while this ran.");
+    const problem = unfit(dir, held);
+    if (problem) refuse(problem);
+    fd = fs.openSync(file, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600);
+    fs.fchmodSync(fd, 0o600);
+    if (!bound()) refuse("--out is in a directory that was replaced while this ran.");
+  } catch (error) {
+    // A file made a moment ago in a place that then moved is left alone.
+    close();
+    throw error;
+  }
+  return {
+    bound,
+    size: () => fs.fstatSync(fd).size,
+    // Takes the reservation away again: only the very file that was made,
+    // and only while it is empty. Says whether it did.
+    remove: () => {
+      const removing = bound() && fs.fstatSync(fd).size === 0;
+      if (removing) fs.unlinkSync(file);
+      close();
+      return removing;
+    },
+    // Writes every byte, however few the system takes at a time, and has
+    // the disk take the file and then the directory's entry for it.
+    keep: (bytes, write) => {
+      for (let at = 0; at < bytes.length; ) {
+        const wrote = write(fd, bytes, at, bytes.length - at);
+        if (!Number.isInteger(wrote) || wrote <= 0) throw new Error("nothing was written");
+        at += wrote;
+      }
+      fs.fsyncSync(fd);
+      fs.fsyncSync(dirFd);
+      close();
+    },
+  };
 };
 
-// What is said of a request that did not go as asked: its status and the
-// name of its error, and nothing else of its answer.
+// The secret an earlier run kept, read for the proof. The file is opened
+// once, never through a link, and what was opened is what is looked at and
+// read: a plain file of the owner's, for the owner alone, with one name.
+// It is never opened again by its path.
+const kept = (out) => {
+  if (!path.isAbsolute(out)) refuse("--out has to be an absolute path.", 2);
+  const no = () => refuse("--out is not a file this tool kept: a plain file of yours, for you alone.", 2);
+  let fd;
+  try {
+    fd = fs.openSync(out, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  } catch {
+    no();
+  }
+  try {
+    const held = fs.fstatSync(fd);
+    if (
+      !held.isFile() ||
+      held.uid !== process.getuid() ||
+      (held.mode & 0o777) !== 0o600 ||
+      held.nlink !== 1 ||
+      held.size < 1 ||
+      held.size > 4096
+    )
+      no();
+    return fs.readFileSync(fd, "utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
+// What is said of a request that did not go as asked: its status, a number,
+// and its error's name when that is one of the names this network's errors
+// have. Nothing else of an answer is ever copied into what is printed: a
+// value from outside may be a secret, whatever it is called.
 const said = ({ status, body } = {}) =>
-  `status ${status}${typeof body?.code == "string" && /^[A-Za-z]+$/.test(body.code) ? ` ${body.code}` : ""}`;
+  `status ${Number(status)}${errorName(body?.code) ? ` ${errorName(body.code)}` : ""}`;
+
+// The errors a request that got no answer is known to end with.
+const UNANSWERED = ["TimeoutError", "AbortError", "TypeError"];
 
 // The network's gateways as one caller, with the cookies held in memory
 // only. A redirect is refused: nothing this tool sends is sent on to
 // somewhere else. A request that gets no answer is `{ unanswered }` with
-// the error's name, never its message.
+// the error's name when it is a known one, and never its message.
 const caller = ({ fetchFn, timeout }) => {
   const person = actor("owner", {
     network: CORE,
@@ -174,17 +291,17 @@ const caller = ({ fetchFn, timeout }) => {
   });
   const safely = (fn) => (...args) =>
     fn(...args).catch((error) => ({
-      unanswered: typeof error?.name == "string" && /^[A-Za-z]+$/.test(error.name) ? error.name : "Error",
+      unanswered: UNANSWERED.includes(error?.name) ? ` (${error.name})` : "",
     }));
   return { context: person.context, command: safely(person.command) };
 };
-const outcome = (reply) => (reply.unanswered ? `no answer (${reply.unanswered})` : said(reply));
+const outcome = (reply) => (reply.unanswered !== undefined ? `no answer${reply.unanswered}` : said(reply));
 
 // Checks that the kept secret opens a connection for the key: a 200 with a
 // token for the node's network. The token is looked at and dropped.
 const prove = async ({ person, root, secret, nodeNetwork }) => {
   const reply = await person.command("connection.system", "open", {}, { auth: { basic: `${root}:${secret}` } });
-  if (reply.unanswered || reply.status != 200) return outcome(reply);
+  if (reply.unanswered !== undefined || reply.status != 200) return outcome(reply);
   const token = reply.body?.token?.value;
   if (typeof token != "string" || !token) return "status 200 with no token";
   let network;
@@ -200,29 +317,38 @@ const prove = async ({ person, root, secret, nodeNetwork }) => {
 // returns once the owner has pressed Enter. Both are the terminal's in a
 // real run. Returns the exit code: 0 done, 1 failed, 2 refused before
 // anything was sent, 3 waiting for the DNS record.
-export const work = async ({ argv, fetchFn = fetch, ask, pause, print, timeout = 90000, sleep = (ms) => new Promise((go) => setTimeout(go, ms)) }) => {
+export const work = async ({
+  argv,
+  fetchFn = fetch,
+  ask,
+  pause,
+  print,
+  timeout = 90000,
+  sleep = (ms) => new Promise((go) => setTimeout(go, ms)),
+  write = fs.writeSync,
+}) => {
   const { nodeNetwork, email, out, keyName, scene, prove: proving, wait } = options(argv);
-  const file = place(out, { kept: Boolean(proving) });
   const person = caller({ fetchFn, timeout });
 
   if (proving) {
-    const failed = await prove({ person, root: proving, secret: fs.readFileSync(file, "utf8"), nodeNetwork });
-    if (failed) refuse(`The key ${proving} did not open a connection: ${failed}. The file is kept: ${file}`);
-    print(`The key ${proving} opens a connection for ${nodeNetwork}. Its secret is in ${file}`);
+    const failed = await prove({ person, root: proving, secret: kept(out), nodeNetwork });
+    if (failed) refuse(`The key ${proving} did not open a connection: ${failed}. The file is kept: ${out}`);
+    print(`The key ${proving} opens a connection for ${nodeNetwork}. Its secret is in ${out}`);
     return 0;
   }
+  const file = place(out);
 
   // A request that changes nothing when it is sent twice, sent until it is
   // answered with something other than a server's failure.
   const repeated = async (send) => {
     for (let tries = 1; ; tries++) {
       const reply = await send();
-      if (!(reply.unanswered || reply.status >= 500) || tries == TRIES) return reply;
+      if (!(reply.unanswered !== undefined || reply.status >= 500) || tries == TRIES) return reply;
       await sleep(1000 * tries);
     }
   };
   const expect = (what, reply, ...statuses) => {
-    if (reply.unanswered || !statuses.includes(reply.status)) refuse(`${what} failed: ${outcome(reply)}.`);
+    if (reply.unanswered !== undefined || !statuses.includes(reply.status)) refuse(`${what} failed: ${outcome(reply)}.`);
     return reply.body;
   };
 
@@ -269,12 +395,19 @@ export const work = async ({ argv, fetchFn = fetch, ask, pause, print, timeout =
   // its nature, and is printed for the owner to publish.
   for (let registering = 0; ; ) {
     const reply = await repeated(() => person.command("node.system", "verify"));
-    if ([200, 202, 204].includes(reply.status)) break;
+    if (reply.unanswered === undefined && [200, 202].includes(reply.status)) {
+      // Verified now or before, the node is of the network its answer
+      // names. With `--scene` this is where a scene of another network's
+      // node is found out, before there is a key.
+      if (reply.body?.network !== nodeNetwork)
+        refuse(`That node was not registered for ${nodeNetwork}. Nothing was made.`);
+      break;
+    }
     if (reply.status == 409 && reply.body?.info?.reason == "registering" && ++registering < 10) {
       await sleep(2000);
       continue;
     }
-    const { record, type, value } = (reply.status == 400 && reply.body?.info) || {};
+    const { record, type, value } = (reply.unanswered === undefined && reply.status == 400 && reply.body?.info) || {};
     if (!record) refuse(`Verifying the node failed: ${outcome(reply)}. ${resume}`);
     // The node is of the network it was registered for, not the one named now.
     if (record != `_blossm.${nodeNetwork}` || type != "TXT" || value != `blossm-node=${node}`)
@@ -289,32 +422,41 @@ export const work = async ({ argv, fetchFn = fetch, ask, pause, print, timeout =
   print(`The node ${node} is verified.`);
 
   // The key, asked for once. The file is reserved first.
-  let fd;
+  let reserved;
   try {
-    fd = reserve(file);
-  } catch {
-    refuse(`The file could not be made: ${file}. No key was made. ${resume}`);
+    reserved = reserve(file);
+  } catch (error) {
+    refuse(`${error instanceof Refusal ? error.message : `The file could not be made: ${file}.`} No key was made. ${resume}`);
   }
-  const unreserve = () => {
-    fs.closeSync(fd);
-    fs.unlinkSync(file);
-  };
   const reply = await person.command("key.system", "create", { name: keyName, roles: ["NodeNetwork"] });
-  const { root, secret } = (!reply.unanswered && reply.status == 202 && reply.body) || {};
+  const { root, secret } = (reply.unanswered === undefined && reply.status == 202 && reply.body) || {};
   if (!ROOT.test(root ?? "") || typeof secret != "string" || !secret) {
-    unreserve();
+    const removed = reserved.remove();
     refuse(
       `Making the key failed: ${reply.status == 202 ? "status 202 with no root and secret" : outcome(reply)}. ` +
-        `It was not asked for again. If a key was made, nobody holds its secret and it opens nothing. ${resume}`
+        `It was not asked for again. If a key was made, nobody holds its secret and it opens nothing. ` +
+        `${removed ? "" : `The file was not removed: it is no longer the empty file this run made. `}${resume}`
     );
   }
-  // From here the file holds a secret, or part of one, and is kept.
+  // The secret goes only into the file this run made, where it made it.
+  if (!reserved.bound()) {
+    reserved.remove();
+    refuse(
+      `The file was moved or replaced while the key ${root} was made, so its secret was not written anywhere. ` +
+        `Revoke that key and run again. ${resume}`
+    );
+  }
+  // From the first byte written the file is kept, whatever happens next.
   try {
-    fs.writeSync(fd, secret);
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
+    reserved.keep(Buffer.from(secret, "utf8"), write);
   } catch {
-    refuse(`The secret of the key ${root} could not be written whole. What was written is kept: ${file}. Revoke that key and run again. ${resume}`);
+    const partly = reserved.size() > 0;
+    if (!partly) reserved.remove();
+    refuse(
+      `The secret of the key ${root} could not be written whole. ` +
+        `${partly ? `What was written is kept and is not the whole secret: ${file}.` : "Nothing of it was written."} ` +
+        `Revoke that key and run again. ${resume}`
+    );
   }
   print(`Made the key ${root}. Its secret is in ${file}`);
 
@@ -328,48 +470,65 @@ export const work = async ({ argv, fetchFn = fetch, ask, pause, print, timeout =
   return 0;
 };
 
-// One line typed at the terminal. With `shown` false nothing typed is
-// written back.
-const typed = (question, { shown }) =>
+// One line typed at a terminal, which nothing typed is written back to:
+// the terminal is put in raw mode, where it shows nothing by itself, and
+// only the question and a newline are written. Raw mode is ended however
+// this ends: Enter, Ctrl-C, the input closing or failing.
+export const typed = (question, { input = process.stdin, output = process.stdout } = {}) =>
   new Promise((answer, fail) => {
-    const { stdin, stdout } = process;
-    if (!stdin.isTTY) return fail(new Refusal("This needs a terminal: the code is typed, never passed."));
-    stdout.write(`${question} `);
+    if (!input.isTTY) return fail(new Refusal("This needs a terminal: the code is typed, never passed."));
     let line = "";
     const done = (fn, value) => {
-      stdin.setRawMode(false);
-      stdin.pause();
-      stdin.removeListener("data", take);
-      stdout.write("\n");
-      fn(value);
-    };
-    const take = (data) => {
-      for (const char of data.toString("utf8")) {
-        if (char == "\u0003") return done(fail, new Refusal("Stopped."));
-        if (char == "\r" || char == "\n") return done(answer, line);
-        if (char == "\u007f" || char == "\b") line = line.slice(0, -1);
-        else if (char >= " ") {
-          line += char;
-          if (shown) stdout.write(char);
-        }
+      input.removeListener("data", take);
+      input.removeListener("end", closed);
+      input.removeListener("error", closed);
+      try {
+        input.setRawMode(false);
+        input.pause();
+        output.write("\n");
+      } finally {
+        fn(value);
       }
     };
-    stdin.setRawMode(true);
-    stdin.resume();
-    stdin.on("data", take);
+    const closed = () => done(fail, new Refusal("The terminal closed before anything was typed."));
+    const take = (data) => {
+      for (const char of data.toString("utf8")) {
+        if (char == "\u0003" || char == "\u0004") return done(fail, new Refusal("Stopped."));
+        if (char == "\r" || char == "\n") return done(answer, line);
+        if (char == "\u007f" || char == "\b") line = line.slice(0, -1);
+        else if (char >= " ") line += char;
+      }
+    };
+    try {
+      input.setRawMode(true);
+      input.on("data", take);
+      input.once("end", closed);
+      input.once("error", closed);
+      input.resume();
+      output.write(`${question} `);
+    } catch {
+      done(fail, new Refusal("The terminal could not be read."));
+    }
   });
 
+// A run from the command line. Only what was written here reaches the
+// streams: a Refusal's own line, or one fixed line for anything else, and
+// never an error from elsewhere or where it was thrown from.
+export const main = async ({ argv, input = process.stdin, output = process.stdout, errors = process.stderr, ...given }) => {
+  try {
+    return await work({
+      ...given,
+      argv,
+      ask: (question) => typed(question, { input, output }),
+      pause: (question) => typed(question, { input, output }),
+      print: (line) => output.write(`${line}\n`),
+    });
+  } catch (error) {
+    const refusal = error instanceof Refusal;
+    errors.write(`${refusal ? error.message : "The node could not be registered."}\n`);
+    return refusal ? error.code ?? 1 : 1;
+  }
+};
+
 if (process.argv[1] == fileURLToPath(import.meta.url))
-  work({
-    argv: process.argv.slice(2),
-    ask: (question) => typed(question, { shown: false }),
-    pause: (question) => typed(question, { shown: false }),
-    print: (line) => console.log(line),
-  }).then(
-    (code) => (process.exitCode = code),
-    (error) => {
-      // Only what was written here is printed: never an error from elsewhere.
-      console.error(error instanceof Refusal ? error.message : "The node could not be registered");
-      process.exitCode = error instanceof Refusal ? error.code ?? 1 : 1;
-    }
-  );
+  main({ argv: process.argv.slice(2) }).then((code) => (process.exitCode = code));
