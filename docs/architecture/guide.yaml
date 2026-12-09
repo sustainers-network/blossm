@@ -141,6 +141,9 @@ exceptions:
   - on: fact-gateway#public-key
     rule: token
     text: The route public-key reads no token. Anyone may ask.
+  - on: fact-gateway.system.key#valid
+    rule: token
+    text: The route valid asks for no token. One that is sent is read for the key its session came from, and the answer is only whether that key still stands.
   - on: command-gateway.system.connection#open
     rule: token
     text: The route open takes a key's root and secret as HTTP Basic credentials in place of a token.

@@ -826,6 +826,13 @@ export default async ({
           ...(callerHmac && { tx: { callerHmac } }),
         })
         .catch((error) => ({ statusCode: error.statusCode, error })),
+    // A request to a fact, as `valid.key.system`, with the context a gateway
+    // read from the caller's token. Answers its status and body, or the error.
+    fact: (id, { root, query, context } = {}) =>
+      factOf[id]({ root, query, context }).catch((error) => ({
+        statusCode: error.statusCode,
+        error,
+      })),
     notify,
     // From here on a step that `which` answers for waits on its way to its
     // store until it is delivered, and so does whatever asked for it.

@@ -2397,24 +2397,37 @@ the caller sees for such an error is unknown.
 ### F.system.key.valid
 
 - Procedure: `services/system/domains/key/facts/valid`
-- Caller: internal only, no gateway route. `session.start` asks it about the
-  key in its caller's token, or the `origin` of that token's session, sent
-  as the context's `origin`.
-- Input: the context's `origin`. A root in the path, a query and the
-  context's `key` are not read.
-- Result: 200, `valid: true` or `valid: false` and nothing else. A key is
-  valid when the `state` fact answers for its root, which is what a strict
-  route's key check asks, so a key is refused here exactly when it is there:
-  `false` when `state` answers 401 (revoked, or its scene deleted or closed
-  to it) or 404 (no such key), and for a
-  key with no root, an empty one or one that is not a string, without asking.
-  Nothing is remembered between requests.
-- Failure: any other failure of `state` is thrown, and the caller does not
-  take it for an answer.
+- Route: `services/system/domains/key/fact_gateway#valid`
+- Caller: a session of another network, or that network's gateway with its
+  visitor's token, at `GET f.key.system.<this network>/valid`.
+  `protection: context`: no token is asked for, and one that is sent is read
+  when this network signed it, names this network among its audiences and
+  has not expired, which a token `session.start` signs for another network
+  does. Inside the deployment `session.start` asks it about the key in its
+  caller's token, or the `origin` of that token's session, sent as the
+  context's `origin`.
+- Input: the `origin` of the token's context, which only `session.start`
+  writes. A root in the path, a query and the context's `key` are not read,
+  so a caller names no key but the one its own session came from.
+- Result: 200, `valid: true` or `valid: false` and nothing else, with
+  `Cache-Control: no-store`. A key is valid when the `state` fact answers for
+  its root, which is what a strict route's key check asks, so a key is
+  refused here exactly when it is there: `false` when `state` answers 401
+  (revoked, or its scene deleted or closed to it) or 404 (no such key), and
+  for an origin with no root, an empty one or one that is not a string,
+  without asking. The same `false` answers a request with no token, with a
+  token that is not good, with a session that came from no key and with a
+  connection's own token. Nothing is remembered between requests.
+- Failure: any other failure of `state` is thrown, 500 at the gateway, and
+  the caller does not take it for an answer.
 - Tests: `services/system/domains/key/facts/valid/test/unit/main.js`,
   `services/system/domains/key/facts/valid/blossm.yaml`,
   `tools/e2e/scenarios/5_node.mjs`
-- Assumed: none noted.
+- Assumed: the gateway itself. That it sends the fact the context of a good
+  token and none for a bad one, and puts a caller's query where the fact
+  does not read a context from, is read from the Toolbox packages and run
+  only by a build and by the e2e scenario. `tools/test/concurrent_runs.test.mjs`
+  asks the fact with the contexts such a gateway would send.
 - Risks: `services/system/RISKS.md` (Key and connection)
 
 ### S.system.key

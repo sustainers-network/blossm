@@ -85,8 +85,11 @@ it is closed.
   at a token's `session`, `scene` and `key` and not at its `origin`. So such
   a session goes on passing strict routes until its token expires, up to 90
   days, unless it is terminated itself. Closing this is a Toolbox change:
-  the strict key check applied to `origin`. Until it ships, ending a node's
-  access does not end its visitors' sessions.
+  a strict check of `origin`, by `key.state` on this network's gateways and
+  by the `key.valid` route from another network's. The route is here.
+  Until a Toolbox release with that check is pinned and the gateways are
+  deployed again, nothing asks it, and ending a node's access does not end
+  its visitors' sessions.
 - **Each start for another network costs three internal calls.**
   `session.start` asks `key.valid`, which asks `key.state`, which reads the
   key's events and asks `scene.deleted`, which reads the scene and the
@@ -100,10 +103,31 @@ it is closed.
   `key.state` fact returns the stored hash of the secret, so it is on no
   gateway: a node sees its secret once, in the answer to `key.create`.
   Putting the fact on a gateway again would hand that hash to anyone the
-  route lets in. `key.valid` answers only whether the key in the caller's own
-  token is good, and is on no gateway either. A gateway whose core network
-  is another network has no way to read `key.state`, so key sign-in there
-  does not work.
+  route lets in. A gateway whose core network is another network has no way
+  to read `key.state`, so key sign-in there does not work.
+- **`key.valid` is on a public route, and anyone can ask it.**
+  `GET f.key.system.<network>/valid` asks for no token. It answers only
+  whether the key that the caller's own session came from still stands:
+  the key is the `origin` of a token this network signed, written by
+  `session.start` alone, and never the path, the query or a connection's
+  `key`. So nobody learns of a key but their own session's, and a node's
+  visitor does learn, by asking, when the node's key has gone. What it
+  leaves open:
+  - Nothing limits how often it is asked, and this repository has no
+    limiter to put in front of it. A request with no token or no origin
+    costs the gateway and the fact and reads nothing. A request with a
+    session token of another network costs the three internal calls below,
+    each time, for the 90 days the token lasts and after its key is gone.
+    The stream path of the route, `/valid/stream`, costs the same.
+  - None of a strict route's checks run on it. A token whose session is
+    terminated, or whose scene is deleted, is still answered about its key.
+    The gateway that asks has run its own checks first.
+  - A token that names a connection's own key is answered `false`, not
+    whether that key is good. A machine token of another network is not
+    checked through this route.
+  - When the key or scene facts cannot be reached the answer is a 500, and
+    a gateway that asks lets nothing through: another network's visitors
+    are refused on its strict routes while this one's key facts are down.
 - **A request to `key.create` can be answered 409 when its notice runs at
   the same moment.** Its step `principal-setup` writes two events, and the
   released store can take a step it reads while the other run commits it

@@ -9,6 +9,11 @@ const { expect } = chai;
 
 const root = "some-key-root";
 const context = { origin: { root, service: "system", network: "some-network" } };
+// The whole of what leaves the fact, for any key.
+const answer = (valid) => ({
+  response: { valid },
+  headers: { "Cache-Control": "no-store" },
+});
 const refusal = (statusCode) =>
   Object.assign(new Error("some-message"), { statusCode });
 
@@ -27,7 +32,7 @@ describe("Fact unit tests", () => {
       service: "system",
       root,
     });
-    expect(result).to.deep.equal({ response: { valid: true } });
+    expect(result).to.deep.equal(answer(true));
   });
   it("should read the context's origin and never a root or query that was sent", async () => {
     const readFactFake = fake.resolves({ body: {} });
@@ -54,14 +59,14 @@ describe("Fact unit tests", () => {
       context,
       readFactFn: fake.rejects(refusal(401)),
     });
-    expect(result).to.deep.equal({ response: { valid: false } });
+    expect(result).to.deep.equal(answer(false));
   });
   it("should answer not valid for a key that does not exist", async () => {
     const result = await main({
       context,
       readFactFn: fake.rejects(refusal(404)),
     });
-    expect(result).to.deep.equal({ response: { valid: false } });
+    expect(result).to.deep.equal(answer(false));
   });
   it("should answer not valid for a malformed key without reading anything", async () => {
     for (const malformed of [
@@ -86,7 +91,7 @@ describe("Fact unit tests", () => {
         context: malformed,
         readFactFn: readFactFake,
       });
-      expect(result).to.deep.equal({ response: { valid: false } });
+      expect(result).to.deep.equal(answer(false));
       expect(readFactFake).to.not.have.been.called;
     }
   });
