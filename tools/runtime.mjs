@@ -32,7 +32,9 @@
 //   test plays it. Nothing delivers, repeats or retries one by itself.
 // - Cloud Tasks: what a replay queues, each root to play and then each
 //   write, is kept in `tasks` until a test delivers it, in the order the
-//   test picks. Nothing retries a task that fails.
+//   test picks. Nothing retries a task that fails. A replay queues its roots
+//   one after another here, and a hundred at a time when deployed, so how
+//   many are queued when one fails is not what a deployed replay leaves.
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";

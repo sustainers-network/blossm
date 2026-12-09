@@ -166,7 +166,7 @@ const heldAtWrite = async (view, notice) => {
   return { land: () => (go(), play), play };
 };
 
-test("a notice played twice leaves the row it left the first time", async () => {
+test("a notice played twice leaves a row with what it held and who it is shown to the first time", async () => {
   const { r, view, notices } = await oneScene({ gone: false });
 
   assert.equal((await view.play(notices[0])).statusCode, 204);
@@ -234,7 +234,7 @@ test("a play that fails before it writes leaves no row, and the notice sent agai
   await agreed(r);
 });
 
-test("a play whose answer is lost after its row is written is played again and changes nothing", async () => {
+test("a play whose answer is lost after its row is written is played again: the row holds the same and is shown to the same", async () => {
   // One scene that is kept, for a write, and one that is deleted, for a
   // removal.
   const kept = await oneScene({ gone: false });
@@ -295,7 +295,7 @@ test("a view that lost every row, and one that lost some, is whole again after a
   await agreed(r);
 });
 
-test("a replay that fails part way has queued some roots, and run again it queues them all: the view is whole", async () => {
+test("a replay that fails part way has not queued every root, and run again it queues them all: the view is whole", async () => {
   const r = await start();
   for (const n of [0, 1, 2, 3]) await started(r, n);
   const view = r.view("sessions");
@@ -309,7 +309,9 @@ test("a replay that fails part way has queued some roots, and run again it queue
   view.before.queue = undefined;
 
   assert.notEqual(failed.statusCode, 204);
-  assert.equal(view.tasks().length, 2);
+  // How many it had queued by then is the model's to say, not Pub/Sub's or
+  // the deployed replay's, which hands on a hundred roots at a time.
+  assert.ok(view.tasks().length < 4);
   assert.equal((await view.replay()).statusCode, 204);
   // Delivered last first, the second replay's work before the first's.
   while (view.tasks().length) await view.deliver(view.tasks().length - 1);
