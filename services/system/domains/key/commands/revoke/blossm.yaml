@@ -12,6 +12,16 @@ contexts:
   # work while it is one.
   - group
 
+# The events this command also runs on. A request saves the key's `revoke`
+# event, and the command is then run for that event to take away what the key
+# held: by the request itself before it answers, and by the event's notice,
+# pushed until that work is stored as done.
+events:
+  - domain: key
+    service: system
+    actions:
+      - revoke
+
 # The command takes no payload fields.
 payload: {}
 
@@ -24,6 +34,7 @@ devDependencies:
   "chai": "^5.2.0"
   "sinon": "^21.0.0"
   "sinon-chai": "^4.0.0"
+  "@blossm/command-post": ">=0.0.315"
 
 # What the build runs against this command before deploying it.
 testing:
@@ -41,7 +52,8 @@ testing:
       domain: group
       service: core
       procedure: command
-    # The principal store, where the key's principal loses its roles.
+    # The principal store, where the key's principal loses its role over the
+    # node and its roles in the group.
     - domain: principal
       service: core
       procedure: event-store
@@ -54,9 +66,15 @@ testing:
   # stores. `pre` first writes the listed events to their stores. A context
   # named under `contexts` is sent with a placeholder unless the step gives it.
   # `root` is the key acted on. `code` is the status expected. A `response` must
-  # be held in the body; a key with no value only has to be there.
+  # be held in the body; a key with no value only has to be there. A step with
+  # an `event` is no post: it saves that event to its store and pushes its
+  # notice to the command as Pub/Sub does, once, once more, then twice at the
+  # same time. Each must be answered `code`, and none after the first may add
+  # an event to any store. The work is then run again with its stored
+  # completion hidden, and must write nothing new.
   steps:
-    # 0. A node revokes one of its keys.
+    # 0. A node revokes one of its keys: 202, answered once the key is revoked,
+    # what it held is taken away and `complete-revocation` is stored.
     - pre:
         # The scene's group, which the command that owns its principals reads.
         - domain: group
@@ -96,8 +114,8 @@ testing:
           service: system
           network: local.network
       code: 202
-    # 1. Already revoked. The key isn't revoked again, but the role removal
-    # is sent again, so the command still accepts.
+    # 1. Already revoked, with what it held taken away: 204, and nothing is
+    # written.
     - root: some-key-root
       context:
         domain: node
@@ -109,7 +127,7 @@ testing:
           root: some-node-root
           service: system
           network: local.network
-      code: 202
+      code: 204
     # 2. Another node's key.
     - root: some-key-root
       context:
@@ -128,6 +146,41 @@ testing:
       context:
         domain: bogus
       code: 403
+    # 4. A saved `revoke` event whose request never took away what the key
+    # held: 204 once the principal has lost its role over the node and its
+    # place in the group, and `complete-revocation` is stored on the key.
+    - event:
+        action: revoke
+        domain: key
+        service: system
+      root: some-pushed-key-root
+      payload:
+        revoked: 2020-01-01T00:00:00.000Z
+        cleanup:
+          number: 0
+          principal:
+            root: some-pushed-key-principal-root
+            service: core
+            network: local.network
+          node:
+            root: some-node-root
+            service: system
+            network: local.network
+          group:
+            root: some-group-root
+            service: core
+            network: local.network
+      context:
+        domain: node
+        group:
+          root: some-group-root
+          service: core
+          network: local.network
+        node:
+          root: some-node-root
+          service: system
+          network: local.network
+      code: 204
 
 #don't change
 procedure: command

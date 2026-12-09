@@ -126,6 +126,20 @@ it is closed.
 - **A key nobody holds the secret of stays.** Nothing lists a node's keys or
   removes one, and revoking needs the key's root, which was in the lost
   answer. Such a key opens nothing without its secret.
+- **A revocation whose cleanup keeps failing ends in the dead letters.**
+  The key is revoked and authenticates nothing from the moment `revoke` is
+  stored. What it held, its role over the node and its place in the scene's
+  group, is taken away by named steps for that event, by the request and
+  by the event's notice. After about 20 failed notices the notice is moved
+  to `event-dead-letters`, where nothing alerts anyone, and the key's
+  principal keeps whatever was not yet taken: a place among the group's
+  admins if it was promoted. No token can use it, since the key is the
+  principal's only way in. `key.revoke` sent again with the key's root
+  finishes it, and so does the notice sent again.
+- **A key revoked by an earlier version of `key.revoke` cannot be revoked
+  again.** Its `revoke` event names no cleanup, so a second `key.revoke`
+  fails with a 500 and takes nothing away. Development data from before
+  this is reset, not repaired.
 - **A key's setup that keeps failing ends in the dead letters.** After about
   20 failed notices the `create` event's notice is moved to
   `event-dead-letters`, where nothing alerts anyone. That key keeps a

@@ -11,4 +11,8 @@ export default {
     ...state,
     ...payload,
   }),
+  "complete-revocation": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
 };
