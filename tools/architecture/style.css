@@ -121,6 +121,38 @@ svg a.dim { opacity: 0.18; }
 .box.f-system .count { fill: var(--ink); }
 .box:hover rect, .box:focus rect { stroke-width: 3.6; }
 
+.column { text-anchor: middle; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; fill: var(--rose); }
+.others { stroke: var(--line); stroke-dasharray: 3 5; }
+.note { font-size: 11px; fill: var(--muted); }
+
+/* Start here. */
+.step { max-width: 76rem; margin: 0 0 2.2rem; }
+.step h2 { display: flex; align-items: center; gap: 0.6rem; margin: 0 0 0.5rem; }
+.num { display: inline-grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 10px; background: var(--rose); color: var(--card); font-size: 1rem; }
+.step h3 { margin: 1.3rem 0 0.1rem; }
+.step h3 + p { margin: 0 0 0.6rem; }
+.big { font-size: 1.12rem; max-width: 52rem; }
+.next { margin: 1rem 0 0; font-weight: 650; color: var(--rose); }
+.strip { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.to { color: var(--muted); font-size: 1.3rem; }
+.stage { display: flex; flex-direction: column; gap: 0.25rem; width: 12.5rem; align-self: stretch; padding: 0.7rem 0.8rem; background: var(--card); border: 2px solid var(--petal-deep); border-radius: 12px; color: var(--ink); text-decoration: none; font-size: 0.86rem; }
+.stage strong { font-size: 1rem; text-transform: capitalize; }
+.stage small, .domain small { color: var(--muted); }
+.stage.person { border-style: dashed; border-color: var(--line); }
+.stage.k-event-store { border-color: var(--centre); }
+a.stage:hover, a.stage:focus, .domain:hover, .domain:focus { background: var(--petal); }
+.ways { display: flex; flex-direction: column; gap: 0.8rem; flex: 1 1 100%; margin: 0.4rem 0 0 2rem; padding-left: 1rem; border-left: 2px solid var(--line); }
+.way .title { margin: 0 0 0.3rem; font-weight: 700; }
+.domains { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.7rem; }
+.domain { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.8rem 0.9rem; background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--petal-deep); border-radius: 12px; color: var(--ink); text-decoration: none; font-size: 0.9rem; }
+.domain strong { font-size: 1.02rem; }
+.domain.f-system { border-left-color: var(--rose); }
+.domain.f-comms { border-left-color: var(--plum-ink); }
+.domain.f-views { border-left-color: var(--leaf-ink); }
+.domain.f-network { border-left-color: var(--branch-ink); }
+.scenario { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0.5rem 0.9rem; margin-bottom: 0.4rem; }
+.scenario summary { cursor: pointer; }
+
 .node rect { fill: var(--petal); stroke: var(--petal-deep); stroke-width: 1.5; }
 .node .dot { fill: var(--centre); stroke: var(--card); stroke-width: 2; }
 .node .name { font-size: 13.5px; font-weight: 650; }

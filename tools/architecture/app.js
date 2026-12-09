@@ -56,6 +56,9 @@
 
   const link = (href, text, cls) => h("a", { href, class: cls }, text);
   const toGroup = (id) => `#/domain/${id}`;
+  const toKind = (kind) => `#/kind/${kind}`;
+  const many = (n, word) => `${n} ${word}${n == 1 ? "" : "s"}`;
+  const inView = (c) => showAll || c.scope == "in";
   const toProcedure = (id) => `#/procedure/${encodeURIComponent(id)}`;
   const toCode = (file, line) => `#/code/${file}${line ? `?line=${line}` : ""}`;
   const badge = (kind) =>
@@ -109,6 +112,108 @@
         ...children
       )
     );
+
+  // Start here: what to know first, and what each thing leads to.
+  const G = D.guide;
+  const step = (number, heading, kind, next, ...body) =>
+    h(
+      "section",
+      { class: "step" },
+      h("h2", {}, h("span", { class: "num", "aria-hidden": "true" }, number), `${heading} `, kind && badge(kind)),
+      ...body,
+      next && h("p", { class: "next" }, h("span", { "aria-hidden": "true" }, "↓ "), next)
+    );
+  const arrow = () => h("span", { class: "to", "aria-hidden": "true" }, "→");
+  const stage = ({ kind, text }) =>
+    h(
+      "a",
+      { class: `stage k-${kind}`, href: toKind(kind) },
+      h("strong", {}, KIND[kind]),
+      h("small", {}, `${D.components.filter((c) => c.kind == kind && inView(c)).length} here`),
+      h("span", {}, text)
+    );
+  const start = () => {
+    const of = (id) => D.components.filter((c) => c.group == id);
+    const counts = (id) =>
+      D.kinds
+        .map((kind) => [kind, of(id).filter((c) => c.kind == kind).length])
+        .filter(([, n]) => n)
+        .map(([kind, n]) => many(n, KIND[kind]))
+        .join(", ");
+    return [
+      h("section", { class: "lede" }, h("h1", {}, "Start here"), h("p", {}, "Five things, in the order to read them.")),
+      step(1, "What this is", "authored", G.next.what, h("p", { class: "big" }, G.intro)),
+      step(
+        2,
+        "The shape every request takes",
+        "authored",
+        G.next.shape,
+        h("p", {}, "Every domain is built from the same few kinds of procedure, met in the same order. Open a kind to list every procedure of it."),
+        h(
+          "div",
+          { class: "strip" },
+          h("div", { class: "stage person" }, h("strong", {}, "person"), h("span", {}, G.person)),
+          G.request.map((s) => [arrow(), stage(s)]),
+          h(
+            "div",
+            { class: "ways" },
+            G.ways.map((way) => h("div", { class: "way" }, h("p", { class: "title" }, way.title), h("div", { class: "strip" }, way.steps.map((s) => [arrow(), stage(s)]))))
+          )
+        )
+      ),
+      step(
+        3,
+        "What the network keeps",
+        "authored",
+        G.next.keeps,
+        G.groups.map((group, i) =>
+          h(
+            "div",
+            { class: "group" },
+            h("h3", {}, `${String.fromCharCode(97 + i)}. ${group.title}`),
+            h("p", { class: "muted" }, group.text),
+            h(
+              "div",
+              { class: "domains" },
+              group.domains.map(({ id, text }) =>
+                h("a", { class: `domain f-${id.split("/")[0]}`, href: toGroup(id) }, h("strong", {}, groups.get(id).title), h("span", {}, text), h("small", {}, counts(id)))
+              )
+            )
+          )
+        )
+      ),
+      step(
+        4,
+        "Follow a request",
+        "derived",
+        G.next.follow,
+        h("p", {}, "The end-to-end scenarios the running network is checked with, each as the steps it takes, in its own words. Sequence diagrams come next."),
+        D.scenarios.map((scenario) =>
+          h("details", { class: "scenario" }, h("summary", {}, h("strong", {}, scenario.title), ` ${many(scenario.steps.length, "step")}`), h("p", { class: "muted" }, h("code", {}, scenario.file)), h("ol", {}, scenario.steps.map((s) => h("li", {}, s.label))))
+        )
+      ),
+      step(5, "The whole map", undefined, undefined, h("p", {}, link("#/atlas", "The whole map"), ": every connection at once, for when you know the parts.")),
+    ];
+  };
+
+  // Every procedure of one kind, by domain.
+  const kindList = (kind) => {
+    if (!D.kinds.includes(kind)) return missing(`No kind of procedure is called ${kind}.`);
+    const said = [...G.request, ...G.ways.flatMap((way) => way.steps)].find((s) => s.kind == kind);
+    const all = D.components.filter((c) => c.kind == kind && inView(c));
+    return [
+      h("section", { class: "lede" }, h("p", { class: "kind" }, "kind of procedure"), h("h1", {}, KIND[kind]), said && h("p", {}, said.text, " ", badge("authored")), h("p", { class: "muted" }, `${many(all.length, "procedure")} of this kind. `, badge("derived"))),
+      h(
+        "div",
+        { class: "cards" },
+        D.groups
+          .filter((g) => all.some((c) => c.group == g.id))
+          .map((g) =>
+            h("section", { class: "card" }, h("h2", {}, link(toGroup(g.id), g.title)), h("ul", {}, all.filter((c) => c.group == g.id).map((c) => h("li", {}, link(toProcedure(c.id), c.kind.endsWith("gateway") || c.kind == "event-store" ? KIND[c.kind] : c.name)))))
+          )
+      ),
+    ];
+  };
 
   // Atlas: the whole network, one box to a domain. The box is the size the
   // layout was worked out for, so every line ends on its edge.
@@ -201,7 +306,7 @@
         s("rect", { x: x - 100, y: y - 23, width: 200, height: 46, rx: 23 }),
         s("circle", { class: "dot", cx: x - 80, cy: y, r: 6 }),
         s("text", { class: "name", x: x - 66, y: y - 2 }, c.kind.endsWith("gateway") ? KIND[c.kind] : c.name),
-        s("text", { class: "tag", x: x - 66, y: y + 13 }, c.group != id ? `${KIND[c.kind]} in ${groups.get(c.group).title}` : D.contracts[c.id].routes ? `${D.contracts[c.id].routes.length} routes` : KIND[c.kind])
+        s("text", { class: "tag", x: x - 66, y: y + 13 }, c.group != id ? `${KIND[c.kind]} in ${groups.get(c.group).title}` : D.contracts[c.id].routes ? many(D.contracts[c.id].routes.length, "route") : KIND[c.kind])
       );
     return [
       h(
@@ -211,7 +316,7 @@
         h(
           "p",
           {},
-          `${D.components.filter((c) => c.group == id).length} procedures, with the procedures of other domains they touch drawn faint. Open a procedure for its contract, or a line for where it was read from.`
+          `${many(D.components.filter((c) => c.group == id).length, "procedure")}, in columns by kind, in the order a request meets them.${layout.others ? " Below the line, faint, are the procedures of other domains that these touch." : ""} Open a procedure for its contract, or a line for where it was read from.`
         ),
         withGroup && groups.has(withGroup) && h("p", { class: "muted" }, `Lines to and from ${groups.get(withGroup).title} are picked out. `, link(toGroup(id), "Show all alike"))
       ),
@@ -232,6 +337,11 @@
           });
           return a;
         }),
+        layout.columns.map(({ kind, x }) => s("a", { href: toKind(kind) }, s("text", { class: "column", x, y: 22 }, `${KIND[kind]}s`))),
+        layout.others && [
+          s("path", { class: "others", d: `M0,${layout.others} L${layout.width},${layout.others}` }),
+          s("text", { class: "note", x: 30, y: layout.others - 6 }, "touched in other domains"),
+        ],
         Object.entries(layout.nodes).map(([cid, at]) => node(byId.get(cid), at))
       ),
       legend(),
@@ -366,7 +476,7 @@
     ];
   };
 
-  const missing = (text) => [h("section", { class: "lede" }, h("h1", {}, "Nothing here"), h("p", {}, text), h("p", {}, link("#/atlas", "Back to the whole network")))];
+  const missing = (text) => [h("section", { class: "lede" }, h("h1", {}, "Nothing here"), h("p", {}, text), h("p", {}, link("#/start", "Back to the start")))];
 
   // Routing. Every state has an address.
   const setScope = (on) => {
@@ -384,21 +494,27 @@
     let nodes;
     if (head == "domain") {
       nodes = neighborhood(tail, query);
-      crumb(link("#/atlas", "Network"), groups.get(tail)?.title || tail);
+      crumb(link("#/start", "Network"), groups.get(tail)?.title || tail);
     } else if (head == "procedure") {
       const id = decodeURIComponent(tail);
       const c = byId.get(id);
       nodes = contract(id);
-      crumb(link("#/atlas", "Network"), c ? link(toGroup(c.group), groups.get(c.group).title) : "", c ? `${KIND[c.kind]} ${c.name}` : id);
+      crumb(link("#/start", "Network"), c ? link(toGroup(c.group), groups.get(c.group).title) : "", c ? `${KIND[c.kind]} ${c.name}` : id);
     } else if (head == "code") {
       const c = ownerOf.get(tail);
       nodes = code(tail, query);
-      crumb(link("#/atlas", "Network"), c ? link(toGroup(c.group), groups.get(c.group).title) : "", c ? link(toProcedure(c.id), `${KIND[c.kind]} ${c.name}`) : "", "code");
-    } else {
+      crumb(link("#/start", "Network"), c ? link(toGroup(c.group), groups.get(c.group).title) : "", c ? link(toProcedure(c.id), `${KIND[c.kind]} ${c.name}`) : "", "code");
+    } else if (head == "kind") {
+      nodes = kindList(tail);
+      crumb(link("#/start", "Network"), KIND[tail] || tail);
+    } else if (head == "atlas") {
       nodes = atlas();
+      crumb(link("#/start", "Network"), "The whole map");
+    } else {
+      nodes = start();
       crumb("Network");
     }
-    const wrap = h("div", { class: `view v-${head || "atlas"}` }, nodes);
+    const wrap = h("div", { class: `view v-${head || "start"}` }, nodes);
     view.replaceChildren(wrap);
     document.title = `${view.querySelector("h1")?.textContent || "Network"}, Blossm architecture`;
     const focus = view.querySelector(".gutter .focus");

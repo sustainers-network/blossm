@@ -31,8 +31,12 @@ import {
 } from "../check_behaviour.mjs";
 import { OUT_OF_SCOPE } from "../gate.mjs";
 import { unsafe } from "./safety.mjs";
+import { GUIDE, readGuide } from "./guide.mjs";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+// The end-to-end scenarios. Only the words of each step are read from them.
+const SCENARIOS = "tools/e2e/scenarios";
 
 // Per gateway kind: its list of routes and the kinds a route can be to.
 const ROUTES = {
@@ -184,6 +188,71 @@ const riskSections = (text) => {
   return out;
 };
 
+// One domain, laid out in columns by kind in the order a request meets
+// them. Its own procedures are at the top of each column and the procedures
+// of other domains that they touch are below a line. A column with nothing
+// in it is left out.
+const NODE = [200, 46];
+const columns = (kindOrder, nodes, edges, group) => {
+  const [w, h] = NODE;
+  const [left, top, across, down, gap] = [30, 44, w + 90, h + 14, 44];
+  const used = kindOrder.filter((kind) => nodes.some((n) => n.kind == kind));
+  const own = (n) => n.group == group;
+  const rows = (keep) =>
+    Math.max(
+      0,
+      ...used.map((kind) => nodes.filter((n) => n.kind == kind && keep(n)).length)
+    );
+  const others = rows((n) => !own(n)) ? top + rows(own) * down + gap / 2 : undefined;
+  const at = {};
+  used.forEach((kind, column) => {
+    const inColumn = nodes
+      .filter((n) => n.kind == kind)
+      .sort((a, b) => order(a.id, b.id));
+    for (const mine of [true, false])
+      inColumn
+        .filter((n) => own(n) == mine)
+        .forEach((n, row) => {
+          at[n.id] = [
+            left + column * across + w / 2,
+            (mine ? top : others + gap / 2) + row * down + h / 2,
+          ];
+        });
+  });
+  // A line leaves the side of its box that faces where it is going. Within a
+  // column it leaves and returns on the right.
+  const line = (e) => {
+    const [[ax, ay], [bx, by]] = [at[e.from], at[e.to]];
+    const side = Math.sign(bx - ax);
+    if (!side)
+      return [
+        [ax + w / 2, ay],
+        [ax + w / 2 + 34, ay],
+        [ax + w / 2 + 34, by],
+        [bx + w / 2, by],
+      ];
+    const [from, to] = [ax + (side * w) / 2, bx - (side * w) / 2];
+    return [
+      [from, ay],
+      [from + side * 30, ay],
+      [to - side * 30, by],
+      [to, by],
+    ];
+  };
+  return {
+    width: left * 2 + used.length * across - 90 + 40,
+    height:
+      Math.max(0, ...Object.values(at).map(([, y]) => y + h / 2)) + left,
+    columns: used.map((kind, column) => ({
+      kind,
+      x: left + column * across + w / 2,
+    })),
+    ...(others != undefined && { others }),
+    nodes: at,
+    edges: Object.fromEntries(edges.map((e) => [e.id, line(e)])),
+  };
+};
+
 const layout = (nodes, edges, { width, height }) => {
   const g = new dagre.graphlib.Graph({ multigraph: true });
   g.setGraph({ rankdir: "LR", nodesep: 26, ranksep: 90, marginx: 30, marginy: 30 });
@@ -211,7 +280,7 @@ const layout = (nodes, edges, { width, height }) => {
 // something the site cannot show truthfully, and fails the build. `denied`
 // lists what may appear in shown source and nowhere else: the names of
 // secrets and of this deployment's cloud resources.
-export const model = (root, { doc = DOC } = {}) => {
+export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
   const findings = [];
   const fail = (message) => {
     if (!findings.includes(message)) findings.push(message);
@@ -545,7 +614,48 @@ export const model = (root, { doc = DOC } = {}) => {
     }
   }
 
+  // The first page's words, held to every kind and domain that is in scope.
+  const scoped = components.filter((c) => c.scope == "in");
+  const { guide, findings: unguided } = readGuide(root, guideFile, {
+    kinds: KINDS.filter((kind) => scoped.some((c) => c.kind == kind)),
+    groups: [...new Set(scoped.map((c) => c.group))].sort(order),
+  });
+  unguided.forEach(fail);
+  if (exists(guideFile)) included(guideFile, read(guideFile));
+  // The order a request meets the kinds in, then any the guide leaves out.
+  const guided = guide
+    ? [...guide.request, ...guide.ways.flatMap((way) => way.steps)].map(
+        (step) => step.kind
+      )
+    : [];
+  const kindOrder = [
+    ...guided.filter((kind) => KINDS.includes(kind)),
+    ...KINDS.filter((kind) => !guided.includes(kind)),
+  ];
+
+  // The steps of each end-to-end scenario, by the words the scenario gives
+  // them. Nothing else of a scenario is read or shown.
+  const scenarios = [...tracked]
+    .filter((file) => path.dirname(file) == SCENARIOS && file.endsWith(".mjs"))
+    .map((file) => {
+      const [, number, name] = path.basename(file).match(/^(?:(\d+)_)?(.*)\.mjs$/);
+      const text = read(file);
+      included(file, text);
+      const steps = [
+        ...text.matchAll(/\bstep\(\s*("(?:[^"\\\n]|\\.)*")\s*,/g),
+      ].map((found) => ({
+        label: JSON.parse(found[1]),
+        line: text.slice(0, found.index).split("\n").length,
+      }));
+      if (steps.length != [...text.matchAll(/\bstep\(/g)].length)
+        fail(`${file}: a step is not named by a plain string in double quotes`);
+      return { file, number: Number(number ?? 0), title: name.replace(/_/g, " "), steps };
+    })
+    .sort((a, b) => a.number - b.number || order(a.file, b.file))
+    .map(({ number, ...scenario }) => scenario);
+
   // Where things are drawn. Worked out here so the page ships no layout code.
+  const byId = new Map(components.map((c) => [c.id, c]));
   const all = [...edges.values()].sort((a, b) => order(a.id, b.id));
   const drawn = all.filter((e) => !e.quiet);
   const groupList = [...groups.values()].sort((a, b) => order(a.id, b.id));
@@ -578,10 +688,12 @@ export const model = (root, { doc = DOC } = {}) => {
     const nodes = [
       ...new Set([...inside, ...touching.flatMap((e) => [e.from, e.to])]),
     ];
-    layouts[`group:${group.id}`] = layout(nodes, touching, {
-      width: 200,
-      height: 46,
-    });
+    layouts[`group:${group.id}`] = columns(
+      kindOrder,
+      nodes.map((id) => byId.get(id)),
+      touching,
+      group.id
+    );
   }
 
   const version = (name) => {
@@ -598,7 +710,9 @@ export const model = (root, { doc = DOC } = {}) => {
         "@blossm/cli": version("@blossm/cli"),
         "@blossm/merge-cli-template": version("@blossm/merge-cli-template"),
       },
-      kinds: KINDS,
+      kinds: kindOrder,
+      ...(guide && { guide }),
+      scenarios,
       groups: groupList,
       components: components.sort((a, b) => order(a.id, b.id)),
       edges: all,

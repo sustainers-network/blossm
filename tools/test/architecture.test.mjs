@@ -38,6 +38,41 @@ const DOC = [
   row("V.thing.things", "views/stores/things/view_store"),
 ].join("\n");
 
+// The first page's words for the small network below. `change` alters it.
+const GUIDE = "docs/architecture/guide.yaml";
+const guide = (change = (g) => g) =>
+  JSON.stringify(
+    change({
+      intro: "What it is.",
+      next: { what: "a", shape: "b", keeps: "c", follow: "d" },
+      person: "Someone.",
+      request: [
+        { kind: "command-gateway", text: "The door." },
+        { kind: "command", text: "Decides." },
+        { kind: "event-store", text: "Keeps events." },
+      ],
+      ways: [
+        {
+          title: "Read a list",
+          steps: [
+            { kind: "projection", text: "Makes rows." },
+            { kind: "view-store", text: "Keeps rows." },
+          ],
+        },
+      ],
+      groups: [
+        {
+          title: "Things",
+          text: "First.",
+          domains: [
+            { id: "a/thing", text: "A thing." },
+            { id: "views/thing", text: "Things to read." },
+          ],
+        },
+      ],
+    })
+  );
+
 // A small network, in a git checkout of its own: a gateway routes to a
 // command, the command writes an event to its store, a projection runs on
 // that event and writes a view store. `files` replaces or adds files, a null
@@ -65,6 +100,7 @@ const network = (files = {}, after = () => {}) => {
     "config.yaml":
       "core:\n  network: other.network\nvendors:\n  cloud:\n    gcp:\n      projects:\n        development: fixture-project-1234\n",
     "docs/CORE_AUTH_BEHAVIOUR.md": DOC,
+    [GUIDE]: guide(),
     ...files,
   };
   for (const [file, text] of Object.entries(all)) {
@@ -348,6 +384,91 @@ test("outside source, hosts, this deployment's names and absolute paths are refu
   assert.throws(withResult("mailed to someone@example.com"), /holds an email/);
 });
 
+test("the first page's words name every kind and domain in scope once, and nothing else", () => {
+  const findings = (change) =>
+    model(network(change === null ? { [GUIDE]: null } : { [GUIDE]: guide(change) })).findings;
+  assert.deepEqual(findings(), []);
+  assert.deepEqual(findings(null), [`${GUIDE}: is not there, so the first page has nothing to say`]);
+  // Missing.
+  assert.deepEqual(
+    findings((g) => ({ ...g, request: g.request.slice(1) })),
+    [`${GUIDE}: says nothing of the kind "command-gateway"`]
+  );
+  assert.deepEqual(
+    findings((g) => ({ ...g, groups: [{ ...g.groups[0], domains: g.groups[0].domains.slice(1) }] })),
+    [`${GUIDE}: says nothing of the domain "a/thing"`]
+  );
+  // Twice.
+  assert.deepEqual(
+    findings((g) => ({ ...g, request: [...g.request, g.request[1]] })),
+    [`${GUIDE}: names the kind "command" more than once`]
+  );
+  assert.deepEqual(
+    findings((g) => ({ ...g, groups: [...g.groups, { ...g.groups[0], domains: [g.groups[0].domains[0]] }] })),
+    [`${GUIDE}: names the domain "a/thing" more than once`]
+  );
+  // Not there: a kind no procedure in scope has, and a domain that is not one.
+  assert.deepEqual(
+    findings((g) => ({ ...g, request: [...g.request, { kind: "job", text: "Runs." }, { kind: "widget", text: "No." }] })),
+    [`${GUIDE}: names the kind "job", which is not there`, `${GUIDE}: names the kind "widget", which is not there`]
+  );
+  assert.deepEqual(
+    findings((g) => ({ ...g, groups: [...g.groups, { title: "More", text: "Then.", domains: [{ id: "a/other", text: "No." }] }] })),
+    [`${GUIDE}: names the domain "a/other", which is not there`]
+  );
+  // Words are needed, not only names.
+  assert.deepEqual(
+    findings((g) => ({ ...g, intro: " ", request: [{ kind: "command-gateway" }, ...g.request.slice(1)] })),
+    [`${GUIDE}: intro has no text`, `${GUIDE}: the kind "command-gateway" has no text`]
+  );
+});
+
+test("the first page's words are held to the rule for everything outside source", () => {
+  const { data, denied } = model(network({ [GUIDE]: guide((g) => ({ ...g, intro: "Ask mail.vendor.com." })) }));
+  assert.equal(data.guide.intro, "Ask mail.vendor.com.");
+  assert.throws(() => page(data, denied), /outside its source files the page line \d+ holds a host name/);
+});
+
+test("the kinds are in the order the first page gives, and a domain is laid out in those columns", () => {
+  const { data } = model(network());
+  assert.deepEqual(data.kinds.slice(0, 5), ["command-gateway", "command", "event-store", "projection", "view-store"]);
+  assert.equal(data.kinds.length, 10);
+  const layout = data.layouts["group:a/thing"];
+  assert.deepEqual(layout.columns.map((c) => c.kind), ["command-gateway", "command", "event-store", "projection"]);
+  const x = (id) => layout.nodes[id][0];
+  assert.ok(x("command-gateway.a.thing") < x("C.a.thing.make"));
+  assert.ok(x("C.a.thing.make") < x("S.a.thing"));
+  assert.ok(x("S.a.thing") < x("P.thing.things"));
+  // The projection is another domain's, so it is below the line.
+  assert.ok(layout.nodes["P.thing.things"][1] > layout.others);
+  assert.ok(layout.nodes["S.a.thing"][1] < layout.others);
+  // A line starts on its box's edge and ends on the other's: boxes are 200 wide.
+  const [first, , , last] = layout.edges["routes:command-gateway.a.thing>C.a.thing.make"];
+  assert.deepEqual(first, [x("command-gateway.a.thing") + 100, layout.nodes["command-gateway.a.thing"][1]]);
+  assert.deepEqual(last, [x("C.a.thing.make") - 100, layout.nodes["C.a.thing.make"][1]]);
+  assert.ok(!data.layouts["group:views/thing"].columns.some((c) => c.kind == "command-gateway"));
+});
+
+test("a scenario gives its steps' words, in order, and nothing else", () => {
+  const scenario = (n, body) => ({ [`tools/e2e/scenarios/${n}.mjs`]: `const secret = "not shown";\nexport default async ({ step }) => {\n${body}\n};\n` });
+  const { data, findings } = model(
+    network({
+      ...scenario("10_last_one", '  await step("ends", async () => {});'),
+      ...scenario("2_first", '  await step("starts a \\"thing\\"", async () => {});\n  await step(\n    "then makes one",\n    async () => {}\n  );'),
+    })
+  );
+  assert.deepEqual(findings, []);
+  assert.deepEqual(data.scenarios, [
+    { file: "tools/e2e/scenarios/2_first.mjs", title: "first", steps: [{ label: 'starts a "thing"', line: 3 }, { label: "then makes one", line: 4 }] },
+    { file: "tools/e2e/scenarios/10_last_one.mjs", title: "last one", steps: [{ label: "ends", line: 3 }] },
+  ]);
+  assert.ok(!JSON.stringify(data.scenarios).includes("not shown"));
+  assert.deepEqual(
+    model(network(scenario("1_made_up", "  await step(`a ${1}`, async () => {});"))).findings,
+    ["tools/e2e/scenarios/1_made_up.mjs: a step is not named by a plain string in double quotes"]
+  );
+});
+
 test("what is out of scope is drawn and its source is left out", () => {
   const { data } = model(
     network({
@@ -401,5 +522,5 @@ test("the page is the same for the same source, runs only its own script, and ca
   );
   const [, json] = html.match(/id="architecture-data">([\s\S]*?)<\/script>/);
   assert.ok(!/[<>&]/.test(json));
-  assert.equal(JSON.parse(json).schemaVersion, 1);
+  assert.equal(JSON.parse(json).schemaVersion, 2);
 });
