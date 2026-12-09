@@ -58,7 +58,7 @@ const GATEWAY_ROUTES = {
   "view-gateway": "views",
 };
 
-const same = (a, b) =>
+export const same = (a, b) =>
   ["procedure", "name", "domain", "service", "context"].every(
     (k) => (a[k] ?? null) == (b[k] ?? null)
   );
