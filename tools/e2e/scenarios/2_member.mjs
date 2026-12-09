@@ -29,6 +29,8 @@ export default async (world) => {
 
     let code;
     await step("signs in with the code mailed to them, in one answer", async () => {
+      // Asked for only when a challenge is held: a refused sign-in mailed nothing.
+      check(alice.token("challenge"), "no code was mailed: the sign-in was refused");
       code = await ask("Code mailed to Alice's configured test address:");
       // Sent with a copy of the cookies, so what this answer sets is thrown
       // away: Alice is left as a browser that never got it.
