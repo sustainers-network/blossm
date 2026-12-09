@@ -6,6 +6,14 @@ const same = (a, b) =>
   a.service == b.service &&
   a.network == b.network;
 
+// Roles in a group are written whole by `set-group-roles` below and by
+// nothing else: an addition or removal that names a group changes nothing
+// there, so no writer can go around a group's revision.
+const notOfGroups = ({ roles = [], ...payload }) => ({
+  ...payload,
+  roles: roles.filter((role) => role.subject?.domain != "group"),
+});
+
 export default {
   // Everything a principal holds in one group, as `group.apply-principal`
   // writes it for the group's own record of that principal. `revision` is
@@ -31,7 +39,8 @@ export default {
       ],
     };
   },
-  "add-roles": (state, payload) => {
+  "add-roles": (state, sent) => {
+    const payload = notOfGroups(sent);
     state.roles = state.roles || [];
     return {
       ...state,
@@ -61,7 +70,8 @@ export default {
       ),
     };
   },
-  "remove-roles": (state, payload) => {
+  "remove-roles": (state, sent) => {
+    const payload = notOfGroups(sent);
     return {
       ...state,
       ...payload,

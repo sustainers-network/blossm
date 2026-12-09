@@ -26,7 +26,19 @@ it is closed.
 - **The merge is two writes to the principal store**: the account's
   principal gains the roles and the session's gives them up. They are one
   step, written together, and the second is numbered, so a refused merge
-  writes neither.
+  writes neither. That covers every role but those in a group.
+- **A session's place in a group is moved after the merge, one group at a
+  time.** The merge's events carry no role in a group. Each group the
+  session's principal held a role in when `save` was called is moved by
+  `group.change-principals` in a step of its own, after the numbered merge
+  and before the session is given the account. A sign-in that stops between
+  two groups has moved some and not the rest until its notice or the same
+  code or password sent again finishes it: both principals belong to the
+  one person signing in, and nobody else gains anything in between. What is
+  moved is what the session's principal holds in the group when the step
+  runs, so a role an admin took away after `save` is not carried over. A
+  group joined after `save` is not named and stays with the session's
+  principal, which the session no longer uses.
 - **A token's `sub` stays the first principal the session had**, also after
   the session takes an account's principal. Nothing decides anything from
   `sub`; code that starts to would read the wrong principal.
@@ -604,11 +616,15 @@ it is closed.
 
 ## Principal
 
-- **A group's members and roles live only on each principal.** A role in a
-  group is membership of it; the group keeps no list of members. Listing a group's
-  members searches the principal store by the group's root, and the fact
-  answers at most 100 at a time unless streamed. The whole search is held in
-  memory first, streamed or not.
+- **What someone holds in a group is on their principal, and the group
+  keeps a record of it.** A role in a group is membership of it. A gateway
+  and every fact read the principal. The group's store holds one record per
+  principal it ever changed, on a root worked out from the group and the
+  principal, saying what that principal is to hold and whether that has
+  been written to it. Listing a group's members searches the principal
+  store by the group's root, and the fact answers at most 100 at a time
+  unless streamed. The whole search is held in memory first, streamed or
+  not.
 - **What someone may do in a scene is their role in its group**, and nothing
   else: there are no scene or node roles. Each domain built on a group says what
   the group's rungs may do in it, in its own `roles.yaml`, and the files add
@@ -645,54 +661,43 @@ it is closed.
   stepped down is refused at once and two admins can't remove each other.
   The acting admin can't remove or demote themselves, so one always remains.
   Gateway permissions still come from the role on the principal.
-- **The list is written first and the role follows through a queue.** While
-  the two disagree about someone, changing that person's admin role the
-  other way is refused with a 409, so a promotion and a demotion can't cross.
-  If a role's event were lost after its retries they would keep disagreeing:
-  repeating the last change (promote again, or demote again) writes the role
-  again.
-- **A removal sent twice can undo a later promotion.** Each removal sent
-  before the first one's roles are written queues the removal of the roles
-  again. The 409 above looks at what is written: once the first is delivered
-  the person is off the list and holds no role, so a promotion is let
-  through, and if the second removal is delivered after the promotion's
-  role the person is on the list and holds nothing in the group. They can
-  then act as an admin in the group's own commands and nowhere a gateway
-  weighs the role, and demoting or removing them is refused with that 409
-  each time. Promoting them again writes the role. Found by
-  `tools/test/stress_invariants.test.mjs`, where it is kept as a todo.
-- **A change sent twice can give back a role that a later change took
-  away.** A promotion or an addition sent again before its role is written
-  queues the role a second time, unless both carry the same idempotency
-  value. When one is delivered, the person is then put out or demoted and
-  that is delivered, and the second role lands last, they hold
-  `GroupAdmin` or `GroupMember` in a group whose list no longer has them.
-  With `GroupAdmin` a gateway lets them create and revoke the keys of the
-  group's node and verify it, though the group's own commands and
-  `scene.delete` refuse them by the list. With `GroupMember` they read the
-  group's views and its members. An admin who puts them out again takes
-  the role: nothing is beyond reach. It needs the queue to deliver the two
-  roles far apart, which nobody outside chooses. Kept as todos in
-  `tools/test/stress_invariants.test.mjs`.
-- **Someone put out while their addition is on its way joins all the
-  same.** The removal finds nobody to remove and is answered 204, and the
-  queued role is written afterwards. Putting them out again once it is
-  written removes them.
-- **An admin put out while their own addition of a member is being read
-  still adds that member.** An addition that promotes no one is not
-  numbered, so it does not lose to the removal. It is the one request that
-  was on its way: the next is refused.
-- **Three writers change the list without the group's numbering:** creating a
-  scene, a session merging into an account, and revoking a key. On a merge
-  the account's principal gets the roles first and the session principal's
-  place on the list a moment later; an admin who demotes them in that moment
-  can leave them listed without the role, mended by demoting again. Revoking
-  a key that was promoted to admin and is the only one listed leaves the
-  group with none.
+- **One command writes who is in a group.** `group.change-principals`
+  writes the record of each principal it changes and the group's whole list
+  of admins in one write, each numbered, and `group.apply-principal` then
+  writes each record to its principal under the record's number. The
+  principal keeps the highest number it was sent for a group, so a write
+  that arrives twice, late or after a later one changes nothing: a change
+  sent twice, or one that crosses another, ends at the last record. Run
+  under seeds in `tools/test/stress_invariants.test.mjs`. This holds only
+  while nothing else writes a role in a group. The principal store drops a
+  role in a group from `add-roles` and `remove-roles`, silently: a caller
+  that sends one gets its other roles written and no error.
+- **Two changes to one group at one moment: one answers 412.** Every change
+  takes the group's next number, a member-only addition too, so of two read
+  from the same state one is written and the other is sent again by its
+  caller. An admin put out while their own addition is on its way gets the
+  412 and is refused when they send it again. A busy group makes its admins
+  repeat themselves; nothing is half written.
+- **The record is written first and the principal a moment later.** The
+  command writes to the principal before it answers, and the record's
+  notice does the same. If both fail, the list and the record say one thing
+  and the principal another until the notice is delivered or the same
+  command is sent again, which finds the record unfinished and sends it. In
+  that time someone removed still holds the role at a gateway, and someone
+  added does not yet. Nobody outside chooses that failure.
+- **A scene's founder, a key and a merging session are not asked who they
+  are.** `scene.register`, `key.create`, `key.revoke` and the two sign-in
+  commands call `group.change-principals` with `set` or `move`, which ask
+  for no admin: each has decided already. The command is on no gateway and
+  is called with this service's own identity. A new caller of `set` or
+  `move` is a new way into every group.
+- **Revoking a key that was promoted to admin and is the only one listed
+  leaves the group with none.** Nothing then adds one.
+- **The records are never removed.** One per principal that was ever in a
+  group, kept when it holds nothing, and the principal keeps that group's
+  last number beside it. Someone added and removed again and again makes
+  one record longer, not more records.
 - **The list has no size limit** and is meant to stay small.
-- **A change that crosses another on its way can be undone by it**: an
-  addition queued just before a removal lands after it. Additions are not
-  numbered.
 - **A principal is named by its root alone** in the group commands. The
   service and network sent with it are not checked against anything.
 - **A member search can miss someone for a moment.** `group.principals`
@@ -705,8 +710,8 @@ it is closed.
 - **A scene token stops working when its principal leaves the scene's group,
   a moment after the removal.** Every request made with a scene token asks the
   scene's `deleted` fact, which also reads the principal's roles. The removal
-  is written through a queue, so the token keeps working for the second or two
-  that takes. The request is refused with a 401, which ends the session: the
+  writes them before it answers, so the token stops working then, or once the
+  removal's notice is delivered if that write failed. The request is refused with a 401, which ends the session: the
   person starts a new one. Each such request costs one more read of the
   principal.
 

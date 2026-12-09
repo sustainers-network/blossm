@@ -60,8 +60,13 @@ testing:
         - domain: principal
           service: core
           root: some-principal-root
-          action: add-roles
+          action: set-group-roles
           payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: some.network
             roles:
               - id: GroupMember
                 subject:
@@ -69,6 +74,7 @@ testing:
                   domain: group
                   service: core
                   network: some.network
+            revision: 0
       context:
         scene:
           root: some-other-scene-root

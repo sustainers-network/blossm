@@ -20,9 +20,6 @@ actions:
   # That revision is written to the principal. `group.apply-principal`
   # writes it once it is.
   - complete-principal-roles
-  - add-admins
-  - remove-admins
-  - replace-admins
   - add-networks
   - remove-networks
 

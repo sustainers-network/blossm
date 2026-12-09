@@ -22,33 +22,6 @@ export default {
     ...state,
     applied: Math.max(state.applied ?? -1, revision),
   }),
-  // LEGACY-ADMINS-BEGIN
-  // Who runs the group, by principal root. Everyone's roles, an admin's
-  // included, are kept on each principal; this list is what the group's own
-  // commands read, because it changes in order with the group.
-  "add-admins": (state, payload) => ({
-    ...state,
-    admins: (state.admins || []).concat(
-      difference(payload.admins, state.admins || [])
-    ),
-  }),
-  // The first gives its place to the second, if it has one to give. Decided
-  // here, in the group's own order, so a place lost a moment ago is not
-  // handed on.
-  "replace-admins": (state, { admins: [from, to] }) =>
-    (state.admins || []).includes(from)
-      ? {
-          ...state,
-          admins: [
-            ...new Set(state.admins.map((admin) => (admin == from ? to : admin))),
-          ],
-        }
-      : state,
-  "remove-admins": (state, payload) => ({
-    ...state,
-    admins: difference(state.admins || [], payload.admins),
-  }),
-  // LEGACY-ADMINS-END
   "add-networks": (state, payload) => {
     state.networks = state.networks || [];
     return {
