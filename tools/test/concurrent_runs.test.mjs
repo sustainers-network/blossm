@@ -1660,7 +1660,7 @@ test("key.create, then key.revoke twice: the key's place in the scene's group is
 // Nothing overlaps here: one key's life, with every command and both key
 // facts run for real. A gateway is not: the context it makes of a key's root
 // and secret is written out below, as `@blossm/key-claims` builds it.
-test("session.start: a connection starts sessions for its network until its key is revoked", async () => {
+test("session.start: a connection and the sessions that come from it start sessions for its network until its key is revoked", async () => {
   const r = await start();
   await verifiedNode(r);
   const created = await r.request("create.key.system", {
@@ -1704,6 +1704,34 @@ test("session.start: a connection starts sessions for its network until its key 
   ]);
   assert.equal(sessions(), before + 1);
 
+  // The session's token names the key's root as its origin and nothing else
+  // of the key or the connection, and starts another session for the network.
+  const derived = started.body.context;
+  assert.deepEqual(Object.keys(derived).sort(), ["device", "network", "origin", "session"]);
+  assert.deepEqual(derived.origin, { root: created.body.root });
+  const again = await begin(derived);
+  assert.equal(again.statusCode, 202);
+  assert.deepEqual(again.body.context.origin, derived.origin);
+  // The origin stays through a sign-in: `session.access` signs the context
+  // it is sent, here the session's with a principal of its own.
+  const founder = { root: "some-founder-root", service: "core", network };
+  await r.request("upgrade.session.core", {
+    payload: { principal: founder },
+    context: derived,
+    claims,
+  });
+  const signedIn = await r.request("access.session.core", {
+    context: { ...derived, principal: founder },
+    claims,
+  });
+  assert.equal(signedIn.statusCode, 200);
+  assert.deepEqual(signedIn.body.context.origin, derived.origin);
+  assert.equal((await begin(signedIn.body.context)).statusCode, 202);
+  // A token for the node's network that names no key lends nothing.
+  const unbound = await begin({ network: "some.node-network", session: derived.session });
+  assert.equal(unbound.statusCode, 401);
+  assert.equal(sessions(), before + 3);
+
   // A key that was never made starts nothing, whatever else the context holds.
   const unknown = await begin({
     ...connection,
@@ -1712,7 +1740,11 @@ test("session.start: a connection starts sessions for its network until its key 
   assert.equal(unknown.statusCode, 401);
   // Nor does a key with no root.
   assert.equal((await begin({ ...connection, key: {} })).statusCode, 401);
-  assert.equal(sessions(), before + 1);
+  assert.equal(
+    (await begin({ ...derived, origin: { root: "some-other-key-root" } })).statusCode,
+    401
+  );
+  assert.equal(sessions(), before + 3);
 
   const revoked = await r.request("revoke.key.system", {
     root: created.body.root,
@@ -1732,15 +1764,22 @@ test("session.start: a connection starts sessions for its network until its key 
     info: {},
   });
   assert.deepEqual(unknown.error.toJSON(), refused.error.toJSON());
-  assert.equal(sessions(), before + 1);
-
-  // A start with no token, and one that only lends a network, go on as before.
-  assert.equal((await begin()).statusCode, 202);
-  assert.equal(
-    (await begin({ network: "some.node-network" })).body.context.network,
-    "some.node-network"
-  );
+  // So are the sessions that came from it, signed in or not, and the token
+  // that names no key.
+  for (const context of [derived, again.body.context, signedIn.body.context])
+    assert.deepEqual((await begin(context)).error.toJSON(), refused.error.toJSON());
+  assert.deepEqual(unbound.error.toJSON(), refused.error.toJSON());
   assert.equal(sessions(), before + 3);
+
+  // A start with no token, and one from a session on this network, go on as
+  // before, and neither is given an origin.
+  for (const context of [undefined, { network, session }]) {
+    const own = await begin(context);
+    assert.equal(own.statusCode, 202);
+    assert.deepEqual(Object.keys(own.body.context).sort(), ["device", "network", "session"]);
+    assert.equal(own.body.context.network, network);
+  }
+  assert.equal(sessions(), before + 5);
   await r.settled();
 });
 

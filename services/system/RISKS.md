@@ -51,26 +51,37 @@ it is closed.
   asks the `key.valid` fact itself, on every start. The other routes that
   ask for no token, `session.terminate` and `session.change-scene`, do not:
   both need a session, which a connection token does not hold.
-- **Revoking a key ends none of the sessions its connection started, and
-  such a session can start another.** A session started through a
-  connection is a visitor's: its token names the node's network and no key,
-  and lasts 90 days. `session.start` lets any valid token lend its network
-  to a new session, so whoever kept one of those tokens can go on starting
-  sessions for that network after the key is revoked, each with no account
-  and no roles. Nothing ties a session to the key that started it.
-- **Each start through a connection costs two internal reads.**
+- **Revoking a key ends none of the sessions its connection started.** A
+  session started through a connection, or from a session started that way,
+  lasts until its own token expires, up to 90 days, signed in or not, and
+  goes on passing every route that asks only for a valid token. What it can
+  no longer do is start another session: its token names the key's root as
+  its `origin`, and `session.start` checks that key before it lends the
+  node's network again. Only `session.start` checks it. The other commands
+  that sign a token (`session.access`, `session.change-scene`) sign for the
+  same session and the same expiry, and start nothing.
+- **A node that replaces its key cuts its visitors' sessions off from
+  starting new ones.** Their tokens name the old key. The node's server
+  starts each visitor's next session with its new connection.
+- **A session's token and the events its commands write name the key it
+  comes from.** The `origin` is the key's root alone, a reference like the
+  session's own, with no hash, secret or principal. Every event keeps the
+  context of the request that wrote it, so the root is in those too, and
+  the node's own network can read it in its visitors' tokens.
+- **Each start for another network costs two internal reads.**
   `session.start` asks `key.valid`, which asks `key.state`, which reads the
   key's events. Nothing is remembered, so a revocation holds from the next
   start. When either fact cannot be reached the start fails and no session
   is made: a node's visitors get no session while a key fact is down, and
-  anonymous starts on this network go on.
+  starts on this network go on.
 - **A key's state is read only from inside this deployment.** The
   `key.state` fact returns the stored hash of the secret, so it is on no
   gateway: a node sees its secret once, in the answer to `key.create`.
   Putting the fact on a gateway again would hand that hash to anyone the
   route lets in. `key.valid` answers only whether the key in the caller's own
-  token is good, and is on no gateway either. A gateway whose core network is another network has no way
-  to read it, so key sign-in there does not work.
+  token is good, and is on no gateway either. A gateway whose core network
+  is another network has no way to read `key.state`, so key sign-in there
+  does not work.
 - **A request to `key.create` can be answered 409 when its notice runs at
   the same moment.** Its step `principal-setup` writes two events, and the
   released store can take a step it reads while the other run commits it

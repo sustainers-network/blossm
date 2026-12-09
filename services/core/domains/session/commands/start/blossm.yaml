@@ -56,8 +56,8 @@ testing:
   # with each the procedures it lists itself. The command's own event store is
   # started too, listed or not.
   dependencies:
-    # The fact that says whether a token's key is still good, asked when the
-    # caller's context names a key. Through it come the key's `state` fact and
+    # The fact that says whether a key is still good, asked when the caller's
+    # context names a key or is of another network. Through it come the key's `state` fact and
     # the key store, which the steps below write to.
     - name: valid
       domain: key
@@ -151,67 +151,24 @@ testing:
           type: access
           value:
       code: 202
-    # A start from some.network: the context's network is that one.
+    # A start from a session on this network: 202, and nothing is checked.
     - payload:
         device:
           type: mobile
           platform: ios
           agent: some-agent
       context:
-        network: some.network
+        network: local.network
       response:
-        receipt:
-          session:
-            root:
-            service:
-            network:
         context:
-          network: some.network
-          session:
-            root:
-            service:
-            network:
-          device:
-            type: mobile
-            platform: ios
-            agent: some-agent
+          network: local.network
       tokens:
-        - network: some.network
-          type: access
-          value:
-      code: 202
-    # A start with no address: 202, and no address is asked for in the context's
-    # device.
-    - payload:
-        device:
-          type: mobile
-          platform: ios
-          agent: some-agent
-      context:
-        network: some.network
-      response:
-        receipt:
-          session:
-            root:
-            service:
-            network:
-        context:
-          network: some.network
-          session:
-            root:
-            service:
-            network:
-          device:
-            type: mobile
-            platform: ios
-            agent: some-agent
-      tokens:
-        - network: some.network
+        - network: local.network
           type: access
           value:
       code: 202
     # A start from a node's connection, whose key is good: 202, for the
-    # node's network.
+    # node's network, with the key's root as the new session's origin.
     - pre:
         # A created key.
         - domain: key
@@ -235,12 +192,52 @@ testing:
       response:
         context:
           network: some.network
+          origin:
+            root: some-key-root
       tokens:
         - network: some.network
           type: access
           value:
       code: 202
-    # The same key once revoked: 401, and no session is started.
+    # A start from a session that such a start made, which names the key as
+    # its origin: 202, and the origin is carried on.
+    - payload:
+        device:
+          type: mobile
+          platform: ios
+          agent: some-agent
+      context:
+        network: some.network
+        session:
+          root: some-session-root
+          service: core
+          network: local.network
+        origin:
+          root: some-key-root
+      response:
+        context:
+          network: some.network
+          origin:
+            root: some-key-root
+      tokens:
+        - network: some.network
+          type: access
+          value:
+      code: 202
+    # A start from another network's session that names no origin: 401.
+    - payload:
+        device:
+          type: mobile
+          platform: ios
+          agent: some-agent
+      context:
+        network: some.network
+        session:
+          root: some-session-root
+          service: core
+          network: local.network
+      code: 401
+    # The connection once its key is revoked: 401, and no session is started.
     - pre:
         # The key's revocation.
         - domain: key
@@ -260,6 +257,21 @@ testing:
           root: some-key-root
           service: system
           network: local.network
+      code: 401
+    # The session that names the revoked key as its origin: 401.
+    - payload:
+        device:
+          type: mobile
+          platform: ios
+          agent: some-agent
+      context:
+        network: some.network
+        session:
+          root: some-session-root
+          service: core
+          network: local.network
+        origin:
+          root: some-key-root
       code: 401
     # A key that was never made: 401.
     - payload:

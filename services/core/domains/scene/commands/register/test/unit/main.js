@@ -123,7 +123,7 @@ describe("Command handler unit tests", () => {
       ).to.not.equal(root);
   });
   it("should refuse a subject whose name would pass a person's token off as a node's", async () => {
-    for (const domain of ["key", "connection", "account"])
+    for (const domain of ["key", "connection", "account", "origin"])
       expect(
         (
           await thrownBy(() =>

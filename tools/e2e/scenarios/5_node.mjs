@@ -146,11 +146,33 @@ export default async (world) => {
       { auth: { bearer: connection } }
     );
 
+  // The token of a session the connection started, as its visitor holds it.
+  // Sent in place of Alice's cookies, which no reply to it changes.
+  let visitor;
+  const startAsVisitor = () =>
+    alice.command("session.core", "start", { device }, { auth: { cookies: visitor } });
+
   await step("the connection starts a session for the node's network", async () => {
-    const started = expect(await startAsNode(), 202);
+    const reply = await startAsNode();
+    const started = expect(reply, 202);
     check(
       started.context?.network == notes.node.registered.toLowerCase(),
       `the session is for ${started.context?.network}`
+    );
+    check(
+      started.context?.origin?.root == key.root && !started.context?.key,
+      `the session comes from ${JSON.stringify(started.context?.origin)}`
+    );
+    check(reply.cookies.access, "no session token came back");
+    visitor = reply.cookies;
+  });
+
+  await step("that session starts another for the node's network", async () => {
+    const started = expect(await startAsVisitor(), 202);
+    check(
+      started.context?.network == notes.node.registered.toLowerCase() &&
+        started.context?.origin?.root == key.root,
+      `the session is ${JSON.stringify(started.context)}`
     );
   });
 
@@ -182,7 +204,9 @@ export default async (world) => {
       403
     );
     // The route that starts a session asks for no token, so the command
-    // itself refuses the connection of a revoked key.
+    // itself refuses the connection of a revoked key, and the session that
+    // connection started before.
     expect(await startAsNode(), 401);
+    expect(await startAsVisitor(), 401);
   });
 };

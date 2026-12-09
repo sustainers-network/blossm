@@ -139,10 +139,11 @@ it is closed.
   times before it is set aside in the project's dead letters, where nothing
   alerts anyone yet. Until then the subject has a scene its founder cannot
   enter.
-- **A scene's subject can't be called `key`, `connection` or `account`.**
-  Entering a scene writes the subject into the token under its domain name.
-  The gateways read the first two to tell a node from a person, and account
-  commands act on the third. A new command that trusts another name a
+- **A scene's subject can't be called `key`, `connection`, `account` or
+  `origin`.** Entering a scene writes the subject into the token under its
+  domain name. The gateways read the first two to tell a node from a person,
+  account commands act on the third, and `session.start` reads the fourth as
+  the key a session of another network comes from. A new command that trusts another name a
   session can lack must add it to this check.
 
 ## Challenge

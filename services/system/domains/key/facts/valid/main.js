@@ -1,5 +1,6 @@
 // Whether the key that the caller's own context names is still good: it
-// exists and is not revoked. What makes a key good is decided by the `state`
+// exists and is not revoked. `session.start` sends as that key the one its
+// caller's token names, or the one that token's session comes from. What makes a key good is decided by the `state`
 // fact, which is also what a strict route's key check reads, so the two
 // cannot disagree. Only the answer leaves here, never what `state` holds.
 const answer = (valid) => ({ response: { valid } });

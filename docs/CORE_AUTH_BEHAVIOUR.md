@@ -146,20 +146,29 @@ the caller sees for such an error is unknown.
 - Procedure: `services/core/domains/session/commands/start`
 - Route: `services/core/domains/session/command_gateway#start`
 - Caller: anyone. `protection: context`, so no token is needed. A valid access
-  token, if sent, only lends its network to the new token. A token that names
-  a key is a node's connection token, and has to be one whose key is good.
+  token, if sent, only lends its network to the new token, and lends another
+  network only while the key that network's sessions come from is good.
 - Input: `device.type` (mobile, desktop, tablet), `device.platform` (ios,
   android, browser), `device.agent` (string, no length limit). Nothing is
   added to the device: the caller's address is not kept.
-- Preconditions: when the token's context has a `key`, whatever its value, the
-  `key.valid` fact is asked about that key on every start, with nothing
+- Preconditions: a key is checked when the token's context has a `key`,
+  whatever its value (a node's connection), or names a network other than
+  this one. The key checked is the context's `key`, or with none its `origin`
+  (a session that a connection's start, or one after it, made). The
+  `key.valid` fact is asked about it on every such start, with nothing
   remembered, and has to answer that it is valid, or 401 "This key isn't
-  valid." for a key that is revoked, was never made or has no root alike. A
-  context with no `key` is not checked. A key made, its connection opened,
-  sessions started and the key revoked are run with the real commands and
-  facts in `tools/test/concurrent_runs.test.mjs`.
-- Result: 202. Body: `context` (network, session, device) and
-  `receipt.session`. Cookie `access`: a token good for 90 days, signed with the
+  valid.": for a key that is revoked, was never made or has no root, and for
+  a token of another network that names neither, all alike. A start with no
+  token or with one of this network and no `key` is not checked. A key made,
+  its connection opened, sessions started from the connection and from the
+  sessions it started, signed in or not, and the key revoked are run with
+  the real commands and facts in `tools/test/concurrent_runs.test.mjs`.
+- Result: 202. Body: `context` (network, session, device, and for another
+  network `origin`: the checked key's root and nothing else) and
+  `receipt.session`. Every command that signs a token for the session
+  afterwards (`session.access`, `session.change-scene`, `challenge.issue`,
+  `updates.create-token`) signs the context it was sent with its own
+  additions, so the origin stays for as long as the session's tokens do. Cookie `access`: a token good for 90 days, signed with the
   newest enabled version of `jwt/access`, for this network and the sent
   token's network if that is another.
 - Events: `start` on a new session root, numbered 0, in core.session.
@@ -2020,7 +2029,8 @@ the caller sees for such an error is unknown.
 - Input: `subject` (`root`, `domain`, `service`, and `network`, which must be
   the caller's network). An internal caller may pass the option
   `completeOnly`.
-- Preconditions: the subject's domain is not `key`, `connection` or `account`,
+- Preconditions: the subject's domain is not `key`, `connection`, `account` or
+  `origin`,
   or 400. The caller has a principal or a session, or 403. A subject that
   already has a scene is refused with 409, unless the caller's principal
   founded it or the caller's session is the one it was registered from.
@@ -2365,7 +2375,8 @@ the caller sees for such an error is unknown.
 
 - Procedure: `services/system/domains/key/facts/valid`
 - Caller: internal only, no gateway route. `session.start` asks it about the
-  key in its caller's token.
+  key in its caller's token, or the `origin` of that token's session, sent
+  as the context's `key`.
 - Input: the context's `key`. A root in the path and a query are not read.
 - Result: 200, `valid: true` or `valid: false` and nothing else. A key is
   valid when the `state` fact answers for its root, which is what a strict

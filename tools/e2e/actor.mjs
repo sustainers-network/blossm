@@ -85,7 +85,12 @@ export const actor = (name, { network, dir, fetchFn = fetch } = {}) => {
     } catch {
       // Not JSON: keep the text.
     }
-    return { status: response.status, body: parsed };
+    // `cookies` are the ones this reply set, whoever they were kept by.
+    return {
+      status: response.status,
+      body: parsed,
+      cookies: applySetCookies({}, response.headers.getSetCookie()),
+    };
   };
 
   return {
