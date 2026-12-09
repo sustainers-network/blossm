@@ -181,6 +181,29 @@ const handedOn = (src, open) => {
   return false;
 };
 
+// Whether a command's main.js writes events, as far as that can be read
+// without running it: it calls `logEventsFn`, or makes an object with an
+// `events` property that is not handed to another command. Taking `events`
+// out of a value, or passing it on inside a call to `commandFn`, writes
+// nothing. `src` has its comments blanked out.
+export const writesEvents = (src) => {
+  if (/\blogEventsFn\s*\(/.test(src)) return true;
+  const re = /(?:^|[,{\s])events\s*[:,}]/g;
+  let m;
+  while ((m = re.exec(src))) {
+    let depth = 0;
+    let open = src.indexOf("events", m.index);
+    for (; open >= 0; open--) {
+      if ("}])".includes(src[open])) depth++;
+      else if ("{[(".includes(src[open]) && depth-- === 0) break;
+    }
+    if (open < 0 || src[open] !== "{") continue;
+    if (isPattern(src, open, open + balanced(src, open).length)) continue;
+    if (!handedOn(src, open)) return true;
+  }
+  return false;
+};
+
 // The events a command's main.js emits, as far as they can be read without
 // running it: each with its action, the service and domain of the store it is
 // sent to, and the fields of its payload when that is written out. `skipped`

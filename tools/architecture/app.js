@@ -158,7 +158,7 @@
         "The shape every request takes",
         "authored",
         G.next.shape,
-        h("p", {}, `Every domain is built from the same ${G.request.length + G.ways.flatMap((way) => way.steps).length} kinds of procedure, met in the same order. Open a kind to list every procedure of it and every exception to what is said of it.`),
+        h("p", {}, `These are the network's ${G.request.length + G.ways.flatMap((way) => way.steps).length} kinds of procedure, in the order this site reads them. Each domain uses the ones it needs. Open a kind to list every procedure of it and every exception to what is said of it.`),
         h(
           "div",
           { class: "strip" },

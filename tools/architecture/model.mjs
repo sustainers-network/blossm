@@ -22,6 +22,7 @@ import {
   readSource,
   SOURCE_FILES,
   stripComments,
+  writesEvents,
 } from "../check_wiring.mjs";
 import { KINDS, same } from "../deploy_all.mjs";
 import {
@@ -652,26 +653,30 @@ export const model = (
   const of = (kind) => scoped.filter((c) => c.kind == kind);
   const known = [...edges.values()];
   const stores = new Set(of("event-store").map((c) => c.id));
-  const routes = scoped.flatMap((c) =>
-    (contracts[c.id].routes || []).map((route) => ({ ...route, id: `${c.id}#${route.name}` }))
-  );
+  // Every view gateway also serves the framework's own `GET /`, which names
+  // a view's update channel and reads no token. It is in no `routes` list.
+  const routes = scoped.flatMap((c) => [
+    ...(contracts[c.id].routes || []).map((route) => ({ ...route, id: `${c.id}#${route.name}` })),
+    ...(c.kind == "view-gateway" ? [{ id: `${c.id}#/`, protection: "none" }] : []),
+  ]);
   // What breaks each rule the first page states, as far as it can be read.
   const broken = {
     // A domain keeps its events in a store of its own.
     "event-store": scopedGroups.filter((id) => !of("event-store").some((c) => c.group == id)),
-    // A route asks for a token.
-    token: routes.filter((route) => route.protection != "strict").map((route) => route.id),
-    // A command writes events. One that hands an event to another command
-    // and writes none, or whose code names no events at all, does not.
-    // ponytail: read from the words of main.js; a command that both hands
-    // one on and builds another outside a literal would be listed wrongly.
+    // A route asks for a token, and takes nothing in place of one.
+    token: routes
+      .filter((route) => route.protection != "strict" || route.basic)
+      .map((route) => route.id),
+    // A command writes events. One with no write drawn, whose code neither
+    // logs events nor answers with any, does not.
+    // ponytail: read from main.js alone; a helper file that built the
+    // answer's events would be missed.
     "writes-events": of("command")
       .filter(
         (c) =>
           !known.some((e) => e.type == "writes" && e.from == c.id) &&
           !contracts[c.id].emitsUnread &&
-          (contracts[c.id].carries.length > 0 ||
-            !/\b(events|logEventsFn)\b/.test(readSource(root, c.dir, "main.js") || "events"))
+          !writesEvents(readSource(root, c.dir, "main.js") || "")
       )
       .map((c) => c.id),
     // A fact reads events.

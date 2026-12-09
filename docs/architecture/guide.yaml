@@ -20,7 +20,7 @@ intro: >-
 # The last line of each section: how it leads to the one after it.
 next:
   what: All of that is built from the same kinds of procedure, so learn the shape of a single request first.
-  shape: Each domain is built from these parts. What differs is what each one keeps.
+  shape: A domain is built from the kinds it needs. What differs is what each one keeps.
   keeps: Knowing the parts, follow one request through them.
   follow: Once the parts and the journeys are familiar, the whole map can be read.
 
@@ -109,9 +109,11 @@ groups:
 # `yarn check-architecture` fails when a thing breaks that rule with no line
 # here or has a line and keeps the rule:
 #   event-store    a domain with no event store
-#   token          a route whose protection is not `strict`
-#   writes-events  a command that writes no event: its code names none, or
-#                  it only hands one to another command
+#   token          a route whose protection is not `strict` or that takes
+#                  Basic credentials, and each view gateway's own `GET /`,
+#                  written `<gateway>#/`
+#   writes-events  a command with no write drawn, whose code neither logs
+#                  events nor answers with any
 #   reads-events   a fact that reads no event store
 # A line with no `rule` is one the model cannot read, and nothing checks it.
 exceptions:
@@ -132,22 +134,31 @@ exceptions:
     text: The route start asks for no token. One is read when it is sent.
   - on: command-gateway.core.session#terminate
     rule: token
-    text: The route terminate does not ask for a token or check that the session is live. The command refuses a token with no session in it.
+    text: The route terminate does not ask for a token or check that the session is live. The command refuses a request with no session in its token.
   - on: command-gateway.core.session#change-scene
     rule: token
-    text: The route change-scene does not ask for a token or check that the session is live. The command refuses a token with no session and principal in it.
+    text: The route change-scene does not ask for a token or check that the session is live. The command refuses a request with no session and principal in its token.
   - on: fact-gateway#public-key
     rule: token
     text: The route public-key reads no token. Anyone may ask.
+  - on: command-gateway.system.connection#open
+    rule: token
+    text: The route open takes a key's root and secret as HTTP Basic credentials in place of a token.
+  - on: view-gateway#/
+    rule: token
+    text: The gateway's own GET / names a view's update channel and reads no token. It shows no rows.
+  - on: view-gateway.session#/
+    rule: token
+    text: The gateway's own GET / names a view's update channel and reads no token. It refuses a request that names no session, and shows no rows.
   - on: C.core.account.enable-email-factor
     rule: writes-events
-    text: Writes no event itself. It hands the event that turns the mailed code on to challenge.issue, and it is written when the challenge is answered.
+    text: Writes no event itself. It hands the event that turns the mailed code on to challenge.issue, and it is written when the code mailed for that challenge is answered.
   - on: C.core.account.recover-password
     rule: writes-events
-    text: Writes no event itself. It hands the event that replaces the password to challenge.issue, and it is written when the challenge is answered.
+    text: Writes no event itself. For an account with an email it hands the event that replaces the password to challenge.issue. It is written when the mailed code is answered, or, for an account whose second proof is an authenticator app, once that proof is given too. For a username with no account or no email it hands nothing.
   - on: C.core.session.access
     rule: writes-events
-    text: Writes no event. It signs a token for the session as it is stored.
+    text: Writes no event. It signs the context it is sent, after checking that the session is not terminated and that the context's account and principal are the session's.
   - on: C.system.connection.open
     rule: writes-events
     text: Writes no event. It signs a connection token.
@@ -156,12 +167,13 @@ exceptions:
     text: Writes no event. It signs an updates token.
   - on: C.system.updates.push
     rule: writes-events
-    text: Writes no event. It passes a notice to the streams that are open.
+    text: Writes no event. It hands a notice to Pushpin for the streams held on a channel.
   - on: C.core.challenge.issue-factor
-    text: Writes no event itself. It asks challenge.requests to count the challenge and challenge.issue to make it.
+    rule: writes-events
+    text: Writes no event itself. For a challenge that is not there yet it asks challenge.requests to count it and challenge.issue to make it. For one that is there it asks challenge.issue alone, for another token.
   - on: F.public-key
     rule: reads-events
     text: Reads no events. It answers with the public key of a version of the key that signs access tokens.
   - on: F.system.updates.channel
     rule: reads-events
-    text: Reads no events. It opens a stream held on a channel.
+    text: Reads no events. It answers with a stream that is held open on a view's channel.

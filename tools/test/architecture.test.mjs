@@ -519,6 +519,18 @@ test("what breaks a rule of the first page has one line that says so, and nothin
       .filter((f) => f.startsWith(GUIDE)),
     [`${GUIDE}: "C.a.thing.make" breaks the rule "writes-events" and has no line in exceptions that says so`]
   );
+  // So does one that only takes `events` apart and hands them to another
+  // command. One that answers with them, or logs them, writes.
+  const made = (body) => ({ [`${MAKE}/main.js`]: `export default async ({ options: { events } = {}, commandFn, logEventsFn }) => {\n${body}\n};\n`, [`${MAKE}/helper.js`]: null });
+  const unlined = (files) => findings((all) => all, files).filter((f) => f.includes("writes-events")).length;
+  assert.equal(unlined(made('  await commandFn({ name: "make", domain: "thing", options: { ...(events && { events }) } });\n  return { response: {} };')), 1);
+  assert.equal(unlined(made("  return { events };")), 0);
+  assert.equal(unlined(made("  await logEventsFn(events);\n  return { response: {} };")), 0);
+  // A route that takes Basic credentials in place of a token, though strict.
+  assert.deepEqual(
+    findings((all) => all.slice(0, 1), { [`${THING}/command_gateway/blossm.yaml`]: "procedure: command-gateway\ndomain: thing\nservice: a\ncommands:\n  - name: make\n    basic: true\nruntimeServiceAccounts:\n  development: identity-1\n" }),
+    [`${GUIDE}: "command-gateway.a.thing#make" breaks the rule "token" and has no line in exceptions that says so`]
+  );
   // A line the model cannot check has no rule. It is still on a real thing,
   // with words, and nothing else.
   assert.deepEqual(findings((all) => [...all, { on: "C.a.thing.make", text: "Is slow." }]), []);
