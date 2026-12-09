@@ -51,18 +51,22 @@ it is closed.
   asks the `key.valid` fact itself, on every start. The other routes that
   ask for no token, `session.terminate` and `session.change-scene`, do not:
   both need a session, which a connection token does not hold.
-- **Revoking a key ends none of the sessions its connection started.** A
-  session started through a connection, or from a session started that way,
-  lasts until its own token expires, up to 90 days, signed in or not, and
-  goes on passing every route that asks only for a valid token. What it can
-  no longer do is start another session: its token names the key's root as
-  its `origin`, and `session.start` checks that key before it lends the
-  node's network again. Only `session.start` checks it. The other commands
-  that sign a token (`session.access`, `session.change-scene`) sign for the
-  same session and the same expiry, and start nothing.
-- **A node that replaces its key cuts its visitors' sessions off from
-  starting new ones.** Their tokens name the old key. The node's server
-  starts each visitor's next session with its new connection.
+- **Revoking a key does not terminate the sessions its connection started,
+  but it does revoke their use on strict routes.** Their tokens remain
+  unexpired for up to 90 days, or until the session is terminated. A
+  gateway built with `@blossm/cli` `0.0.1998` checks the token's `origin`
+  on every strict route, including strict routes with `privileges: none`,
+  and refuses it from the next request after the key is revoked or its
+  scene is deleted. A `protection: context` route runs none of those strict
+  checks: `session.terminate` and `session.change-scene` remain context
+  routes, while `session.start` checks `key.valid` in the command before
+  starting another session. Tokens signed by `session.access` or
+  `session.change-scene` retain the same session and expiry and remain
+  subject to the origin check on strict routes.
+- **A node that replaces its key cuts its visitors' sessions off.** Their
+  tokens name the old key, so once it is revoked they are refused on strict
+  routes and start no new session. The node's server starts each visitor's
+  next session with its new connection.
 - **A session's token and the events its commands write name the key it
   comes from.** The `origin` is the key's root alone, a reference like the
   session's own, with no hash, secret or principal. Every event keeps the
@@ -89,7 +93,10 @@ it is closed.
   `origin`, so there such a session goes on passing strict routes until its
   token expires, up to 90 days, unless it is terminated itself. The check
   holds gateway by gateway, from each one's own deploy, on this network and
-  on every other. What stays open after that:
+  on every other. The owner reports every command, fact and view gateway of
+  development deployed again on `0.0.1998` on 2026-12-09, so the earlier
+  case no longer describes development. It describes any other network
+  until its gateways are built with that CLI. What stays open after that:
   - Routes that are not strict check no origin: `session.terminate`,
     `session.change-scene` and `key.valid` itself. `session.start` checks it
     in the command.
