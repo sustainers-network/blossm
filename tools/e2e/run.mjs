@@ -12,6 +12,7 @@ import readline from "node:readline/promises";
 import fs from "node:fs";
 
 import { actor, address, begin, needs, stateDir } from "./actor.mjs";
+import { shown } from "./shown.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -26,13 +27,6 @@ const resume =
 
 const dir = stateDir(network, email);
 const tag = begin(dir, { resume });
-
-// What a failed step prints of an answer. An answer may carry a secret or a
-// token that is given once: it is never printed.
-export const shown = (body) =>
-  JSON.stringify(body, (key, value) =>
-    /secret|token/i.test(key) ? "(not shown)" : value,
-  ).slice(0, 300);
 
 export class Waiting extends Error {
   constructor(what, options) {
@@ -83,7 +77,7 @@ const world = {
   expect: ({ status, body }, ...statuses) => {
     if (!statuses.includes(status))
       throw new Error(
-        `expected ${statuses.join(" or ")}, got ${status}: ${shown(body)}`,
+        `expected ${statuses.join(" or ")}, got ${status}: ${shown(body)}`
       );
     return body;
   },
@@ -136,8 +130,10 @@ for (const name of chosen) {
       console.log(
         paint(
           waiting ? 33 : 31,
-          `       ${waiting ? needs(error.message, error.options) : error.message}`,
-        ),
+          `       ${
+            waiting ? needs(error.message, error.options) : error.message
+          }`
+        )
       );
       // What follows in a scenario builds on this step.
       if (waiting) blocked = error.message;
@@ -155,6 +151,6 @@ console.log(
     count("skip") && `${count("skip")} not run yet`,
   ]
     .filter(Boolean)
-    .join(", ")}`,
+    .join(", ")}`
 );
 process.exit(count("FAIL") ? 1 : 0);
