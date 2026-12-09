@@ -4,7 +4,23 @@ const NINETY_DAYS = 90 * MILLISECONDS_IN_DAY;
 
 import deps from "./deps.js";
 
-export default async ({ payload, context = {} }) => {
+export default async ({ payload, context = {}, readFactFn }) => {
+  // A token that names a key is a node's connection token, and the session
+  // started with it is one for that node's network. This route asks for no
+  // token, so none of a strict route's checks have run: the key is checked
+  // here, on every start, with nothing remembered. `key.valid` owns what a
+  // good key is and answers only that. One answer for every key that isn't.
+  if ("key" in context) {
+    const read = await readFactFn({
+      name: "valid",
+      domain: "key",
+      service: "system",
+      context: { key: context.key },
+    });
+    if (read?.body?.valid !== true)
+      throw deps.invalidCredentialsError.message("This key isn't valid.");
+  }
+
   // Create the root for this session.
   const root = deps.uuid();
   

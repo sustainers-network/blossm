@@ -31,7 +31,7 @@ yarn e2e --email you@example.com --node-network example.com
 | `2_member` | Alice | Signing in with a mailed code, a wrong code, a used code, her role over her own account, that a password sent with an email is refused, and that an account with no username has no password to set. |
 | `3_strangers` | Alice and Bob | Neither holds, or can give themselves, anything over the other's account. |
 | `4_team` | An owner and a guest, neither with an account | Sharing a scene across the session, principal, group, scene and node domains: the owner lets the guest in, makes them an admin and a member again, puts them out and deletes the scene, and at each point the other is refused what is not theirs. Needs no email. |
-| `5_node` | Alice, then her node's key | A node is registered and proven through DNS, its key opens a connection, the connection publishes an update, and a revoked key stops working. This is how another network joins this one. |
+| `5_node` | Alice, then her node's key | A node is registered and proven through DNS, its key opens a connection, the connection publishes an update and starts a session for the node's network, and a revoked key stops working, for a new session too. This is how another network joins this one. |
 | `6_admins` | A founder, a deputy and a newcomer | Who may change a group: a member cannot, an admin can, a member may leave, an admin's role counts in the group's scene, and an admin leaves or steps down only when another admin says so. Needs no email. |
 | `7_scenes` | One person with two scenes | Registering a node again with the same idempotency value and getting the same node, entering one scene then the other, the token following, and a node with an unproven network being refused a key and told the DNS record it needs. Needs no email. |
 | `8_networks` | A keeper, a helper and an outsider | Which networks a group lets in: an admin adds and removes them, a member and a stranger cannot, and the network an admin acts through stays. With one network deployed it shows who may change the list, not what a listed network can then do. Needs no email. |
@@ -65,8 +65,9 @@ of the address, never the address. A run with no `--email` keeps its actors
 in `~/.blossm-e2e/<network>/` itself.
 
 The accounts, sessions, nodes and keys a run makes stay in the network. Each
-run adds one session per actor that starts one, one account per actor that
-signs in with a mailed code, and one key that it revokes. `10_username` also
+run adds one session per actor that starts one, one session that the node's
+connection starts, one account per actor that signs in with a mailed code, and
+one key that it revokes. `10_username` also
 adds one account under a new random username each run: a username can never
 be used again or freed. With `--email` it also gives that account a new
 plus-address, which can never be given to another account.

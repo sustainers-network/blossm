@@ -42,16 +42,34 @@ it is closed.
 
 ## Key and connection
 
-- **A revoked key's open connection is ended by the gateways, not here.**
-  Revoking stops the key authenticating at once. A connection token it opened
-  earlier is refused by the gateways' key check on every strict route, from
-  `@blossm/cli` `0.0.1966`. Gateways deployed with an older CLI let such a
-  token pass routes with `privileges: none` until it expires, up to 90 days.
+- **A revoked key's open connection is ended by whoever is asked, not
+  here.** Revoking stops the key authenticating at once. A connection token
+  it opened earlier is refused by the gateways' key check on every strict
+  route, from `@blossm/cli` `0.0.1966`. Gateways deployed with an older CLI
+  let such a token pass routes with `privileges: none` until it expires, up
+  to 90 days. `session.start` is on a route that asks for no token, so it
+  asks the `key.valid` fact itself, on every start. The other routes that
+  ask for no token, `session.terminate` and `session.change-scene`, do not:
+  both need a session, which a connection token does not hold.
+- **Revoking a key ends none of the sessions its connection started, and
+  such a session can start another.** A session started through a
+  connection is a visitor's: its token names the node's network and no key,
+  and lasts 90 days. `session.start` lets any valid token lend its network
+  to a new session, so whoever kept one of those tokens can go on starting
+  sessions for that network after the key is revoked, each with no account
+  and no roles. Nothing ties a session to the key that started it.
+- **Each start through a connection costs two internal reads.**
+  `session.start` asks `key.valid`, which asks `key.state`, which reads the
+  key's events. Nothing is remembered, so a revocation holds from the next
+  start. When either fact cannot be reached the start fails and no session
+  is made: a node's visitors get no session while a key fact is down, and
+  anonymous starts on this network go on.
 - **A key's state is read only from inside this deployment.** The
   `key.state` fact returns the stored hash of the secret, so it is on no
   gateway: a node sees its secret once, in the answer to `key.create`.
   Putting the fact on a gateway again would hand that hash to anyone the
-  route lets in. A gateway whose core network is another network has no way
+  route lets in. `key.valid` answers only whether the key in the caller's own
+  token is good, and is on no gateway either. A gateway whose core network is another network has no way
   to read it, so key sign-in there does not work.
 - **A request to `key.create` can be answered 409 when its notice runs at
   the same moment.** Its step `principal-setup` writes two events, and the

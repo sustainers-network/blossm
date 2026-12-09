@@ -3,7 +3,8 @@ domain: session
 service: core
 
 # Runtime identity of this service only, see docs/SESSION_START_DEPLOYMENT.md.
-# Signs with jwt/access and writes to the session event store. No database access.
+# Signs with jwt/access, writes to the session event store and asks the
+# key.valid fact. No database access.
 runtimeServiceAccounts:
   development: blossm-session-start@blossm-network-development.iam.gserviceaccount.com
 
@@ -40,6 +41,7 @@ dependencies:
   "@blossm/gcp-kms": "*"
   "@blossm/uuid": "*"
   "@blossm/duration-consts": "*"
+  "@blossm/errors": "*"
 
 devDependencies:
   "mocha": "^11.6.0"
@@ -50,6 +52,18 @@ devDependencies:
 
 # What the build runs against this command before deploying it.
 testing:
+  # Procedures the build starts beside this command, each the real thing, and
+  # with each the procedures it lists itself. The command's own event store is
+  # started too, listed or not.
+  dependencies:
+    # The fact that says whether a token's key is still good, asked when the
+    # caller's context names a key. Through it come the key's `state` fact and
+    # the key store, which the steps below write to.
+    - name: valid
+      domain: key
+      service: system
+      procedure: fact
+
   # Payloads for the validation made from `payload` above.
   validate:
     # Each of these must pass validation.
@@ -104,10 +118,10 @@ testing:
           agent: some-agent
 
   # Posts the build sends to the running command, in order and against the same
-  # stores. `tokens` is held
-  # against the body's `_tokens` as `response` is against the body. `code` is
-  # the status expected. A `response` must be held in the body; a key with no
-  # value only has to be there.
+  # stores. `pre` first writes the listed events to their stores. `tokens` is
+  # held against the body's `_tokens` as `response` is against the body. `code`
+  # is the status expected. A `response` must be held in the body; a key with
+  # no value only has to be there.
   steps:
     # A start with no context: 202, with a receipt naming the session and a
     # context that holds the session, a network and the device as it was sent.
@@ -196,6 +210,82 @@ testing:
           type: access
           value:
       code: 202
+    # A start from a node's connection, whose key is good: 202, for the
+    # node's network.
+    - pre:
+        # A created key.
+        - domain: key
+          service: system
+          root: some-key-root
+          action: create
+          payload:
+            secret: some-secret
+            network: some.network
+      payload:
+        device:
+          type: mobile
+          platform: ios
+          agent: some-agent
+      context:
+        network: some.network
+        key:
+          root: some-key-root
+          service: system
+          network: local.network
+      response:
+        context:
+          network: some.network
+      tokens:
+        - network: some.network
+          type: access
+          value:
+      code: 202
+    # The same key once revoked: 401, and no session is started.
+    - pre:
+        # The key's revocation.
+        - domain: key
+          service: system
+          root: some-key-root
+          action: revoke
+          payload:
+            revoked: 2020-01-01T00:00:00.000Z
+      payload:
+        device:
+          type: mobile
+          platform: ios
+          agent: some-agent
+      context:
+        network: some.network
+        key:
+          root: some-key-root
+          service: system
+          network: local.network
+      code: 401
+    # A key that was never made: 401.
+    - payload:
+        device:
+          type: mobile
+          platform: ios
+          agent: some-agent
+      context:
+        network: some.network
+        key:
+          root: some-missing-key-root
+          service: system
+          network: local.network
+      code: 401
+    # A key with no root: 401.
+    - payload:
+        device:
+          type: mobile
+          platform: ios
+          agent: some-agent
+      context:
+        network: some.network
+        key:
+          service: system
+          network: local.network
+      code: 401
 
 #don't change
 procedure: command

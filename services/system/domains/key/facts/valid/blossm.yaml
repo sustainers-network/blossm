@@ -1,0 +1,88 @@
+name: valid
+domain: key
+service: system
+
+# What the build runs against this fact before deploying it.
+testing:
+  # Procedures the build starts beside this fact, each the real thing, and
+  # with each the procedures it lists itself.
+  dependencies:
+    # The fact that decides whether a key is good, which this one asks. Its
+    # own dependency is the key store, which the steps below write to.
+    - name: state
+      domain: key
+      service: system
+      procedure: fact
+
+  # Requests the build sends to the running fact, in order. `pre` first writes
+  # the listed events to their stores. `context` goes in the query string.
+  # `code` is the status expected, 200 when none is stated. `response` expects
+  # a body holding at least what is listed.
+  steps:
+    # A created key, named by the context: valid.
+    - pre:
+        # A created key.
+        - domain: key
+          service: system
+          root: some-key-root
+          action: create
+          payload:
+            secret: some-secret
+            network: some-network
+      context:
+        key:
+          root: some-key-root
+          service: system
+          network: local.network
+      response:
+        valid: true
+    # A revoked key: not valid.
+    - pre:
+        # A second key.
+        - domain: key
+          service: system
+          root: some-revoked-key-root
+          action: create
+          payload:
+            secret: some-secret
+            network: some-network
+        # Its revocation.
+        - domain: key
+          service: system
+          root: some-revoked-key-root
+          action: revoke
+          payload:
+            revoked: 2020-01-01T00:00:00.000Z
+      context:
+        key:
+          root: some-revoked-key-root
+          service: system
+          network: local.network
+      response:
+        valid: false
+    # A key with no events: not valid.
+    - context:
+        key:
+          root: some-other-root
+          service: system
+          network: local.network
+      response:
+        valid: false
+    # A key with no root: not valid.
+    - context:
+        key:
+          service: system
+          network: local.network
+      response:
+        valid: false
+    # A root in the path is not read. With no key in the context: not valid.
+    - root: some-key-root
+      response:
+        valid: false
+
+#don't change
+procedure: fact
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-key-valid@blossm-network-development.iam.gserviceaccount.com
