@@ -65,6 +65,10 @@ and count what they find without failing on it.
   command's again with `yarn -s dead-letters redrive <an event's hash>`, and
   closes a projection's by replaying it: see
   [Dead letters](docs/DEVELOPMENT_SETUP.md#dead-letters).
+- **Another network's node** is registered by the owner with
+  `yarn -s register-node`, which keeps the node key's secret in a file
+  outside every repository: see
+  [Registering another network's node](docs/DEVELOPMENT_SETUP.md#registering-another-networks-node).
 
 ## Deploying
 

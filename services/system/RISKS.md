@@ -51,18 +51,22 @@ it is closed.
   asks the `key.valid` fact itself, on every start. The other routes that
   ask for no token, `session.terminate` and `session.change-scene`, do not:
   both need a session, which a connection token does not hold.
-- **Revoking a key ends none of the sessions its connection started.** A
-  session started through a connection, or from a session started that way,
-  lasts until its own token expires, up to 90 days, signed in or not, and
-  goes on passing every route that asks only for a valid token. What it can
-  no longer do is start another session: its token names the key's root as
-  its `origin`, and `session.start` checks that key before it lends the
-  node's network again. Only `session.start` checks it. The other commands
-  that sign a token (`session.access`, `session.change-scene`) sign for the
-  same session and the same expiry, and start nothing.
-- **A node that replaces its key cuts its visitors' sessions off from
-  starting new ones.** Their tokens name the old key. The node's server
-  starts each visitor's next session with its new connection.
+- **Revoking a key does not terminate the sessions its connection started,
+  but it does revoke their use on strict routes.** Their tokens remain
+  unexpired for up to 90 days, or until the session is terminated. A
+  gateway built with `@blossm/cli` `0.0.1998` checks the token's `origin`
+  on every strict route, including strict routes with `privileges: none`,
+  and refuses it from the next request after the key is revoked or its
+  scene is deleted. A `protection: context` route runs none of those strict
+  checks: `session.terminate` and `session.change-scene` remain context
+  routes, while `session.start` checks `key.valid` in the command before
+  starting another session. Tokens signed by `session.access` or
+  `session.change-scene` retain the same session and expiry and remain
+  subject to the origin check on strict routes.
+- **A node that replaces its key cuts its visitors' sessions off.** Their
+  tokens name the old key, so once it is revoked they are refused on strict
+  routes and start no new session. The node's server starts each visitor's
+  next session with its new connection.
 - **A session's token and the events its commands write name the key it
   comes from.** The `origin` is the key's root alone, a reference like the
   session's own, with no hash, secret or principal. Every event keeps the
@@ -89,7 +93,10 @@ it is closed.
   `origin`, so there such a session goes on passing strict routes until its
   token expires, up to 90 days, unless it is terminated itself. The check
   holds gateway by gateway, from each one's own deploy, on this network and
-  on every other. What stays open after that:
+  on every other. The owner reports every command, fact and view gateway of
+  development deployed again on `0.0.1998` on 2026-12-09, so the earlier
+  case no longer describes development. It describes any other network
+  until its gateways are built with that CLI. What stays open after that:
   - Routes that are not strict check no origin: `session.terminate`,
     `session.change-scene` and `key.valid` itself. `session.start` checks it
     in the command.
@@ -160,6 +167,42 @@ it is closed.
   answers a secret twice. The caller makes another key. Keeping a secret to
   hand out again would mean storing something as good as the credential,
   which this network does not do.
+- **`yarn register-node` can leave a key whose secret nobody holds.**
+  `key.create` answers a secret once. If the answer is lost, or the owner's
+  computer stops between this network storing the key and the secret
+  reaching the disk, the key is there and its secret is gone. The tool
+  never asks for a key twice, removes its empty file and says so, and the
+  owner runs again for another key. Closing it would need a key whose
+  secret can be asked for again by whoever made it, or one the caller
+  makes and sends. What else the tool leaves open:
+  - It has not been run against the network. Its requests and what it
+    takes for an answer are read from the commands' code and from
+    `tools/e2e/scenarios/5_node.mjs`, and tested against answers made up
+    from them.
+  - The secret is in a plain file, readable by the owner's account, until
+    the owner stores it and removes the file. Removing a file does not wipe
+    it from the disk.
+  - A run without `--scene` after a node was registered makes a second
+    node for the same domain. Nothing here lists or removes a node.
+  - It needs `node.verify` to answer the node's network, which it does from
+    this change on. Against a `node.verify` deployed before it, every run
+    stops at the DNS check with nothing made.
+  - The file is made, checked and removed by its path, since Node opens no
+    file relative to an open directory. The tool checks that the path still
+    leads to the file it made before it writes and before it removes, and
+    writes only to the file it holds open. The removal itself is by path, after
+    the last check. Something that replaces the file or its directory in the
+    moment between that check and the removal has whatever now sits at the
+    path removed instead, empty or not.
+  - Only the file's own directory has to be the owner's alone. Someone who
+    can write to that directory, or to any directory above it (which lets
+    them rename the owner's directory aside and put another in its place),
+    can make that replacement. The tool finds a replacement out when it
+    looks again and stops, with a key to revoke if one was already made,
+    but not one made in the moment before a removal. Run it with an output
+    path whose every parent directory is the owner's alone.
+  - The mailed code is read from the terminal in raw mode. A terminal that
+    records its input, or a screen share, is outside the tool.
 - **A key nobody holds the secret of stays.** Nothing lists a node's keys or
   removes one, and revoking needs the key's root, which was in the lost
   answer. Such a key opens nothing without its secret.
@@ -226,6 +269,12 @@ it is closed.
   principal and a group. It deletes each node's scene. The node, its
   principal and its group stay, as nothing removes one. An unverified node
   makes no keys.
+- **`node.verify` tells a node's admins the network it was registered
+  for.** Its answer names the network, verified or not. Only an admin of the
+  group of the node's own scene reaches the command, the same caller its
+  refusal already names the DNS record to, and the record that names the
+  node is public under that network. Nobody else is told, and nothing but
+  the network is.
 - **A node's verification never expires.** `node.verify` checks the DNS
   record once. A domain that changes hands keeps its old node verified, and
   that node keeps making keys, until someone removes it.

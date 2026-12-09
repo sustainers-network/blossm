@@ -842,12 +842,19 @@ test("node.verify: two verifies at one moment write one, and the other is answer
 
   const replies = await Promise.all([verify(), verify()]);
 
-  assert.deepEqual(statuses(replies).sort(), [202, 204]);
+  assert.deepEqual(statuses(replies).sort(), [200, 202]);
+  // Both are told the network the node was registered for, and nothing else.
+  const [{ payload: registered }] = r.store("system.node").events();
+  for (const { body } of replies) assert.deepEqual(body, { network: registered.network });
   assert.deepEqual(actions(r, "system.node"), [
     "register",
     "complete",
     "verify",
   ]);
+  // A node already verified answers the same, and writes nothing more.
+  const again = await verify();
+  assert.deepEqual([again.statusCode, again.body], [200, { network: registered.network }]);
+  assert.equal(actions(r, "system.node").length, 3);
 });
 
 const registerAccount = (r, { username = "some-username", from = context } = {}) =>

@@ -55,13 +55,18 @@ testing:
           service: system
           network: local.network
       code: 202
-    # 1. Nothing left to verify.
+      # The network the node was registered for.
+      response:
+        network: some.node-network
+    # 1. Nothing left to verify: the network again, and nothing written.
     - context:
         node:
           root: some-node-root
           service: system
           network: local.network
-      code: 204
+      code: 200
+      response:
+        network: some.node-network
     # 2. A node whose registration isn't finished: 409.
     - pre:
         # A registered node with no `complete` yet.

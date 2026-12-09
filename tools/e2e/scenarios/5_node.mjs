@@ -64,7 +64,12 @@ export default async (world) => {
       wait(
         `a DNS record: ${verified.body.info.record} TXT "${verified.body.info.value}"`
       );
-    expect(verified, 200, 202, 204);
+    // Verified now or before, the answer names the network it is of.
+    const { network } = expect(verified, 200, 202);
+    check(
+      network == notes.node.registered.toLowerCase(),
+      `the node is of ${network}`
+    );
     notes.node.verified = true;
     alice.save();
   });

@@ -34,6 +34,14 @@ test("a failed step still prints what the refusal was", () => {
     assert.ok(out.includes(kept), kept);
 });
 
+test("a code that is not an error's name is not printed, though it is a plain word", () => {
+  for (const code of ["ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn", "Secret", "invalidcredentials", ["Forbidden"], 401]) {
+    const out = shown({ statusCode: 500, code, nested: { code } });
+    assert.ok(out.includes("500") && out.includes("(not shown)"), out);
+    assert.ok(!out.includes(String(code)), out);
+  }
+});
+
 // Loading the runner plays every scenario against the deployed network.
 test("no tool test loads the e2e runner", async () => {
   const { readdirSync, readFileSync } = await import("node:fs");

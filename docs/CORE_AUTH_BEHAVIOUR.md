@@ -2275,16 +2275,19 @@ the caller sees for such an error is unknown.
   the number its `complete` is written at. The DNS of the node's network
   holds `_blossm.<network> TXT "blossm-node=<node root>"`, or 400 with the
   record that is needed. No DNS is asked when `NODE_ENV` is `local`.
-- Result: 202. 204 for a node already verified.
+- Result: 202, or 200 for a node already verified. Body, both times:
+  `network`, the network the node was registered for, and nothing else. It
+  is the network the 400 names in its record.
 - Events: `verify` on the node root, numbered, in system.node.
 - Timing: written before the answer.
-- Idempotency: a repeat finds the node verified and answers 204.
+- Idempotency: a repeat finds the node verified and answers 200.
 - Concurrency: of two at once, one writes `verify` and is answered 202. The
-  other reads the node again, finds it verified and is answered 204. A
+  other reads the node again, finds it verified and is answered 200. A
   third refusal of the number is answered 412. Run at one moment in
   `tools/test/concurrent_runs.test.mjs`.
 - Failure: a DNS lookup that fails counts as no record, 400.
 - Tests: `services/system/domains/node/commands/verify/test/unit/main.js`,
+  `services/system/domains/node/commands/verify/blossm.yaml`,
   `tools/e2e/scenarios/5_node.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
 - Assumed: a domain that changes hands after it verified. An admin demoted
   within the gateway's five minutes.
