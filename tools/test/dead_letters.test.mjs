@@ -71,7 +71,7 @@ const stage = (letters, bend = () => {}) => {
     work({ args, sources, project: PROJECT, run, print: (line) => seen.lines.push(line) });
   // What was run, with each command as one line.
   const ran = () => seen.commands.map((command) => command.join(" "));
-  return { seen, did, ran };
+  return { seen, did, ran, run };
 };
 const failing = (verb, stderr = `ERROR: ${SECRET} ${ADDRESS}`, code = 1) => (args) => {
   if (args[2] == verb) throw Object.assign(new Error(`Command failed ${SECRET}`), { code, stderr });
@@ -93,8 +93,24 @@ const refused = async (promise, pattern) => {
 
 test("the subscriptions a dead letter may come from are the ones the deployments make", () => {
   assert.equal(sources.size, 11);
-  assert.equal(sources.get(KEY), "create.key.system");
-  assert.equal(sources.get(VIEW), "register.scene.core");
+  assert.deepEqual(sources.get(KEY), {
+    topic: "create.key.system",
+    kind: "command",
+    service: "us-east1-command-system-key-create-3985184894",
+    region: "us-east1",
+    queues: [],
+  });
+  assert.deepEqual(sources.get(VIEW), {
+    topic: "register.scene.core",
+    kind: "projection",
+    service: "us-east1-projection-scenes-2772024607",
+    region: "us-east1",
+    queues: ["projection-scenes-replay", "projection-scenes-play", "view-store-scenes"],
+  });
+  assert.deepEqual(
+    [...sources.values()].map(({ kind }) => kind).sort(),
+    [...Array(8).fill("command"), ...Array(3).fill("projection")]
+  );
   // Never the dead letters' own subscription.
   assert.ok(!sources.has("event-dead-letters"));
 });
@@ -107,7 +123,8 @@ test("list prints each notice's hash, topic and subscription, gives every dead l
   assert.equal(await did("list"), 0);
   assert.deepEqual(seen.lines, [
     `hash-key  create.key.system  from ${KEY}`,
-    `hash-view  register.scene.core  from ${VIEW}`,
+    // A projection's says how it is closed.
+    `hash-view  register.scene.core  from ${VIEW}  (a projection's: replay it, then: yarn -s dead-letters replayed ${VIEW})`,
     "2 dead letters.",
   ]);
   assert.deepEqual(ran(), [PULL, back("ack-key", "ack-view")]);
@@ -146,19 +163,22 @@ test("list says of a dead letter that is not one of Dia's notices only why, and 
     // A notice with a byte outside what gcloud can be given.
     letterOf("a11", KEY, noticeOf("hash-z", "create.key.system", { root: "résumé" })),
     letterOf("a12", KEY, noticeOf("hash-n", "create.key.system", { root: "a\nb" }).replace("\\n", "\n")),
+    // A projection's that does not say when it was moved.
+    { ...letterOf("a13", VIEW, noticeOf("hash-v", "register.scene.core")), message: { ...letterOf("a13", VIEW, noticeOf("hash-v", "register.scene.core")).message, publishTime: SECRET } },
   ]);
   assert.equal(await did("list"), 0);
   assert.deepEqual(seen.lines, [
-    "not one to send again: it came from someone-elses-subscription, which is not a subscription of Dia's (hash-x)",
-    "not one to send again: it does not say which subscription it came from (hash-x)",
-    "not one to send again: it does not say which subscription it came from (hash-x)",
-    `not one to send again: it is a notice of create.key.system, and ${SCENE} is not on that topic (hash-x)`,
-    ...Array(6).fill("not one to send again: its data is not an event's notice"),
-    "not one to send again: its notice holds bytes gcloud cannot be given as they are (hash-z)",
-    "not one to send again: its data is not an event's notice",
-    "12 dead letters.",
+    "not one to close: it came from someone-elses-subscription, which is not a subscription of Dia's (hash-x)",
+    "not one to close: it does not say which subscription it came from (hash-x)",
+    "not one to close: it does not say which subscription it came from (hash-x)",
+    `not one to close: it is a notice of create.key.system, and ${SCENE} is not on that topic (hash-x)`,
+    ...Array(6).fill("not one to close: its data is not an event's notice"),
+    "not one to close: its notice holds bytes gcloud cannot be given as they are (hash-z)",
+    "not one to close: its data is not an event's notice",
+    "not one to close: it does not say when it was moved to the dead letters (hash-v)",
+    "13 dead letters.",
   ]);
-  assert.deepEqual(ran(), [PULL, back(...Array.from({ length: 12 }, (_, at) => `a${at + 1}`))]);
+  assert.deepEqual(ran(), [PULL, back(...Array.from({ length: 13 }, (_, at) => `a${at + 1}`))]);
   assert.ok(!JSON.stringify(seen.lines).includes(SECRET) && !JSON.stringify(seen.lines).includes("@"));
 });
 
@@ -281,20 +301,211 @@ test("a dead letter that cannot be sent again is never published or taken off", 
   assert.deepEqual(listed.ran(), [PULL, back("ack-scene")]);
 });
 
-test("the same event's notice from two subscriptions is sent again for each, one after the other", async () => {
+test("the same event's notice from two commands' subscriptions is sent again for each, one after the other", async () => {
+  // Two commands on one topic, as there could be.
+  const TWIN = "twin-command-1-register.scene.core";
+  const both = new Map([...sources, [TWIN, { ...sources.get(SCENE) }]]);
   const data = noticeOf("hash-scene", "register.scene.core");
-  const { did, ran } = stage([letterOf("ack-view", VIEW, data), key, scene]);
-  assert.equal(await did("redrive", "hash-scene"), 0);
+  const staged = (bend) => {
+    const made = stage([letterOf("ack-twin", TWIN, data), key, scene], bend);
+    return { ...made, did: (...args) => work({ args, sources: both, project: PROJECT, run: made.run, print: () => {} }) };
+  };
+  const first = staged();
+  assert.equal(await first.did("redrive", "hash-scene"), 0);
   const publish = `gcloud pubsub topics publish register.scene.core --project=${PROJECT} --message=${data}`;
-  assert.deepEqual(ran(), [PULL, back("ack-key"), publish, ack("ack-view"), publish, ack("ack-scene")]);
+  assert.deepEqual(first.ran(), [PULL, back("ack-key"), publish, ack("ack-twin"), publish, ack("ack-scene")]);
 
   // The second publish fails: the first stays taken off, the second is given back.
   let publishes = 0;
-  const second = stage([letterOf("ack-view", VIEW, data), scene], (args) => {
+  const second = staged((args) => {
     if (args[2] == "publish" && ++publishes == 2) throw Object.assign(new Error("failed"), { code: 1, stderr: SECRET });
   });
   await refused(second.did("redrive", "hash-scene"), /^gcloud could not publish the notice/);
-  assert.deepEqual(second.ran(), [PULL, publish, ack("ack-view"), publish, back("ack-scene")]);
+  assert.deepEqual(second.ran(), [PULL, back("ack-key"), publish, ack("ack-twin"), publish, back("ack-scene")]);
+});
+
+// A projection's dead letter, the service it came from, and what gcloud
+// answers about its replay. `world` may be changed by a test.
+const MOVED = Date.parse("2026-12-09T12:00:00.000Z");
+const REVISION = "us-east1-projection-scenes-2772024607-00007-abc";
+const SERVICE = "us-east1-projection-scenes-2772024607";
+const view = (ackId, hash, moved = MOVED, source = VIEW) => {
+  const letter = letterOf(ackId, source, noticeOf(hash, source.split("-").at(-1)));
+  letter.message.publishTime = new Date(moved).toISOString();
+  return letter;
+};
+const replayWorld = () => ({
+  service: { status: { latestReadyRevisionName: REVISION, traffic: [{ revisionName: REVISION, percent: 100, latestRevision: true }] } },
+  requests: [
+    {
+      timestamp: new Date(MOVED + 60000).toISOString(),
+      httpRequest: { requestMethod: "POST", requestUrl: `https://${SERVICE}-514604832519.us-east1.run.app/replay`, status: 204, userAgent: SECRET },
+      resource: { type: "cloud_run_revision", labels: { service_name: SERVICE, revision_name: REVISION } },
+    },
+  ],
+  queues: { "projection-scenes-replay": [], "projection-scenes-play": [], "view-store-scenes": [] },
+});
+const replayStage = (letters, change = () => {}, bend = () => {}) => {
+  const world = replayWorld();
+  change(world);
+  return stage(letters, async (args, seen) => {
+    const given = await bend(args, seen);
+    if (given !== undefined) return given;
+    if (args[0] == "run") return JSON.stringify(world.service);
+    if (args[0] == "logging") return JSON.stringify(world.requests);
+    if (args[0] == "tasks")
+      return JSON.stringify(world.queues[args.find((arg) => arg.startsWith("--queue=")).slice(8)]);
+  });
+};
+const DESCRIBE = `gcloud run services describe ${SERVICE} --project=${PROJECT} --region=us-east1 --format=json`;
+const TASKS = ["projection-scenes-replay", "projection-scenes-play", "view-store-scenes"].map(
+  (queue) => `gcloud tasks list --project=${PROJECT} --queue=${queue} --location=us-east1 --limit=1 --format=json`
+);
+
+test("a projection's dead letter is never published again: redrive leaves it and says how it is closed", async () => {
+  // Only a projection's dead letter of that event.
+  const only = stage([view("ack-view", "hash-scene"), key]);
+  await refused(
+    only.did("redrive", "hash-scene"),
+    /^that event's dead letters are a projection's, which are not closed by sending a notice again$/
+  );
+  assert.deepEqual(only.ran(), [PULL, back("ack-view", "ack-key")]);
+  assert.deepEqual(only.seen.lines, [
+    `Left the dead letter from ${VIEW}, a projection's: replay it, then: yarn -s dead-letters replayed ${VIEW}`,
+  ]);
+
+  // A command's and a projection's of one event: the command's is sent
+  // again and taken off, the projection's is given back before the publish
+  // and never taken off.
+  const both = stage([view("ack-view", "hash-scene"), scene]);
+  assert.equal(await both.did("redrive", "hash-scene"), 0);
+  const lines = both.ran();
+  assert.equal(lines[1], back("ack-view"));
+  assert.equal(lines.filter((line) => line.includes(" publish ")).length, 1);
+  assert.deepEqual(lines.slice(3), [ack("ack-scene")]);
+  assert.ok(!lines.some((line) => / ack .*ack-view/.test(line)));
+
+  // And `replayed` publishes nothing, whatever it finds.
+  const replayed = replayStage([view("ack-view", "hash-scene"), scene]);
+  await replayed.did("replayed", VIEW);
+  assert.ok(!replayed.ran().some((line) => line.includes(" publish ")));
+});
+
+test("replayed takes a projection's dead letters off once a replay after them is read to be done", async () => {
+  const { did, ran, seen } = replayStage([
+    view("ack-1", "hash-1", MOVED - 5000),
+    key,
+    view("ack-2", "hash-2"),
+    // Another projection's subscription, and the same projection's other one.
+    view("ack-other", "hash-3", MOVED, "sessions-session-projection-3860535378-start.session.core"),
+    view("ack-delete", "hash-4", MOVED, "scenes-projection-2772024607-delete.scene.core"),
+  ]);
+  assert.equal(await did("replayed", VIEW), 0);
+  const lines = ran();
+  // The others are given back first. Then the service, a replay answered
+  // after the later of the two was moved, the three queues, and only then
+  // the ack of both.
+  assert.deepEqual([lines[0], lines[1], lines[2]], [PULL, back("ack-key", "ack-other", "ack-delete"), DESCRIBE]);
+  assert.deepEqual(seen.commands[3].slice(0, 4), ["gcloud", "logging", "read", `--project=${PROJECT}`]);
+  assert.equal(
+    seen.commands[3][4],
+    `resource.type="cloud_run_revision" AND resource.labels.service_name="${SERVICE}" AND resource.labels.revision_name="${REVISION}" AND log_id("run.googleapis.com/requests") AND httpRequest.requestMethod="POST" AND httpRequest.requestUrl:"/replay" AND httpRequest.status>=200 AND httpRequest.status<300 AND timestamp>"2026-12-09T12:00:00.000Z"`
+  );
+  assert.deepEqual(seen.commands[3].slice(5), ["--freshness=31d", "--limit=1", "--format=json"]);
+  assert.deepEqual(lines.slice(4, 7), TASKS);
+  assert.deepEqual(lines.slice(7), [ack("ack-1,ack-2")]);
+  assert.deepEqual(seen.lines, [
+    "Took off the dead letter of hash-1 (register.scene.core): the projection was replayed after it.",
+    "Took off the dead letter of hash-2 (register.scene.core): the projection was replayed after it.",
+  ]);
+  assert.ok(!JSON.stringify(seen.lines).includes(SECRET));
+});
+
+test("replayed takes nothing off without the replay it can read: each thing missing is said, and the dead letters are given back", async () => {
+  const noReplay = /^no replay was answered by the revision now serving since the last of these dead letters was moved, at 2026-12-09T12:00:00\.000Z: run `blossm replay` in the projection's directory, wait for it, then run this again$/;
+  const notServing = /^the projection's newest revision is not the one serving everything: roll it out, then replay$/;
+  for (const [change, pattern] of [
+    // No replay at all, and one from before the dead letter was moved.
+    [(w) => (w.requests = []), noReplay],
+    [(w) => (w.requests[0].timestamp = new Date(MOVED).toISOString()), noReplay],
+    [(w) => (w.requests[0].timestamp = new Date(MOVED - 1).toISOString()), noReplay],
+    [(w) => (w.requests[0].timestamp = "soon"), noReplay],
+    // A request that is not a replay answered well by this revision.
+    [(w) => (w.requests[0].httpRequest.status = 500), noReplay],
+    [(w) => (w.requests[0].httpRequest.status = 404), noReplay],
+    [(w) => delete w.requests[0].httpRequest.status, noReplay],
+    [(w) => (w.requests[0].httpRequest.requestUrl = `https://${SERVICE}.run.app/`), noReplay],
+    [(w) => (w.requests[0].httpRequest.requestUrl = `https://${SERVICE}.run.app/x?next=/replay`), noReplay],
+    [(w) => (w.requests[0].httpRequest.requestUrl = "/replay"), noReplay],
+    [(w) => (w.requests[0].httpRequest.requestMethod = "GET"), noReplay],
+    [(w) => (w.requests[0].resource.labels.revision_name = `${SERVICE}-00006-old`), noReplay],
+    [(w) => (w.requests[0].resource.labels.service_name = "us-east1-projection-session-sessio-3860535378"), noReplay],
+    [(w) => (w.requests = { note: SECRET }), noReplay],
+    [(w) => (w.requests = [null]), noReplay],
+    // A revision that is not serving everything, or none that is ready.
+    [(w) => w.service.status.traffic.push({ revisionName: `${SERVICE}-00006-old`, percent: 50 }), notServing],
+    [(w) => (w.service.status.traffic = [{ revisionName: `${SERVICE}-00006-old`, percent: 100 }]), notServing],
+    [(w) => (w.service.status.traffic = []), notServing],
+    [(w) => delete w.service.status.latestReadyRevisionName, notServing],
+    [(w) => (w.service = [SECRET]), notServing],
+    // Work still queued, in each queue, and a listing that is none.
+    [(w) => (w.queues["projection-scenes-replay"] = [{ name: SECRET }]), /^projection-scenes-replay still has work in it: the replay is not worked off yet, run this again when it is$/],
+    [(w) => (w.queues["projection-scenes-play"] = [{ name: SECRET }]), /^projection-scenes-play still has work in it/],
+    [(w) => (w.queues["view-store-scenes"] = [{ name: SECRET }]), /^view-store-scenes still has work in it/],
+    [(w) => (w.queues["view-store-scenes"] = { tasks: [] }), /^gcloud listed the tasks of view-store-scenes as something that is not a list$/],
+  ]) {
+    const { did, ran } = replayStage([view("ack-1", "hash-1"), key], change);
+    await refused(did("replayed", VIEW), pattern);
+    const lines = ran();
+    assert.ok(!lines.some((line) => / ack /.test(line)), `${pattern}`);
+    assert.equal(lines.at(-1), back("ack-1"));
+  }
+
+  // A gcloud that fails at each reading: said by its kind, nothing taken off.
+  for (const [group, what, hint] of [
+    ["run", "gcloud could not describe the projection's service", `gcloud run services describe ${SERVICE} --project=${PROJECT} --region=us-east1 --format=none`],
+    ["logging", "gcloud could not read the projection's requests", `gcloud logging read --project=${PROJECT} '<the filter>' --freshness=31d --limit=1 --format=none`],
+    ["tasks", "gcloud could not list the tasks of projection-scenes-replay", `gcloud tasks list --project=${PROJECT} --queue=projection-scenes-replay --location=us-east1 --limit=1 --format=none`],
+  ]) {
+    const fail = (stderr) => (args) => {
+      if (args[0] == group) throw Object.assign(new Error(SECRET), { code: 1, stderr });
+    };
+    const other = replayStage([view("ack-1", "hash-1")], () => {}, fail(`${SECRET} ${ADDRESS}`));
+    const message = await refused(other.did("replayed", VIEW), /it failed for another reason: run `(.*)` to see why$/);
+    assert.equal(message, `${what}: it failed for another reason: run \`${hint}\` to see why`);
+    assert.equal(other.ran().at(-1), back("ack-1"));
+    assert.ok(!other.ran().some((line) => / ack /.test(line)));
+    const denied = replayStage([view("ack-1", "hash-1")], () => {}, fail("PERMISSION_DENIED"));
+    await refused(
+      denied.did("replayed", VIEW),
+      /: permission denied: the account signed in needs roles\/pubsub\.subscriber, roles\/run\.viewer, roles\/logging\.viewer and roles\/cloudtasks\.viewer on blossm-network-development$/
+    );
+  }
+
+  // A dead letter moved after the replay is not closed by it, and holds
+  // back the ones before it.
+  const later = replayStage([view("ack-1", "hash-1"), view("ack-2", "hash-2", MOVED + 120000)]);
+  await refused(later.did("replayed", VIEW), /^no replay was answered .* at 2026-12-09T12:02:00\.000Z/);
+  assert.equal(later.ran().at(-1), back("ack-1,ack-2"));
+});
+
+test("replayed is for a projection's subscription only: a command's dead letter is never taken off by it", async () => {
+  for (const name of [KEY, SCENE, "event-dead-letters", "someone-elses-subscription", "constructor", `--project=${SECRET}`]) {
+    const { did, ran } = replayStage([key, scene, view("ack-1", "hash-1")]);
+    await refused(did("replayed", name), /^that is not the subscription of a projection of Dia's$/);
+    assert.deepEqual(ran(), []);
+  }
+  // None from it among what was pulled: nothing is read and nothing taken off.
+  const none = replayStage([key, scene]);
+  await refused(none.did("replayed", VIEW), /^no dead letter from that subscription among the 2 pulled$/);
+  assert.deepEqual(none.ran(), [PULL, back("ack-key", "ack-scene")]);
+  // One from it that cannot be read whole is given back with the others.
+  const odd = replayStage([{ ...view("ack-1", "hash-1"), message: { ...view("ack-1", "hash-1").message, publishTime: undefined } }]);
+  await refused(odd.did("replayed", VIEW), /^no dead letter from that subscription among the 1 pulled$/);
+  assert.deepEqual(odd.ran(), [PULL, back("ack-1")]);
+  // The ack that fails after the replay was read.
+  const acked = replayStage([view("ack-1", "hash-1")], () => {}, failing("ack"));
+  await refused(acked.did("replayed", VIEW), /^the replay is done, but gcloud could not take the dead letters off: run this again: it failed for another reason: run `gcloud pubsub subscriptions ack event-dead-letters --project=blossm-network-development --ack-ids=<the ack ids>` to see why$/);
 });
 
 test("an ack or a giving back that fails is said, with nothing of what gcloud printed", async () => {
@@ -312,28 +523,36 @@ test("an ack or a giving back that fails is said, with nothing of what gcloud pr
     stage([key], failing("pull", "PERMISSION_DENIED")).did("list"),
     /^gcloud could not pull the dead letters: permission denied: the account signed in needs roles\/pubsub\.subscriber and roles\/pubsub\.publisher on blossm-network-development$/
   );
+  // The command to run by hand is one that prints nothing it pulls.
+  assert.equal(
+    await refused(stage([key], failing("pull")).did("list"), /^gcloud could not pull/),
+    "gcloud could not pull the dead letters: it failed for another reason: run `gcloud pubsub subscriptions pull event-dead-letters --project=blossm-network-development --limit=50 --format=none` to see why"
+  );
 });
 
-test("only list, check and redrive with a hash are commands: nothing takes a dead letter off without sending it", async () => {
-  for (const args of [[], ["ack"], ["ack", "hash-key"], ["delete", "hash-key"], ["purge"], ["list", "--project=another"], ["check", "x"], ["redrive"], ["redrive", "hash-key", "--force"], ["--project", "another", "list"]]) {
+test("only list, check, redrive with a hash and replayed with a subscription are commands: nothing else takes a dead letter off", async () => {
+  for (const args of [[], ["ack"], ["ack", "hash-key"], ["delete", "hash-key"], ["purge"], ["list", "--project=another"], ["check", "x"], ["redrive"], ["redrive", "hash-key", "--force"], ["--project", "another", "list"], ["replayed"], ["replayed", VIEW, "--force"]]) {
     const { did, ran } = stage([key]);
-    await refused(did(...args), /^Usage: dead-letters list \| check \| redrive <an event's hash>$/);
+    await refused(did(...args), /^Usage: dead-letters list \| check \| redrive <an event's hash> \| replayed <a projection's subscription>$/);
     assert.deepEqual(ran(), []);
   }
   const { did, ran } = stage([key]);
   await refused(did("redrive", `--message=${SECRET}`), /^that is not an event's hash$/);
   await refused(did("redrive", "a b"), /^that is not an event's hash$/);
   assert.deepEqual(ran(), []);
-  // The only ack there is follows a publish, in every run above and here.
+  // The only two acks there are follow a publish and a replay read to be
+  // done, in every run above.
   const source = fs.readFileSync(script, "utf8");
-  assert.equal(source.match(/"ack"/g).length, 1);
+  assert.equal(source.match(/"ack"/g).length, 2);
   assert.ok(!/auto-ack|seek|purge/.test(source));
 });
 
 test("a dead letter is read without being changed, and what it holds beside its names is dropped", () => {
   const data = noticeOf("hash-key", "create.key.system", { payload: SECRET });
   const letter = read(letterOf("ack-key", KEY, data, { more: ADDRESS }), sources);
-  assert.deepEqual(Object.keys(letter).sort(), ["ackId", "data", "hash", "source", "topic"]);
+  assert.deepEqual(Object.keys(letter).sort(), ["ackId", "data", "hash", "kind", "source", "topic"]);
+  // A projection's keeps no bytes: it is never sent again.
+  assert.deepEqual(Object.keys(read(view("ack-v", "hash-v"), sources)).sort(), ["ackId", "hash", "kind", "moved", "source", "topic"]);
   assert.ok(letter.data.equals(Buffer.from(data)));
   assert.deepEqual(
     [letter.ackId, letter.hash, letter.source, letter.topic],
@@ -383,7 +602,7 @@ test("the command exits 0, 1 or 2, runs gcloud against the configured project, a
     "pubsub subscriptions pull event-dead-letters --project=blossm-network-development --limit=1 --format=json\n"
   );
   const usage = empty.cli("ack", "hash-key");
-  assert.deepEqual([usage.status, usage.stdout, usage.stderr], [2, "", "Usage: dead-letters list | check | redrive <an event's hash>\n"]);
+  assert.deepEqual([usage.status, usage.stdout, usage.stderr], [2, "", "Usage: dead-letters list | check | redrive <an event's hash> | replayed <a projection's subscription>\n"]);
 
   // One dead letter: the check exits 1 and gives it back.
   const pulled = JSON.stringify([key]).replace(/'/g, "");

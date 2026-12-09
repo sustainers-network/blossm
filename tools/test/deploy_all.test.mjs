@@ -11,6 +11,7 @@ import {
   plan,
   run,
   serviceName,
+  replayQueues,
   subscriptions,
 } from "../deploy_all.mjs";
 
@@ -41,6 +42,25 @@ test("names the subscriptions as the deployed ones are named, each with its topi
       "sessions-session-projection-3860535378-start.session.core",
     ]
   );
+});
+
+test("names a projection's queues as the deployed ones are named", () => {
+  // The six that were listed on development on 2026-12-09.
+  const { procedures } = plan(REPO, "development");
+  const queues = (dir) => replayQueues(procedures.find((p) => p.dir == dir).config);
+  assert.deepEqual(queues("views/stores/scenes/projection"), [
+    "projection-scenes-replay",
+    "projection-scenes-play",
+    "view-store-scenes",
+  ]);
+  assert.deepEqual(queues("views/stores/sessions/projection"), [
+    "projection-session-sessions-replay",
+    "projection-session-sessions-play",
+    "view-store-session-sessions",
+  ]);
+  // Each subscription comes with the procedure it pushes to.
+  for (const { procedure } of subscriptions(procedures))
+    assert.ok(["command", "projection"].includes(procedure.config.procedure));
 });
 
 test("names services as the deployed ones are named", () => {

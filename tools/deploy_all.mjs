@@ -204,20 +204,29 @@ export const serviceName = (config, region) => {
 
 // The push subscriptions the deployments make, as the CLI's build names
 // them: one per event a procedure runs on, each on the topic its event store
-// publishes that action to.
+// publishes that action to, with the procedure it pushes to.
 export const subscriptions = (procedures) =>
-  procedures.flatMap(({ config }) =>
-    eventRules(config.events).map(({ id: topic }) => ({
+  procedures.flatMap((procedure) =>
+    eventRules(procedure.config.events).map(({ id: topic }) => ({
       name: subscriptionName({
-        name: config.name,
-        context: config.context,
-        procedure: config.procedure,
-        operationHash: operationHash(...operationParts(config)),
+        name: procedure.config.name,
+        context: procedure.config.context,
+        procedure: procedure.config.procedure,
+        operationHash: operationHash(...operationParts(procedure.config)),
         topic,
       }),
       topic,
+      procedure,
     }))
   );
+
+// The queues a projection's replay is worked off through, as the CLI's
+// build names them: the replay's own, the plays it queues, and its view
+// store's writes.
+export const replayQueues = ({ name, context }) => {
+  const of = `${context ? `${context}-` : ""}${name}`;
+  return [`projection-${of}-replay`, `projection-${of}-play`, `view-store-${of}`];
+};
 
 // Why a procedure cannot be deployed correctly yet. Call in deploy order: a
 // procedure is also blocked by a blocked callee.

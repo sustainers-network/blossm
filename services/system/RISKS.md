@@ -162,6 +162,18 @@ it is closed.
   not as one lost. A notice sent again goes to every procedure on its
   topic, and each has to be safe to run twice, as the build's event steps
   check for commands.
+- **A projection's dead letter is taken off without the view being read.**
+  `yarn dead-letters replayed` takes one off once it has read that the
+  serving revision answered a replay after the dead letter was moved and
+  that the projection's replay, play and view store queues are empty. It
+  cannot read the view's rows: they are behind a gateway that answers a
+  signed-in session of the row's groups, and nothing gives the owner's
+  `gcloud` a read of a view. Empty queues also do not show that every play
+  was done: a task that ran out of tries is deleted and leaves its queue
+  empty too. So a replay that lost work looks done to the tool, and the
+  owner's own look at the view is what would find it. A read of a view for
+  the owner, or a count of the tasks that ran out of tries, would close
+  this.
 - **Sending `key.create` or `connection.open` again makes another.** Each call
   makes a new key or a new connection token, whatever idempotency value is
   sent. A caller who never got its answer and asks again leaves an unused key

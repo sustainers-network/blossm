@@ -663,8 +663,11 @@ yarn -s dead-letters check
 # the subscription it came from.
 yarn -s dead-letters list
 
-# Send one event's notice again, and take its dead letter off.
+# A command's: send one event's notice again, and take its dead letter off.
 yarn -s dead-letters redrive <an event's hash>
+
+# A projection's: after replaying it, take its dead letters off.
+yarn -s dead-letters replayed <the projection's subscription, as list prints it>
 ```
 
 `tools/dead_letters.mjs` is for the owner to run and nobody else, an agent
@@ -676,25 +679,61 @@ names another.
   when there was one, and 2 when it could not look.
 - **`list`** pulls up to 50, prints them and gives them all back. A notice
   is printed as its event's hash, its topic and the subscription it came
-  from, and nothing else of it. A dead letter that is not one this tool
-  can send again is printed as that, with why.
-- **`redrive`** pulls up to 50 and gives back every one that is not of the
-  event named. It publishes that notice again to `<action>.<domain>.<service>`,
-  the topic it first went to, with the bytes it was first published with,
-  waits for `gcloud` to say the publish succeeded, and only then takes the
-  dead letter off. If the publish fails, the dead letter is given back and
-  stays. There is no command that takes a dead letter off without sending
-  it again: sending it again is how one is closed.
+  from, and nothing else of it. A projection's says so, with the command
+  that closes it. A dead letter that is not one this tool can close is
+  printed as that, with why.
 
-Before sending one again, find why it failed in the logs of the command or
-projection it came from, where each failure is logged with the event's
-hash, and mend that. A notice sent again with its cause still there comes
-back to the dead letters after about another 20 tries. It goes to every
-procedure on that topic, which is safe: a command that has finished the
-work answers without doing it again, and a projection writes the same row.
+A dead letter is closed in one of two ways, by what it came from, and in no
+other. There is no command that only takes one off.
 
-A dead letter is sent again only when all of this holds, and is otherwise
-given back and left:
+**A command's is sent again.** `redrive` pulls up to 50 and gives back
+every one that is not a command's of the event named. It publishes that
+notice again to `<action>.<domain>.<service>`, the topic it first went to,
+with the bytes it was first published with, waits for `gcloud` to say the
+publish succeeded, and only then takes the dead letter off. If the publish
+fails, the dead letter is given back and stays.
+
+Before sending one again, find why it failed in the logs of the command it
+came from, where each failure is logged with the event's hash, and mend
+that. A notice sent again with its cause still there comes back to the
+dead letters after about another 20 tries. It goes to every procedure on
+that topic, which is safe: a command that has finished the work answers
+without doing it again, and a projection writes nothing new.
+
+**A projection's is replayed.** Its notice is never published again: a
+view takes a row only with a later mark, so the same event's notice writes
+nothing (`views/RISKS.md`). The owner does this, in this order:
+
+1. Mend what failed, and deploy the projection if its code changed. Let
+   the new revision take everything before going on.
+2. Replay it, as the owner and from the projection's directory:
+   `cd views/stores/<name>/projection && blossm replay -e development`.
+   The tool never starts a replay.
+3. Wait for the replay to be worked off, then run
+   `yarn -s dead-letters replayed <the subscription>`.
+4. Look at the view, through its gateway, for the rows the dead letters
+   were about. The tool cannot: see below.
+
+`replayed` takes the dead letters from that subscription off only when it
+has itself read all of this with `gcloud`, and otherwise gives them back
+and says which is missing:
+
+- the service's newest ready revision is the one serving everything;
+- that revision answered a `POST /replay` with a 2xx, later than the
+  moment the last of these dead letters was moved to the dead letters, in
+  the service's request log;
+- the projection's replay queue, its play queue and its view store's queue
+  have no task in them.
+
+What it does not read is the view. Nothing the owner's `gcloud` can reach
+shows a view's rows: they are in the view store's database, behind a
+gateway that answers a signed-in session of the row's groups. So a replay
+whose plays were all answered and whose writes were all taken is what
+`replayed` goes by, and step 4 is the owner's. A dead letter moved after
+the replay was answered is not closed by it: replay again.
+
+A command's dead letter is sent again only when all of this holds, and
+any dead letter is otherwise given back and left:
 
 - it names the subscription it came from, in the attribute
   `CloudPubSubDeadLetterSourceSubscription`, and that is one of the
@@ -702,19 +741,24 @@ given back and left:
   (`subscriptions` in `tools/deploy_all.mjs`);
 - its data is an event's notice, and the topic the notice names is the
   topic that subscription is on;
-- its data is of printable ASCII only, which is all an event store
-  publishes. It is given to `gcloud` as an argument, and other bytes are
-  not certain to arrive as they are.
+- for a command's, its data is of printable ASCII only, which is all an
+  event store publishes. It is given to `gcloud` as an argument, and other
+  bytes are not certain to arrive as they are.
 
-One it leaves is for the owner to look at by hand:
-`gcloud pubsub subscriptions pull event-dead-letters --project=blossm-network-development --limit=10 --format=json`.
+`list` says why one is left. There is nothing more of it to look at by
+hand that is safe to print: a raw pull shows ack ids and the notice's data.
 
 ### The roles it takes
 
 The account signed in to `gcloud` needs `roles/pubsub.subscriber`, to pull
 dead letters, give them back and take one off, and for `redrive` also
 `roles/pubsub.publisher`, to publish a notice again. The operator's
-standing roles hold neither. `check` and `list` need the first only. Grant
+standing roles hold neither. `check` and `list` need the first only.
+`replayed` needs the first, and `roles/run.viewer`, `roles/logging.viewer`
+and `roles/cloudtasks.viewer` to read the service, its request log and the
+queues: add to the loops below the ones the account does not hold. The
+replay itself takes what `blossm replay` takes: leave to add a task to the
+projection's replay queue and to act as its runtime identity. Grant
 them for as long as the work takes, wait a minute or two, and take them
 away afterwards:
 
@@ -740,9 +784,11 @@ to any topic of the project. A grant on the one subscription and on each
 topic would be narrower, and setting one takes `roles/pubsub.admin`.
 
 When `gcloud` fails, the tool says which of four things it was and repeats
-nothing `gcloud` printed: permission denied, with the two roles; a login
+nothing `gcloud` printed: permission denied, with the roles; a login
 that has expired, with `gcloud auth login` to run; `gcloud` not installed;
-or anything else, with the command to run by hand to see why.
+or anything else, with the command to run by hand to see why. That command
+is one that prints nothing it is answered (`--format=none`), only the
+error.
 
 ### What it runs
 
@@ -750,13 +796,17 @@ or anything else, with the command to run by hand to see why.
 gcloud pubsub subscriptions pull event-dead-letters --project=blossm-network-development --limit=<1 or 50> --format=json
 gcloud pubsub subscriptions modify-message-ack-deadline event-dead-letters --project=blossm-network-development --ack-deadline=0 --ack-ids=<ack ids>
 gcloud pubsub topics publish <action>.<domain>.<service> --project=blossm-network-development --message=<the notice>
-gcloud pubsub subscriptions ack event-dead-letters --project=blossm-network-development --ack-ids=<ack id>
+gcloud pubsub subscriptions ack event-dead-letters --project=blossm-network-development --ack-ids=<ack ids>
+# And for `replayed`, to read that a replay is done:
+gcloud run services describe <the projection's service> --project=blossm-network-development --region=us-east1 --format=json
+gcloud logging read --project=blossm-network-development '<requests of that service and revision: POST /replay, 2xx, after the dead letter was moved>' --freshness=31d --limit=1 --format=json
+gcloud tasks list --project=blossm-network-development --queue=<each of the three queues> --location=us-east1 --limit=1 --format=json
 ```
 
 The second gives dead letters back: a deadline of 0 makes Pub/Sub hand
 them to the next pull at once. Not yet run against the cloud: the
-commands, the attribute and what a pull prints are from Google's
-documentation.
+commands, the attribute, what a pull prints and the fields of a request's
+log entry are from Google's documentation.
 
 ## Signing keys
 
