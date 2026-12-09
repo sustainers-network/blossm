@@ -366,10 +366,20 @@ it is closed.
 - **The stress canary's evidence export has not been run against the
   cloud.** Its metric names, their labels, how a sample is timed and how
   pages end are taken from Google's documentation and tested only against
-  answers made up from it. It refuses whatever it cannot read whole rather
-  than writing a zero, so a wrong reading of the documentation should show
-  as a run left incomplete, not as a false pass. The file it writes can
-  still be edited by hand before it is attached: nothing signs it.
+  answers made up from it. For backlog it refuses whatever it cannot read
+  rather than writing a zero, so a wrong reading of the documentation there
+  should show as a run left incomplete, not as a false pass. The file it
+  writes can still be edited by hand before it is attached: nothing signs
+  it.
+- **A stress canary's zero dead letters can be an absence, not a reading.**
+  Cloud Monitoring keeps no series for a subscription that forwarded
+  nothing, so the export writes 0 forwards when it finds no point, six
+  minutes or more after the drain and with every page, every backlog and
+  the listing in order. If the metric's name or its `response_code` label
+  is not what the documentation says, or a point shows later than six
+  minutes, forwards that happened are written as 0. The backlog of the
+  shared `event-dead-letters` subscription is read as well and has to be 0,
+  which catches a forward nobody has acknowledged.
 - **Reading the account's mailbox is enough to get in, second proof or
   not.** `account.recover-password` replaces the password with a code
   mailed to the address and signs that session in, without a second

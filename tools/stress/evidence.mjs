@@ -95,9 +95,11 @@ export const windowOf = (report) => {
     report.startedAt,
     report.endedAt,
   ].map((value) => (instant(value) !== undefined && iso(instant(value)) === value ? instant(value) : NaN));
-  // From the run's first request to the end of its two-minute drain.
+  // From the run's first request to the end of its two-minute drain, and
+  // not a millisecond more: a later end would read the backlog later than
+  // the drain.
   if (
-    !(from <= started && started <= last && to >= ended && from < to) ||
+    !(from === started && to === ended && from <= last) ||
     evidence.drainedSeconds !== DRAINED ||
     !(to - last >= DRAINED * 1000)
   )
@@ -251,15 +253,17 @@ const read = ({ project, location }, { metric, resource, label }, kind, one) => 
 };
 
 // One reading of everything, or a refusal.
-const readings = async (place, held, { from, to }, token, request) => {
+const readings = async (place, held, { from, to }, token, request, now, sleep) => {
   // Backlog: for each resource, its first sample at or after the drain's
-  // end and within one sampling period of it.
+  // end and within one sampling period of it. What is asked for is from a
+  // millisecond before the end: Cloud Monitoring leaves out a point at the
+  // very start of what it is asked for.
   const backlog = {};
   const sampled = [];
   for (const kind of ["subscriptions", "queues"]) {
     const what = BACKLOG[kind];
     const byId = new Map();
-    for (const one of await series(place, what, to, to + SAMPLING, token, request)) {
+    for (const one of await series(place, what, to - 1, to + SAMPLING, token, request)) {
       const { id, points } = read(place, what, "GAUGE", one);
       if (!Object.hasOwn(held[kind], id))
         refuse(`${what.metric} has a series for ${id}, which is not among the ${kind} listed`);
@@ -277,9 +281,16 @@ const readings = async (place, held, { from, to }, token, request) => {
     );
   }
 
-  // Dead letters: for each subscription with a policy, what it forwarded in
-  // the intervals that overlap the window, which have to cover it whole.
-  const success = new Map();
+  // Dead letters: for each subscription with a policy, the sum of what it
+  // forwarded in the intervals that touch the window. Cloud Monitoring
+  // keeps no series and no point for a count with nothing to count, so once
+  // any late point would have shown, a point that is not there is nothing
+  // forwarded. That rests on the answer being whole, which every page read
+  // with nothing left out, every backlog above and the listing made again
+  // afterwards stand for.
+  await sleep(Math.max(0, to + GIVE_UP_AFTER - now()));
+  const sums = new Map();
+  let [first, last] = [from, to];
   for (const one of await series(place, FORWARDS, from - SAMPLING, to + SAMPLING, token, request)) {
     const { id, code, points } = read(place, FORWARDS, "DELTA", one);
     if (!Object.hasOwn(held.subscriptions, id) || !held.subscriptions[id])
@@ -291,27 +302,20 @@ const readings = async (place, held, { from, to }, token, request) => {
         refuse(`${id} failed to forward to its dead letters (${code.replace(/[^\w-]/g, "?").slice(0, 40)}): its count of forwards is not the whole of what it gave up on`);
       continue;
     }
-    if (success.has(id)) refuse(`${FORWARDS.metric} has two success series for ${id}`);
-    success.set(id, within);
+    if (sums.has(id)) refuse(`${FORWARDS.metric} has two success series for ${id}`);
+    within.forEach(({ start, end }, at) => {
+      // Two intervals that share time would count it twice.
+      if (at && start < within[at - 1].end)
+        refuse(`the intervals of ${FORWARDS.metric} for ${id} overlap`);
+      first = Math.min(first, start);
+      last = Math.max(last, end);
+    });
+    const sum = within.reduce((total, { value }) => total + value, 0);
+    if (!Number.isSafeInteger(sum)) refuse(`the forwards of ${id} are not a count`);
+    sums.set(id, sum);
   }
-  let [first, last] = [from, to];
   const forwards = Object.fromEntries(
-    Object.entries(held.subscriptions).map(([id, policy]) => {
-      if (!policy) return [id, null];
-      const within = success.get(id);
-      const missing = `no whole ${FORWARDS.metric} success series for ${id} over the run's window`;
-      if (!within?.length || within[0].start > from || within.at(-1).end < to) notYet(missing);
-      within.forEach(({ start }, at) => {
-        if (at && start > within[at - 1].end) notYet(missing);
-        if (at && start < within[at - 1].end)
-          refuse(`the intervals of ${FORWARDS.metric} for ${id} overlap`);
-      });
-      first = Math.min(first, within[0].start);
-      last = Math.max(last, within.at(-1).end);
-      const sum = within.reduce((total, { value }) => total + value, 0);
-      if (!Number.isSafeInteger(sum)) refuse(`the forwards of ${id} are not a count`);
-      return [id, sum];
-    })
+    Object.entries(held.subscriptions).map(([id, policy]) => [id, policy ? sums.get(id) ?? 0 : null])
   );
 
   const window = { from: iso(first), to: iso(Math.max(last, ...sampled)) };
@@ -353,13 +357,14 @@ export const collect = async ({ reportDir, configFile, run, request, now, sleep 
   if (!/^\S+$/.test(token)) refuse("gcloud gave no access token");
 
   // No sample of after the drain can be there before a sampling period has
-  // passed. From then readings are asked for until they are whole, or until
-  // any that is late would have shown.
+  // passed. From then the backlog is asked for until it is whole, or until
+  // any sample that is late would have shown. The forwards are read once,
+  // after that moment.
   await sleep(Math.max(0, window.to + SAMPLING - now()));
   let evidence;
   for (;;) {
     try {
-      evidence = await readings(place, held, window, token, request);
+      evidence = await readings(place, held, window, token, request, now, sleep);
       break;
     } catch (error) {
       if (!(error instanceof Refusal)) refuse("a reading could not be made sense of");

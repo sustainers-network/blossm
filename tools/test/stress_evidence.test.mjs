@@ -109,6 +109,8 @@ const LAST_INTERVAL_END = minutes().at(-1)[1];
 // A project and its metrics, as the tests' default: two subscriptions with
 // a dead-letter policy, two without, and three queues. Each has a backlog
 // sample from before the drain's end, one 20 seconds after it and one later.
+// The counts of forwards are as sparse as Cloud Monitoring keeps them: one
+// subscription has a point or two and the other no series at all.
 const cloud = () => {
   const samples = (first = 0) => [[TO - 40000, 7], [TO + 20000, first], [TO + 50000, 9]];
   return {
@@ -132,9 +134,8 @@ const cloud = () => {
         gauge("queue", "view-store-scenes", samples()),
       ],
       "pubsub.googleapis.com/subscription/dead_letter_message_count": [
-        delta("command-a", "success", minutes()),
-        delta("command-a", "permission_denied", minutes()),
-        delta("command-b", "success", minutes()),
+        delta("command-a", "success", [minutes()[2]]),
+        delta("command-a", "permission_denied", [minutes()[1]]),
       ],
     },
   };
@@ -162,7 +163,18 @@ const stage = ({ world = cloud(), report = reportOf(), now = TO + 3600000, old, 
     seen.requests.push({ url, init });
     const params = new URL(url).searchParams;
     const metric = /^metric\.type = "([^"]+)"/.exec(params.get("filter"))[1];
-    const all = (typeof world.series == "function" ? world.series(time) : world.series)[metric];
+    // As Cloud Monitoring reads an interval: a point is given when its end
+    // is after the start asked for and no later than the end asked for.
+    const [after, until] = ["interval.startTime", "interval.endTime"].map((key) => Date.parse(params.get(key)));
+    const all = (typeof world.series == "function" ? world.series(time) : world.series)[metric].map((one) => ({
+      ...one,
+      points: Array.isArray(one.points)
+        ? one.points.filter((each) => {
+            const end = Date.parse(each?.interval?.endTime);
+            return Number.isNaN(end) || (end > after && end <= until);
+          })
+        : one.points,
+    }));
     const from = Number(params.get("pageToken")?.split(":")[1] || 0);
     let given = {
       status: 200,
@@ -228,9 +240,8 @@ test("all readings zero: every subscription and queue is in the evidence, from e
   const { file, evidence } = await staged.collect();
   assert.equal(file, staged.file);
   assert.deepEqual(evidence, {
-    // The whole minutes the forwards were counted over, which is wider than
-    // the run's window at both ends.
-    window: { from: iso(FROM - 30000), to: iso(LAST_INTERVAL_END) },
+    // The run's window, out to the backlog samples read after it.
+    window: { from: iso(FROM), to: iso(TO + 20000) },
     subscriptions: {
       "command-a": { backlog: 0, deadLetters: 0 },
       "command-b": { backlog: 0, deadLetters: 0 },
@@ -247,7 +258,7 @@ test("all readings zero: every subscription and queue is in the evidence, from e
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), evidence);
   assert.deepEqual(fs.readdirSync(staged.dir).sort(), ["owner-evidence.json", "report.json"]);
 
-  // Two pages of each metric with four series or three, each asked for once.
+  // Every page of each metric, each asked for once.
   const pages = staged.seen.requests.map(({ url }) => {
     const params = new URL(url).searchParams;
     return `${/"([^"]+)"/.exec(params.get("filter"))[1].split("/").at(-1)} ${params.get("pageToken") || "first"}`;
@@ -258,10 +269,9 @@ test("all readings zero: every subscription and queue is in the evidence, from e
     "depth first",
     "depth page:2",
     "dead_letter_message_count first",
-    "dead_letter_message_count page:2",
   ]);
   // Asked for without waiting: the run was an hour ago.
-  assert.deepEqual(staged.seen.sleeps, [0]);
+  assert.deepEqual(staged.seen.sleeps, [0, 0]);
 
   // The real `attach` takes it, and the run passes.
   const attached = attach(reportOf(), evidence);
@@ -325,35 +335,65 @@ test("the window written reaches the latest backlog sample when no subscription 
   assert.equal(attach(reportOf(), evidence).passed, true);
 });
 
-test("a subscription with a dead-letter policy and no series of forwards is unknown, and refused", async () => {
+test("a count of forwards that is not there is nothing forwarded: no series, a series of failures only, gaps", async () => {
+  // command-b has no series at all, and command-a one point.
+  const { evidence } = await stage().collect();
+  assert.deepEqual(evidence.subscriptions["command-a"], { backlog: 0, deadLetters: 0 });
+  assert.deepEqual(evidence.subscriptions["command-b"], { backlog: 0, deadLetters: 0 });
+  assert.equal(attach(reportOf(), evidence).passed, true);
+
+  // No series of forwards for anything.
+  const none = await stage(change((w) => (w.series[FORWARDED] = []))).collect();
+  assert.equal(none.evidence.subscriptions["command-a"].deadLetters, 0);
+  // Only a series of failures to forward, all zero.
+  const failures = await stage(change((w) => w.series[FORWARDED].shift())).collect();
+  assert.equal(failures.evidence.subscriptions["command-a"].deadLetters, 0);
+
+  // Points with gaps between them, before them and after them: what is
+  // there is summed, and the window written is out to the points counted.
+  const whole = minutes([0, 2, 0, 0, 5, 0, 1]);
+  const gaps = await stage(
+    change((w) => (w.series[FORWARDED][0] = delta("command-a", "success", [whole[1], whole[4], whole[6]])))
+  ).collect();
+  assert.equal(gaps.evidence.subscriptions["command-a"].deadLetters, 8);
+  assert.deepEqual(gaps.evidence.window, { from: iso(FROM), to: iso(LAST_INTERVAL_END) });
+  assert.equal(attach(reportOf(), gaps.evidence).passed, false);
+
+  // Two intervals that share time would be counted twice, and are refused.
   await refuses(
-    change((w) => w.series[FORWARDED].pop()),
-    /^no whole .*dead_letter_message_count success series for command-b over the run's window$/
-  );
-  // Only a series of failures to forward, all zero: still no count of forwards.
-  await refuses(
-    change((w) => (w.series[FORWARDED][2] = delta("command-b", "internal", minutes()))),
-    /success series for command-b/
+    change(
+      (w) =>
+        (w.series[FORWARDED][0] = delta("command-a", "success", [
+          whole[2],
+          [whole[3][0] - 1000, whole[3][1], 0],
+        ]))
+    ),
+    /intervals .* for command-a overlap/
   );
 });
 
-test("forwards that do not cover the window whole are refused: a late start, an early end, a gap, an overlap", async () => {
-  const whole = minutes();
-  for (const [intervals, pattern] of [
-    [whole.slice(1), /no whole .* success series for command-a/],
-    [whole.slice(0, -1), /no whole .* success series for command-a/],
-    [whole.filter((_, at) => at != 3), /no whole .* success series for command-a/],
-    [[...whole.slice(0, 3), [whole[3][0] - 1000, whole[3][1], 0], ...whole.slice(4)], /intervals .* for command-a overlap/],
-  ])
-    await refuses(
-      change((w) => (w.series[FORWARDED][0] = delta("command-a", "success", intervals))),
-      pattern
-    );
+test("the forwards are read once, and only when any late point would have shown", async () => {
+  // Run 30 seconds after the drain ended. A forward of the run's last
+  // minute shows 5 minutes after it.
+  const world = cloud();
+  const early = world.series;
+  const late = {
+    ...early,
+    [FORWARDED]: [delta("command-b", "success", [[TO - 60000, TO, 3]])],
+  };
+  world.series = (time) => (time >= TO + 300000 ? late : early);
+  const staged = stage({ world, now: TO + 30000 });
+  const { evidence } = await staged.collect();
+  assert.equal(evidence.subscriptions["command-b"].deadLetters, 3);
+  // To a minute after the drain for the backlog, then to 6 minutes after it.
+  assert.deepEqual(staged.seen.sleeps, [30000, 300000]);
+  const forwards = staged.seen.requests.filter(({ url }) => url.includes("dead_letter_message_count"));
+  assert.equal(forwards.length, 1);
 });
 
 test("a failure to forward to the dead letters is refused: the forwards counted are then not all that was given up on", async () => {
   const { message } = await refuses(
-    change((w) => (w.series[FORWARDED][1] = delta("command-a", "permission_denied", minutes([0, 0, 1])))),
+    change((w) => (w.series[FORWARDED][1] = delta("command-a", "permission_denied", [[FROM, FROM + 60000, 1]]))),
     /^command-a failed to forward to its dead letters \(permission_denied\)/
   );
   assert.ok(!message.includes(RAW));
@@ -388,7 +428,7 @@ test("a value that is not a count is refused: negative, fractional, too large, o
       /^a value of .*num_undelivered_messages for command-a is not a count$/
     );
     await refuses(
-      change((w) => (w.series[FORWARDED][0].points[2].value = { int64Value: value })),
+      change((w) => (w.series[FORWARDED][0].points[0].value = { int64Value: value })),
       /^a value of .*dead_letter_message_count for command-a is not a count$/
     );
   }
@@ -521,8 +561,14 @@ test("a report that evidence cannot be for is refused before any command is run"
     [reportOf(evidence({ to: "soon" })), /window is not a whole run and its drain$/],
     [reportOf(evidence({ to: "2026-12-09T15:56:14Z" })), /window is not a whole run and its drain$/],
     [reportOf(evidence({ from: iso(TO), to: iso(FROM) })), /window is not a whole run and its drain$/],
+    // The window is the report's own start and end, to the millisecond: a
+    // wider one would read the backlog later than the drain.
     [reportOf(evidence({ from: iso(FROM + 1) })), /window is not a whole run and its drain$/],
+    [reportOf(evidence({ from: iso(FROM - 1) })), /window is not a whole run and its drain$/],
     [reportOf(evidence({ to: iso(TO - 1) })), /window is not a whole run and its drain$/],
+    [reportOf(evidence({ to: iso(TO + 1) })), /window is not a whole run and its drain$/],
+    [reportOf(evidence({ to: iso(TO + 600000) })), /window is not a whole run and its drain$/],
+    [reportOf({ endedAt: iso(TO - 1) }), /window is not a whole run and its drain$/],
     [reportOf(evidence({ drainedSeconds: 0 })), /window is not a whole run and its drain$/],
     [reportOf(evidence({ lastRequestAt: iso(TO - 119999) })), /window is not a whole run and its drain$/],
     [reportOf({ evidence: undefined }), /^the report is not a canary's$/],
@@ -593,13 +639,15 @@ test("the commands name the configured project and location and nothing else, an
     'metric.type = "cloudtasks.googleapis.com/queue/depth" AND resource.type = "cloud_tasks_queue"',
     'metric.type = "pubsub.googleapis.com/subscription/dead_letter_message_count" AND resource.type = "pubsub_subscription"',
   ]);
-  // The backlog is asked for over the minute after the drain, the forwards
-  // over the window and a minute either side.
+  // The backlog is asked for over the minute after the drain, from a
+  // millisecond before its end so that a sample at that very moment is
+  // given, and the forwards over the window and a minute either side.
   const intervals = staged.seen.requests.map(({ url }) => {
     const params = new URL(url).searchParams;
     return [params.get("interval.startTime"), params.get("interval.endTime")];
   });
-  assert.deepEqual(intervals[0], [iso(TO), iso(TO + 60000)]);
+  assert.deepEqual(intervals[0], [iso(TO - 1), iso(TO + 60000)]);
+  assert.deepEqual(intervals[2], [iso(TO - 1), iso(TO + 60000)]);
   assert.deepEqual(intervals[4], [iso(FROM - 60000), iso(TO + 60000)]);
   assert.ok(!staged.seen.commands.join(" ").includes(TOKEN));
   assert.ok(!fs.readFileSync(staged.file, "utf8").includes(TOKEN));
@@ -621,7 +669,8 @@ test("readings are waited for: from a minute after the drain, every 15 seconds, 
   const { evidence } = await staged.collect();
   assert.equal(evidence.queues["view-store-scenes"].backlog, 0);
   // 30 seconds to the first moment a sample can be there, then 15 at a time.
-  assert.deepEqual(staged.seen.sleeps, [30000, ...Array(7).fill(15000)]);
+  // Then to 6 minutes after the drain, for the forwards.
+  assert.deepEqual(staged.seen.sleeps, [30000, ...Array(7).fill(15000), 195000]);
 
   // Never there: asked for the last time 6 minutes after the drain.
   const never = await refuses(

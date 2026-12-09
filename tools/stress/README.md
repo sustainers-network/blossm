@@ -122,20 +122,32 @@ project and the location are read from `config.yaml`, have to be
 
 These metrics are sampled once a minute and a sample can take two to four
 minutes to show. So the export waits until a minute after `evidence.to`,
-then asks every 15 seconds until 6 minutes after it. Run long after the
-run, it asks once.
+then asks for the backlog every 15 seconds until 6 minutes after it. The
+forwards are read once, no sooner than those 6 minutes. Run long after the
+run, it asks once for each.
 
-A reading that is not there is never written as zero. A sample that says 0
+A backlog that is not there is never written as zero. A sample that says 0
 is a zero; no series, or no sample from after the drain, is not known, and
-the export refuses: exit 2, with `owner-evidence.json` not written, and one
+the export refuses.
+
+A count of forwards is read differently, because Cloud Monitoring keeps no
+series and no point for a count with nothing to count: a subscription that
+never forwarded anything has no series at all. So for a subscription with a
+dead-letter policy, the points that touch the window are summed, and a
+point that is not there is nothing forwarded: no series is 0. That zero is
+written only when the rest stands: 6 minutes have passed since the drain,
+every page was read with no error and nothing left out, every backlog
+sample is there, and the listing is the same afterwards.
+
+A refusal is exit 2, with `owner-evidence.json` not written, and one
 from before left as it was. It refuses, naming the subscription or queue
 and the reading:
 
 - a subscription or queue with no backlog sample in the minute from
   `evidence.to`, or with two series, or a series for one that was not
   listed or that is labelled as another project, place or metric;
-- a subscription with a dead-letter policy whose count of forwards does not
-  cover the whole window, in intervals with no gap;
+- a count of forwards for a subscription that was not listed with a
+  dead-letter policy, or in two series, or in intervals that share time;
 - a subscription that failed to forward to its dead letters, since its
   count of forwards is then not all it gave up on;
 - a value that is not a whole count of 0 or more;
@@ -167,14 +179,15 @@ is what fails the run for it.
   queue has one.
 - `deadLetters` is a count for a subscription with a dead-letter policy:
   what it forwarded to its dead letters, summed over the whole intervals
-  that touch the run's window.
+  that touch the run's window, and 0 when Cloud Monitoring holds no such
+  point.
 - `deadLetters` is `null` where there are none to count: a subscription
   with no dead-letter policy, and every queue, since Cloud Tasks has no
   dead letters. `null` is never a zero and never a reading that was not
   made. `--attach` refuses a field left out, a count for a queue, and a
   `null` backlog.
-- `window` is from the start of the first interval counted to the end of
-  the last, so it is as wide as what was read, and wider than the run's.
+- `window` is the report's, widened to the start of the first interval
+  counted and to the end of the last, or to the last backlog sample read.
   `--attach` refuses one that does not cover the report's.
 
 The run passes when every backlog is 0 and every count of dead letters is

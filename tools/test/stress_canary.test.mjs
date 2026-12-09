@@ -982,6 +982,8 @@ const evidenceFor = (report, counts = {}) => ({
 
 test("the owner's evidence makes the verdict: all zero passes, anything else fails, and a failed run stays failed", async () => {
   const { report } = await canary();
+  // The window evidence is for is the report's own start and end.
+  assert.deepEqual([report.evidence.from, report.evidence.to], [report.startedAt, report.endedAt]);
   const passed = attach(report, evidenceFor(report));
   assert.deepEqual([passed.passed, passed.incomplete, passed.clientPassed], [true, false, true]);
   assert.match(markdown(passed), /^# Stress canary abc123: passed\n/);

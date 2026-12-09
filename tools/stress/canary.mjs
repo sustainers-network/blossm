@@ -943,13 +943,16 @@ export const run = async ({
   const sent = load.filter(({ started }) => started != undefined).length;
   const latenessP95 = spread(lateness).p95;
   const valid = loopP99 <= 20 && latenessP95 <= 1000 / rate;
+  // Read once: the report's end is the end of the window its evidence is
+  // for, to the millisecond.
+  const ended = wall(now());
   const report = {
     schema: 2,
     profile: "canary",
     runTag: tag,
     target: network,
     startedAt: wall(t0),
-    endedAt: wall(now()),
+    endedAt: ended,
     caps: { total, rate, inFlight, reserve, ceilings: HARD },
     // `passed` is the whole verdict, and stays false until the owner's
     // evidence is attached: the client gates alone are `clientPassed`.
@@ -965,7 +968,7 @@ export const run = async ({
     // end of the drain.
     evidence: {
       from: wall(t0),
-      to: wall(now()),
+      to: ended,
       drainedSeconds: clientPassed ? DRAIN / 1000 : 0,
       lastRequestAt: wall(sendingEnded),
       owner: null,
