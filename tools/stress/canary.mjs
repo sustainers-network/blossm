@@ -1,16 +1,20 @@
-// A bounded run of real requests against a deployed network, to show there
-// what the local stress tests show of the handlers: nothing accepted is
-// lost, nothing is done twice, nobody is let in who should not be, and
+// A bounded run of real requests against the development network, to show
+// there what the local stress tests show of the handlers: nothing accepted
+// is lost, nothing is done twice, nobody is let in who should not be, and
 // nothing answers 5xx or not at all. It sends no mail.
 //
-// Usage: node tools/stress/canary.mjs --confirm <network> --out <directory>
-//          [--network <domain>] [--rate <per second>] [--total <requests>]
+// Usage: node tools/stress/canary.mjs --dry [--rate ..] [--total ..]
+//        node tools/stress/canary.mjs --confirm development.blossm.network
+//          --out <directory> [--rate <per second>] [--total <requests>]
 //          [--in-flight <requests>]
-//        node tools/stress/canary.mjs --dry [--rate ..] [--total ..]
+//        node tools/stress/canary.mjs --attach <owner evidence.json>
+//          --report <a run's directory>
 //
 // The requests are offered on a fixed timetable: request i is due at i/rate
 // seconds, whenever the ones before it are answered, and its latency is
-// counted from when it was due. See tools/stress/README.md.
+// counted from when it was due. A run cannot pass by itself: what the
+// queues held afterwards is the owner's to attach. See
+// tools/stress/README.md.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -22,72 +26,134 @@ import { fileURLToPath } from "node:url";
 import { actor, begin, tokenHeader } from "../e2e/actor.mjs";
 import { registerNode, start } from "../e2e/sign_in.mjs";
 
+// The one network a run is sent to. A run leaves accounts, nodes and events
+// for good, so no flag and no caller names another.
+export const DEVELOPMENT = "development.blossm.network";
 // What no flag raises: requests in one run, setup, polls and cleanup
 // included; requests offered per second; requests waiting for an answer;
-// minutes the timetable may span.
+// minutes one invocation may take, from its first request to the end of
+// its wait for the queues.
 export const HARD = { total: 5000, rate: 20, inFlight: 50, minutes: 60 };
+// Of those minutes: cleaning up gets at most 5, the wait for the queues is
+// 2, and a minute is left for answers still out when the load is stopped.
+const CLEANUP_MINUTES = 5;
+const DRAIN = 120000;
+const LOAD_MINUTES = HARD.minutes - CLEANUP_MINUTES - DRAIN / 60000 - 1;
 // Accounts a run registers. An address gets five registrations in 15
 // minutes, so a run leaves two for anything else from the same address.
 const ACCOUNTS = 3;
 // Nodes a run registers at most, each with a principal, a scene and a group.
 const NODES = 20;
-// How long a write may take to show in a view or in a principal's roles, and
-// how long a read that did not show it waits before it is asked again.
+// How long after a write is accepted it may take to show in a view or in a
+// principal's roles. A read that did not show it is sent again once the
+// write is twice as old, and never sooner than 2 seconds on, so a write that
+// is slow to show costs few requests.
 const VISIBLE_WITHIN = 30000;
 const ASK_AGAIN_AFTER = 2000;
 // How many unexpected 5xx answers, or requests with no answer, stop a run.
 const BURST = 3;
 // Journeys in progress at one moment. Their steps take turns, so two steps
-// of one journey are this many offers apart, which is the time a view has to
-// show a write before it is first read.
-// ponytail: a fixed 10, so at 20 a second a view gets half a second and is
-// mostly read again. Scale it with the rate if a faster profile is built on
-// this.
+// of one journey are this many offers apart.
+// ponytail: a fixed 10, so under 2 in 3 seconds a write would be read back
+// after its 30 seconds, and the plan refuses the rate. Scale it with the
+// rate if a slower profile is built on this.
 const TOGETHER = 10;
 
-// The requests a run may send, each with the payload keys it must have. A
-// request that is not here, or has other keys, is refused before it is sent.
-// Nothing here sends mail or a text: `session.save` only with a username and
-// a password, never an email.
+const str = (value, pattern) => typeof value == "string" && pattern.test(value);
+const exactly = (value, keys) =>
+  value !== null &&
+  typeof value == "object" &&
+  !Array.isArray(value) &&
+  Object.keys(value).sort().join() == keys.join();
+const ROOT = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const NAME = /^[a-z0-9]([a-z0-9.-]{0,98}[a-z0-9])?$/;
+// A reference to a root, as receipts give them and commands take them.
+export const isRef = (value) =>
+  exactly(value, ["network", "root", "service"]) &&
+  str(value.root, ROOT) &&
+  str(value.service, NAME) &&
+  str(value.network, NAME);
+const credentials = ({ payload }) =>
+  exactly(payload, ["password", "username"]) &&
+  str(payload.username, /^stress-[0-9a-f]{6}-\d$/) &&
+  str(payload.password, /^[\w-]{24}$/);
+const principals = ({ payload, root }) =>
+  str(root, ROOT) &&
+  exactly(payload, ["principals"]) &&
+  Array.isArray(payload.principals) &&
+  payload.principals.length == 1 &&
+  payload.principals.every(({ roles, ...principal }) =>
+    isRef(principal) &&
+    (roles === undefined ||
+      (Array.isArray(roles) &&
+        roles.length == 1 &&
+        ["GroupMember", "GroupAdmin"].includes(roles[0])))
+  );
+const bare = ({ payload }, search) => payload === undefined && search == "";
+
+// The requests a run may send. Each is given the body, and says whether it
+// is one the journeys here make, down to every nested key and the form of
+// every value. A request that is not here, or is shaped otherwise, is
+// refused before it is sent. Nothing here sends mail or a text:
+// `session.save` only with a username and a password, never an email.
 export const ALLOWED = {
-  "POST c.session.core/start": "device",
-  "POST c.session.core/save": "password,username",
-  "POST c.session.core/terminate": "",
-  "POST c.account.core/register": "password,username",
-  "POST c.node.system/register": "network",
-  "POST c.group.core/add-principals": "principals",
-  "POST c.group.core/remove-principals": "principals",
-  "POST c.scene.core/delete": "scene",
-  "GET f.session.core/terminated": "",
-  "GET f.principal.core/roles": "",
-  "GET f/public-key": "",
-  "GET v.session/sessions": "",
-  "GET v/scenes": "",
+  "POST c.session.core/start": ({ payload }) =>
+    exactly(payload, ["device"]) &&
+    exactly(payload.device, ["agent", "platform", "type"]) &&
+    Object.values(payload.device).every((part) => str(part, /^[a-z0-9-]{1,20}$/)),
+  "POST c.session.core/save": credentials,
+  "POST c.session.core/terminate": ({ payload }) => exactly(payload, []),
+  "POST c.account.core/register": credentials,
+  "POST c.node.system/register": ({ payload, headers }) =>
+    exactly(payload, ["network"]) &&
+    str(payload.network, /^stress-[0-9a-f]{6}-[a-z0-9-]{1,40}\.e2e\.example\.com$/) &&
+    str(headers.idempotency, /^e2e-stress-[0-9a-f]{6}-[a-z0-9-]{1,40}$/),
+  "POST c.group.core/add-principals": principals,
+  "POST c.group.core/remove-principals": principals,
+  "POST c.scene.core/delete": ({ payload }) =>
+    exactly(payload, ["scene"]) && isRef(payload.scene),
+  "GET f.session.core/terminated": bare,
+  "GET f.principal.core/roles": bare,
+  "GET f/public-key": ({ payload }, search) =>
+    payload === undefined && /^\?version=\d{1,6}$/.test(search),
+  "GET v.session/sessions": bare,
+  "GET v/scenes": bare,
 };
+// Which of them may carry a root, and an idempotency value.
+const ROOTED = ["POST c.group.core/add-principals", "POST c.group.core/remove-principals"];
+const REPEATABLE = ["POST c.node.system/register"];
 
 // How a step ended, when not as it should: `kind` is the gate it counts
 // against. The message is written here and never holds what was sent or
-// answered.
+// answered. `deadline` is when a pending read's write has to have shown.
 class Outcome extends Error {
-  constructor(kind, message) {
+  constructor(kind, message, deadline) {
     super(message);
     this.kind = kind;
+    this.deadline = deadline;
   }
 }
-const fail = (kind, message) => {
-  throw new Outcome(kind, message);
+const fail = (kind, message, deadline) => {
+  throw new Outcome(kind, message, deadline);
 };
 
 // The route a request is for, or a refusal when the run may not send it.
 export const route = (network, url, { method, body }) => {
-  const { hostname, pathname } = new URL(url);
+  const { hostname, pathname, search } = new URL(url);
   const name = `${method} ${hostname.slice(0, -network.length - 1)}${pathname}`;
-  const keys = body
-    ? Object.keys(JSON.parse(body).payload || {})
-        .sort()
-        .join()
-    : "";
-  if (!hostname.endsWith(`.${network}`) || ALLOWED[name] !== keys)
+  let sent = {};
+  let ok = hostname.endsWith(`.${network}`) && name in ALLOWED;
+  if (ok && method == "POST") {
+    sent = JSON.parse(body);
+    const { headers } = sent;
+    ok =
+      search == "" &&
+      (exactly(sent, ["headers", "payload"]) ||
+        (ROOTED.includes(name) && exactly(sent, ["headers", "payload", "root"]))) &&
+      (exactly(headers, ["issued"]) ||
+        (REPEATABLE.includes(name) && exactly(headers, ["idempotency", "issued"])));
+  } else if (ok) ok = body === undefined;
+  if (!ok || !ALLOWED[name](sent, search))
     fail("refused", `not a request this run may send: ${name}`);
   return name;
 };
@@ -106,10 +172,6 @@ export const caps = ({ total = 300, rate = 1, inFlight = 10 } = {}) => {
         `--${name} ${value} is over the ceiling of ${most}, which no flag raises`
       );
   }
-  if (total / rate > HARD.minutes * 60)
-    throw new Error(
-      `${total} requests at ${rate} a second take over ${HARD.minutes} minutes, the ceiling`
-    );
   return { total, rate, inFlight };
 };
 
@@ -118,9 +180,7 @@ export const caps = ({ total = 300, rate = 1, inFlight = 10 } = {}) => {
 // counted as that, whatever else the step would call it.
 const reasonOf = (body) => {
   const reason = body?.info?.reason;
-  return typeof reason == "string" && /^[a-z_-]{1,40}$/.test(reason)
-    ? ` ${reason}`
-    : "";
+  return str(reason, /^[a-z_-]{1,40}$/) ? ` ${reason}` : "";
 };
 const expect = ({ status, body }, wanted, kind = "invariant") => {
   if (status == wanted) return body;
@@ -135,11 +195,40 @@ const expect = ({ status, body }, wanted, kind = "invariant") => {
 };
 const check = (condition, message, kind = "invariant") =>
   condition || fail(kind, message);
+// A reference out of an answer, made again from its three parts alone:
+// whatever else an answer holds there is never sent back.
+const ref = (value, what) => {
+  const made = { root: value?.root, service: value?.service, network: value?.network };
+  check(isRef(made), `the ${what} in the answer is not a reference`);
+  return made;
+};
+// A read of what a write did. The write named `key` has 30 seconds from when
+// its answer came to show. A read sent in that time that does not show it is
+// `pending`, and is asked again. One sent after it is a lost write when it
+// does not show it, and proves nothing when it does.
+const shown = (w, key, condition, message) => {
+  const deadline = w.written.get(key) + VISIBLE_WITHIN;
+  const sent = w.sent();
+  if (!condition)
+    fail(
+      sent >= deadline ? "lost" : "pending",
+      sent >= deadline
+        ? `${VISIBLE_WITHIN / 1000} seconds after its write: ${message}`
+        : message,
+      deadline
+    );
+  if (sent > deadline)
+    fail(
+      "unproven",
+      `first read ${Math.round((sent - deadline + VISIBLE_WITHIN) / 1000)} seconds after its write`
+    );
+};
 
 // The steps journeys share. Each sends one request.
 const open = async (w, who) => {
   const { receipt } = await start(w, who);
   w.made.sessions++;
+  w.wrote(who);
   check(
     who.context()?.session.root == receipt.session.root,
     "the token names another session than the receipt"
@@ -155,35 +244,47 @@ const live = async (w, who) =>
     "a session just started is said to be terminated",
     "lost"
   );
-// A view is filled after the write, so a read that does not show it yet is
-// `pending`: the step is asked again until it shows or its time is up.
+// The session `who` started, in the view of sessions.
 const row = async (w, who) => {
   const { content } = expect(await who.view("session", "sessions"), 200);
   check(content.length <= 1, "one session has two rows", "duplicate");
-  check(content.length == 1, "the session is not in its view", "pending");
+  shown(w, who, content.length == 1, "the session is not in its view");
   check(
     content[0].headers.id == who.context().session.root,
     "the row is of another session than the token's"
   );
 };
-const sees = async (w, who, scene, wanted) => {
+// Whether `who` is shown a scene, set against the write named `key`.
+const sees = async (w, who, scene, wanted, key = scene.root) => {
   const rows = expect(await who.view(undefined, "scenes"), 200).content.filter(
     ({ headers }) => headers.id == scene.root
   );
   check(rows.length <= 1, "one scene has two rows", "duplicate");
-  check(
+  shown(
+    w,
+    key,
     rows.length == Number(wanted),
-    wanted ? "the scene is not in the view" : "the scene is still in the view",
-    "pending"
+    wanted ? "the scene is not in the view" : "the scene is still in the view"
   );
 };
-const holds = async (w, who, id, root, kind = "pending") =>
+// The admin role `who` was given over a scene's group when the scene was
+// registered.
+const admin = async (w, who, { scene, group }) =>
+  shown(
+    w,
+    scene.root,
+    expect(await who.fact("principal.core", "roles"), 200).some(
+      (role) => role.id == "GroupAdmin" && role.subject.root == group.root
+    ),
+    "the role GroupAdmin is not held"
+  );
+const accountAdmin = async (w, who) =>
   check(
     expect(await who.fact("principal.core", "roles"), 200).some(
-      (role) => role.id == id && role.subject.root == root
+      (role) => role.id == "AccountAdmin" && role.subject.root == w.account.root
     ),
-    `the role ${id} is not held`,
-    kind
+    "the role AccountAdmin is not held",
+    "lost"
   );
 // Registers a node in the session `who` has, or the same node once more. The
 // scene it makes is kept on the list of what to delete.
@@ -192,21 +293,33 @@ const node = async (w, who, role) => {
     as: `stress-${w.tag}-${w.id}-${role}`,
     again: true,
   });
-  if (!w.scenes.has(receipt.scene.root)) w.made.nodes++;
-  w.scenes.set(receipt.scene.root, { who, scene: receipt.scene });
-  return receipt;
+  const made = Object.fromEntries(
+    ["node", "scene", "group", "principal"].map((part) => [part, ref(receipt[part], part)])
+  );
+  if (!w.scenes.has(made.scene.root)) {
+    w.made.nodes++;
+    w.wrote(made.scene.root);
+  }
+  w.scenes.set(made.scene.root, { who, scene: made.scene });
+  return made;
 };
 const remove = async (w, who, scene) => {
   expect(await who.command("scene.core", "delete", { scene }), 202);
+  w.wrote(scene.root);
   w.scenes.delete(scene.root);
 };
-const membership = (m, command, roles) =>
-  m.owner.command(
-    "group.core",
-    command,
-    { principals: [{ ...m.guest_.principal, ...(roles && { roles }) }] },
-    { root: m.home.group.root }
+const membership = async (w, m, command, roles) => {
+  expect(
+    await m.owner.command(
+      "group.core",
+      command,
+      { principals: [{ ...m.visiting.principal, ...(roles && { roles }) }] },
+      { root: m.home.group.root }
+    ),
+    202
   );
+  w.wrote("membership");
+};
 const signIn = (w, who, password = w.account.password) =>
   who.command("session.core", "save", {
     username: w.account.username,
@@ -214,11 +327,14 @@ const signIn = (w, who, password = w.account.password) =>
   });
 
 // Each journey is the steps one person takes, in order, one request each. A
-// step is given the journey's world `w` and its own notes `m`.
+// step is given the journey's world `w` and its own notes `m`. Every write a
+// view is filled from is read back there: each session started, each scene
+// registered and each scene deleted.
 export const JOURNEYS = {
   // Not in the mix: run first, once for each account the sign-ins use.
   prepare: [
     ["start", (w, m) => open(w, (m.me = w.actor("me")))],
+    ["sessions view", (w, m) => row(w, m.me)],
     [
       "register",
       async (w, m) => {
@@ -254,13 +370,14 @@ export const JOURNEYS = {
         );
       },
     ],
-    ["roles", (w, m) => holds(w, m.me, "AccountAdmin", w.account.root, "lost")],
+    ["roles", (w, m) => accountAdmin(w, m.me)],
     ["terminate", (w, m) => end(w, m.me)],
   ],
   // Not in the mix: run last, once for each account. One wrong password for
   // a username, of the five the address gets in 15 minutes.
   wrong: [
     ["start", (w, m) => open(w, (m.me = w.actor("me")))],
+    ["sessions view", (w, m) => row(w, m.me)],
     [
       "wrong password",
       async (w, m) => {
@@ -299,6 +416,7 @@ export const JOURNEYS = {
   ],
   signin: [
     ["start", (w, m) => open(w, (m.me = w.actor("me")))],
+    ["sessions view", (w, m) => row(w, m.me)],
     [
       "password",
       async (w, m) => {
@@ -313,7 +431,7 @@ export const JOURNEYS = {
         );
       },
     ],
-    ["roles", (w, m) => holds(w, m.me, "AccountAdmin", w.account.root, "lost")],
+    ["roles", (w, m) => accountAdmin(w, m.me)],
     ["terminate", (w, m) => end(w, m.me)],
   ],
   reads: [
@@ -348,18 +466,24 @@ export const JOURNEYS = {
     ["terminate", (w, m) => end(w, m.me)],
   ],
   // An owner lets a guest into their scene's group and puts them out again.
+  // `home` is what the owner's node made and `visiting` what the guest's did.
   churn: [
     ["owner start", (w, m) => open(w, (m.owner = w.actor("owner")))],
+    ["owner sessions view", (w, m) => row(w, m.owner)],
     ["owner node", async (w, m) => (m.home = await node(w, m.owner, "owner"))],
+    ["owner sees own scene", (w, m) => sees(w, m.owner, m.home.scene, true)],
+    ["owner roles", (w, m) => admin(w, m.owner, m.home)],
     ["guest start", (w, m) => open(w, (m.guest = w.actor("guest")))],
-    ["guest node", async (w, m) => (m.guest_ = await node(w, m.guest, "guest"))],
-    ["owner roles", (w, m) => holds(w, m.owner, "GroupAdmin", m.home.group.root)],
-    ["add", async (w, m) => expect(await membership(m, "add-principals", ["GroupMember"]), 202)],
-    ["guest sees", (w, m) => sees(w, m.guest, m.home.scene, true)],
-    ["remove", async (w, m) => expect(await membership(m, "remove-principals"), 202)],
-    ["guest sees no more", (w, m) => sees(w, m.guest, m.home.scene, false)],
-    ["guest roles", (w, m) => holds(w, m.guest, "GroupAdmin", m.guest_.group.root)],
-    ["guest deletes scene", (w, m) => remove(w, m.guest, m.guest_.scene)],
+    ["guest sessions view", (w, m) => row(w, m.guest)],
+    ["guest node", async (w, m) => (m.visiting = await node(w, m.guest, "guest"))],
+    ["guest sees own scene", (w, m) => sees(w, m.guest, m.visiting.scene, true)],
+    ["guest roles", (w, m) => admin(w, m.guest, m.visiting)],
+    ["add", (w, m) => membership(w, m, "add-principals", ["GroupMember"])],
+    ["guest sees", (w, m) => sees(w, m.guest, m.home.scene, true, "membership")],
+    ["remove", (w, m) => membership(w, m, "remove-principals")],
+    ["guest sees no more", (w, m) => sees(w, m.guest, m.home.scene, false, "membership")],
+    ["guest deletes scene", (w, m) => remove(w, m.guest, m.visiting.scene)],
+    ["guest scene gone", (w, m) => sees(w, m.guest, m.visiting.scene, false)],
     [
       "guest add refused",
       async (w, m) =>
@@ -367,19 +491,23 @@ export const JOURNEYS = {
           await m.guest.command(
             "group.core",
             "add-principals",
-            { principals: [{ ...m.guest_.principal, roles: ["GroupAdmin"] }] },
+            { principals: [{ ...m.visiting.principal, roles: ["GroupAdmin"] }] },
             { root: m.home.group.root }
           ),
           403
         ),
     ],
     ["owner deletes scene", (w, m) => remove(w, m.owner, m.home.scene)],
+    ["owner scene gone", (w, m) => sees(w, m.owner, m.home.scene, false)],
     ["owner terminate", (w, m) => end(w, m.owner)],
     ["guest terminate", (w, m) => end(w, m.guest)],
   ],
   node: [
     ["start", (w, m) => open(w, (m.me = w.actor("me")))],
+    ["sessions view", (w, m) => row(w, m.me)],
     ["register", async (w, m) => (m.home = await node(w, m.me, "me"))],
+    ["scenes view", (w, m) => sees(w, m.me, m.home.scene, true)],
+    ["roles", (w, m) => admin(w, m.me, m.home)],
     [
       "register again",
       async (w, m) => {
@@ -393,16 +521,15 @@ export const JOURNEYS = {
         );
       },
     ],
-    ["roles", (w, m) => holds(w, m.me, "GroupAdmin", m.home.group.root)],
-    ["scenes view", (w, m) => sees(w, m.me, m.home.scene, true)],
     ["delete scene", (w, m) => remove(w, m.me, m.home.scene)],
     ["scenes view after", (w, m) => sees(w, m.me, m.home.scene, false)],
     ["terminate", (w, m) => end(w, m.me)],
   ],
 };
 
-// The share of journey starts each kind gets, and the nodes one registers.
-export const MIX = { lifecycle: 35, signin: 25, reads: 20, churn: 15, node: 5 };
+// One round of the mix: how many journeys of each kind, which is their
+// share of 25 starts (36%, 24%, 20%, 16%, 4%), and the nodes one registers.
+export const ROUND = { lifecycle: 9, signin: 6, reads: 5, churn: 4, node: 1 };
 const NODES_OF = { churn: 2, node: 1 };
 
 // Instances a few at a time, their steps taking turns: the instance whose
@@ -426,44 +553,57 @@ const interleave = (instances, width) => {
 
 // The journeys of a run and whose turn each offer is. A tenth of the total,
 // and never under 40 requests, is kept back for reading again what did not
-// show at first and for cleaning up. The rest is filled in the mix's
-// proportions, each kind spread evenly, until the next journey does not fit.
+// show at first and for cleaning up. The rest is filled with whole rounds of
+// the mix, each kind spread evenly through its round. Once another round
+// would register more nodes than a run may, rounds go on without the kinds
+// that register one.
 export const plan = (asked) => {
   const { total, rate, inFlight } = caps(asked);
-  const reserve = Math.max(40, Math.ceil(total / 10));
+  const calls = (list) => list.reduce((sum, i) => sum + JOURNEYS[i.journey].length, 0);
   const fixed = ["prepare", "wrong"].map((journey) =>
     Array.from({ length: ACCOUNTS }, (_, n) => ({ journey, n }))
   );
-  let room =
-    total - reserve - fixed.flat().reduce((sum, i) => sum + JOURNEYS[i.journey].length, 0);
-  if (room < 0)
-    throw new Error(`--total ${total} is too small for a run: at least ${total - room}`);
-
-  const weights = { ...MIX };
-  const credit = Object.fromEntries(Object.keys(MIX).map((name) => [name, 0]));
-  const counts = { ...credit };
+  const room = total - Math.max(40, Math.ceil(total / 10)) - calls(fixed.flat());
+  const counts = Object.fromEntries(Object.keys(ROUND).map((name) => [name, 0]));
   const mixed = [];
-  for (let nodes = 0; Object.keys(weights).length; ) {
-    for (const name in weights) credit[name] += weights[name];
-    const next = Object.keys(weights).reduce((a, b) => (credit[b] > credit[a] ? b : a));
-    // A kind that would register more nodes than a run may is left out from
-    // there on.
-    if (nodes + (NODES_OF[next] || 0) > NODES) {
-      delete weights[next];
-      continue;
+  for (let nodes = 0; ; ) {
+    const needs = Object.keys(NODES_OF).reduce(
+      (sum, name) => sum + NODES_OF[name] * ROUND[name],
+      0
+    );
+    const kinds = Object.keys(ROUND).filter(
+      (name) => !NODES_OF[name] || nodes + needs <= NODES
+    );
+    const size = kinds.reduce((sum, name) => sum + ROUND[name], 0);
+    const credit = Object.fromEntries(kinds.map((name) => [name, 0]));
+    const round = [];
+    for (let pick = 0; pick < size; pick++) {
+      for (const name of kinds) credit[name] += ROUND[name];
+      const next = kinds.reduce((a, b) => (credit[b] > credit[a] ? b : a));
+      credit[next] -= size;
+      round.push({ journey: next, n: counts[next]++ });
     }
-    if (JOURNEYS[next].length > room) break;
-    room -= JOURNEYS[next].length;
-    nodes += NODES_OF[next] || 0;
-    credit[next] -= Object.values(weights).reduce((a, b) => a + b, 0);
-    mixed.push({ journey: next, n: counts[next]++ });
+    if (calls(mixed) + calls(round) > room) break;
+    mixed.push(...round);
+    if (kinds.length == Object.keys(ROUND).length) nodes += needs;
   }
+  if (!mixed.length)
+    throw new Error(`--total ${total} is too small for one round of the mix`);
   const instances = [...fixed[0], ...mixed, ...fixed[1]];
   const turns = [
     ...interleave(fixed[0], ACCOUNTS),
     ...interleave([...mixed, ...fixed[1]], TOGETHER),
   ];
-  return { total, rate, inFlight, reserve, instances, turns };
+  // A write is read back at its journey's next turn, or the one after.
+  if ((2 * TOGETHER * 1000) / rate > VISIBLE_WITHIN)
+    throw new Error(
+      `--rate ${rate} is too slow: a write would be read back after the ${VISIBLE_WITHIN / 1000} seconds it has to show in`
+    );
+  if (turns.length / rate > LOAD_MINUTES * 60)
+    throw new Error(
+      `${turns.length} requests at ${rate} a second take over ${LOAD_MINUTES} minutes, all the load gets of a run's ${HARD.minutes}`
+    );
+  return { total, rate, inFlight, reserve: total - turns.length, instances, turns };
 };
 
 const spread = (values) => {
@@ -484,19 +624,47 @@ const GATES = {
   timeout: "requests with no answer",
   limit: "limit refusals the mix caused",
   refused: "requests the run refused to send",
+  unproven: "readbacks too late to prove their 30 seconds",
 };
+const DRAIN_EVIDENCE =
+  "queue backlog and dead letters after the two-minute drain: the owner's export for the run's window, attached with --attach";
 
-// Runs the plan against `network` and answers the report and the samples.
-// `now` and `sleep` are the clock, in milliseconds, for a test to give.
+// How a report reads in one line. Only owner evidence makes a run pass.
+const verdict = (r) =>
+  !r.clientPassed
+    ? "FAILED"
+    : !r.valid
+      ? "FAILED: the runner itself was late, so its numbers say nothing"
+      : r.incomplete
+        ? "INCOMPLETE: the client gates passed, the owner's queue evidence is missing"
+        : r.passed
+          ? "passed"
+          : "FAILED: the owner's evidence shows backlog or dead letters";
+
+// Runs the plan and answers the report and the samples. Without
+// `testTransport` the requests go out with `fetch`, and only to the
+// development network. `testTransport` stands in for `fetch` in a test,
+// `now` and `sleep` are the clock, in milliseconds, for a test to give, and
+// `loopDelay` starts the measure of how late this process's own event loop
+// ran and answers a function that ends it.
 export const run = async ({
-  network,
+  network = DEVELOPMENT,
   tag,
-  fetchFn = fetch,
+  testTransport,
   timeout = 30000,
   now = () => performance.now(),
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  loopDelay = () => {
+    const loop = monitorEventLoopDelay({ resolution: 10 });
+    loop.enable();
+    // The monitor's delay is its own 10 milliseconds and what the loop added.
+    return () => (loop.disable(), Math.max(0, loop.percentile(99) / 1e6 - 10));
+  },
   ...asked
 }) => {
+  if (!testTransport && network != DEVELOPMENT)
+    throw new Error(`A run is only sent to ${DEVELOPMENT}`);
+  const fetchFn = testTransport || fetch;
   const { total, rate, inFlight, reserve, instances: planned, turns } = plan(asked);
   const samples = [];
   const counts = Object.fromEntries(Object.keys(GATES).map((kind) => [kind, 0]));
@@ -506,14 +674,22 @@ export const run = async ({
     password: randomBytes(18).toString("base64url"),
   }));
   let calls = 0;
-  // Requests sent and not yet answered, and the most there were.
+  // Requests sent whose answer has not come whole, and the most there were.
   let flying = 0;
   let high = 0;
   let abort;
   const t0 = now();
-  const startedAt = new Date().toISOString();
-  const loop = monitorEventLoopDelay({ resolution: 10 });
-  loop.enable();
+  const began = Date.now();
+  const wall = (at) => new Date(began + at - t0).toISOString();
+  const stopAt = t0 + LOAD_MINUTES * 60000;
+  const stopped = () =>
+    (abort ||=
+      now() >= stopAt
+        ? `the ${LOAD_MINUTES} minutes a run's load gets were up`
+        : undefined);
+  const loopEnded = loopDelay();
+  // Requests sent to read again what did not show at first.
+  let polls = 0;
 
   const instances = planned.map(({ journey, n }) => {
     const instance = {
@@ -526,7 +702,10 @@ export const run = async ({
       tail: Promise.resolve(),
     };
     // Every request of the instance goes through here: it is checked against
-    // the list and the run's ceiling, counted, and timed on the step's sample.
+    // the list and the run's ceiling, counted, and timed on the step's
+    // sample. `fetch` answers when the headers are in, so the request stays
+    // counted as out until its body has been read whole, and a body that
+    // stops is a request with no answer.
     const guarded = async (url, init) => {
       const sample = instance.sample;
       sample.route = route(network, url, init);
@@ -535,23 +714,39 @@ export const run = async ({
       high = Math.max(high, ++flying);
       const sent = now();
       sample.started = Math.round(sent - t0);
-      try {
-        const response = await fetchFn(url, init);
-        sample.status = response.status;
-        sample.headers = Math.round(now() - sent);
-        return response;
-      } catch (error) {
-        sample.unanswered = error.name == "TimeoutError" ? "timeout" : "no connection";
-        throw error;
-      } finally {
+      const unanswered = (error) => {
         flying--;
-      }
+        const timed = ["TimeoutError", "AbortError"].includes(error.name);
+        sample.unanswered = sample.status
+          ? timed ? "the body timed out" : "the body was cut off"
+          : timed ? "timeout" : "no connection";
+        throw error;
+      };
+      const response = await fetchFn(url, init).catch(unanswered);
+      sample.status = response.status;
+      sample.headers = Math.round(now() - sent);
+      return {
+        status: response.status,
+        headers: response.headers,
+        text: async () => {
+          const text = await response.text().catch(unanswered);
+          flying--;
+          sample.body = Math.round(now() - sent);
+          return text;
+        },
+      };
     };
+    const written = new Map();
     instance.world = {
       expect,
       check,
       tag,
       made,
+      written,
+      // When the request of the step now running was sent, and that a write
+      // was accepted just now: both on the run's clock.
+      sent: () => instance.sample.started,
+      wrote: (key) => written.set(key, Math.round(now() - t0)),
       id: `${journey}${n}`,
       account: accounts[n % ACCOUNTS],
       scenes: new Map(),
@@ -585,17 +780,11 @@ export const run = async ({
       const known = error instanceof Outcome;
       kind = known ? error.kind : "invariant";
       detail = known ? error.message : `the step failed with a ${error.name}`;
-      // An answer whose body never came whole.
-      if (error.name == "TimeoutError") sample.unanswered ||= "timeout";
+      instance.deadline = error.deadline;
     }
     const ended = now();
     if (sample.unanswered) [kind, detail] = ["timeout", sample.unanswered];
     else if (sample.status >= 500) [kind, detail] = ["5xx", `answered ${sample.status}`];
-    if (kind == "pending") {
-      instance.since ??= ended;
-      if (ended - instance.since >= VISIBLE_WITHIN)
-        [kind, detail] = ["lost", `after ${VISIBLE_WITHIN / 1000} seconds: ${detail}`];
-    }
     sample.latency = Math.round(ended - due);
     if (sample.started != undefined)
       sample.service = Math.round(ended - t0 - sample.started);
@@ -604,19 +793,43 @@ export const run = async ({
     return kind;
   };
 
-  // The next step of an instance. A step that is pending is taken again at
-  // the instance's next turn. Any other failure ends the instance: what
-  // follows in a journey builds on each step.
-  const turn = async (instance, phase, due) => {
+  // What is left to clean up, in requests. What the run keeps back beyond
+  // its timetable pays for that first, and for reading again with the rest.
+  const owed = () =>
+    instances.reduce(
+      (sum, { world, actors }) =>
+        sum + world.scenes.size + actors.filter((who) => who.token()).length,
+      0
+    );
+
+  // The next step of an instance. A read that is pending is sent again when
+  // its write is twice as old as at the last read, and last at the moment
+  // the write's 30 seconds are up. A read that came too late to prove
+  // anything is counted and the journey goes on. Any other failure ends the
+  // instance: what follows builds on each step.
+  const turn = async (instance, due) => {
     // Once a run is stopped, a turn that waited behind its journey's last
     // answer is not taken.
-    if (abort || instance.broken || instance.cursor >= instance.steps.length) return;
-    const kind = await exec(instance, instance.steps[instance.cursor], phase, due);
-    if (kind == "pending") return;
-    instance.since = undefined;
-    if (kind == "ok") return void instance.cursor++;
-    instance.broken = true;
+    if (stopped() || instance.broken || instance.cursor >= instance.steps.length) return;
+    const step = instance.steps[instance.cursor];
+    let kind = await exec(instance, step, "load", due);
+    while (kind == "pending") {
+      const { started } = instance.sample;
+      const age = started - (instance.deadline - VISIBLE_WITHIN);
+      const next = Math.min(instance.deadline, started + Math.max(ASK_AGAIN_AFTER, age));
+      await sleep(Math.max(0, next - (now() - t0)));
+      if (stopped()) return;
+      if (polls + owed() >= reserve) {
+        kind = "unproven";
+        instance.sample.detail = "not read again: the requests left are for cleaning up";
+        break;
+      }
+      polls++;
+      kind = await exec(instance, step, "poll", now());
+    }
     if (kind in counts) counts[kind]++;
+    if (kind == "ok" || kind == "unproven") return void instance.cursor++;
+    instance.broken = true;
     abort ||=
       kind == "limit"
         ? "a limit of the address was reached, which the mix must not cause"
@@ -636,7 +849,7 @@ export const run = async ({
   for (const [index, entry] of turns.entries()) {
     const due = t0 + (index * 1000) / rate;
     await sleep(Math.max(0, due - now()));
-    if (abort) break;
+    if (stopped()) break;
     if (flying >= inFlight) {
       abort = `${flying} requests were waiting for an answer, the limit`;
       break;
@@ -644,44 +857,26 @@ export const run = async ({
     const instance = byPlan.get(entry);
     offered++;
     lateness.push(now() - due);
-    instance.tail = instance.tail.then(() => turn(instance, "load", due));
+    instance.tail = instance.tail.then(() => turn(instance, due));
   }
   await Promise.all(instances.map((instance) => instance.tail));
   const loadEnded = now();
-
-  // What is left to clean up, in requests: cleaning up comes before reading
-  // again when the run's ceiling is near.
-  const owed = () =>
-    instances.reduce(
-      (sum, { world, actors }) =>
-        sum + world.scenes.size + actors.filter((who) => who.token()).length,
-      0
-    );
-
-  // Convergence: the steps a pending read pushed past the instance's turns.
-  // Not after an abort: nothing more is asked of the network than cleaning up.
-  let unverified = 0;
-  if (!abort)
-    for (const instance of instances)
-      while (!instance.broken && instance.cursor < instance.steps.length) {
-        if (total - calls <= owed()) {
-          unverified++;
-          break;
-        }
-        const before = instance.cursor;
-        await turn(instance, "converge", now());
-        if (instance.cursor == before && !instance.broken) await sleep(ASK_AGAIN_AFTER);
-      }
   const unfinished = instances.filter(
     ({ cursor, steps }) => cursor < steps.length
   ).length;
 
   // Cleanup, after an abort too: each scene still there is deleted by the
   // session that made it, then each session still held is ended. Nothing is
-  // tried twice. What fails is left and listed.
+  // tried twice, and nothing is started once cleaning up has had its 5
+  // minutes. What fails or is not tried is left and listed.
   const cleaned = { scenes: 0, sessions: 0 };
   const left = [];
+  const graceEnds = loadEnded + CLEANUP_MINUTES * 60000;
   const tidy = async (instance, what, fn) => {
+    if (now() >= graceEnds)
+      return left.push(
+        `${instance.world.id}: a ${what}, not tried: the ${CLEANUP_MINUTES} minutes for cleaning up were over`
+      );
     const kind = await exec(instance, [`cleanup ${what}`, fn], "cleanup", now());
     if (kind == "ok") return void cleaned[`${what}s`]++;
     if (["5xx", "timeout", "refused"].includes(kind)) counts[kind]++;
@@ -700,7 +895,20 @@ export const run = async ({
           check(status == 202, `answered ${status}`);
         });
   }
-  loop.disable();
+  const sendingEnded = now();
+
+  const gates = Object.fromEntries(
+    Object.entries(GATES).map(([kind, name]) => [
+      name,
+      { count: counts[kind], pass: counts[kind] == 0 },
+    ])
+  );
+  gates["ran to its end"] = { count: unfinished, pass: !abort && unfinished == 0 };
+  const clientPassed = Object.values(gates).every(({ pass }) => pass);
+  // The drain: what the run queued gets two minutes to be worked off before
+  // the owner reads the queues. A run that already failed needs no evidence.
+  if (clientPassed) await sleep(DRAIN);
+  const loopP99 = loopEnded();
 
   const load = samples.filter(({ phase }) => phase == "load");
   const steps = {};
@@ -714,34 +922,35 @@ export const run = async ({
     }
   const seconds = (loadEnded - t0) / 1000;
   const sent = load.filter(({ started }) => started != undefined).length;
-  // The monitor's delay is its own 10 milliseconds and what the loop added.
-  const loopP99 = Math.max(0, loop.percentile(99) / 1e6 - 10);
   const latenessP95 = spread(lateness).p95;
-  const gates = Object.fromEntries(
-    Object.entries(GATES).map(([kind, name]) => [
-      name,
-      { count: counts[kind], pass: counts[kind] == 0 },
-    ])
-  );
-  gates["ran to its end"] = {
-    count: unfinished + unverified,
-    pass: !abort && unfinished + unverified == 0,
-  };
   const valid = loopP99 <= 20 && latenessP95 <= 1000 / rate;
   const report = {
-    schema: 1,
+    schema: 2,
     profile: "canary",
     runTag: tag,
     target: network,
-    startedAt,
-    endedAt: new Date().toISOString(),
+    startedAt: wall(t0),
+    endedAt: wall(now()),
     caps: { total, rate, inFlight, reserve, ceilings: HARD },
-    passed: Object.values(gates).every(({ pass }) => pass),
+    // `passed` is the whole verdict, and stays false until the owner's
+    // evidence is attached: the client gates alone are `clientPassed`.
+    passed: false,
+    clientPassed,
+    incomplete: clientPassed && valid,
     // A run whose own machine was late says nothing of the network.
     valid,
     runner: { eventLoopP99Ms: Math.round(loopP99), schedulerLatenessP95Ms: latenessP95 },
     abort: abort || null,
     gates,
+    // What the owner's export has to cover: from the first request to the
+    // end of the drain.
+    evidence: {
+      from: wall(t0),
+      to: wall(now()),
+      drainedSeconds: clientPassed ? DRAIN / 1000 : 0,
+      lastRequestAt: wall(sendingEnded),
+      owner: null,
+    },
     offered: { requests: turns.length, perSecond: rate },
     achieved: {
       offers: offered,
@@ -753,7 +962,7 @@ export const run = async ({
     requests: {
       total: calls,
       byPhase: Object.fromEntries(
-        ["load", "converge", "cleanup"].map((phase) => [
+        ["load", "poll", "cleanup"].map((phase) => [
           phase,
           samples.filter((s) => s.phase == phase && s.started != undefined).length,
         ])
@@ -761,7 +970,7 @@ export const run = async ({
       byStatus: classes,
     },
     // Milliseconds. `latency` is from when the request was due, `service`
-    // from when it was sent.
+    // from when it was sent to when its body was read and checked.
     steps: Object.fromEntries(
       Object.entries(steps).map(([name, of]) => [
         name,
@@ -784,8 +993,7 @@ export const run = async ({
         n, phase, journey, instance, step, status, outcome, detail,
       })),
     convergence: {
-      readAgain: samples.filter(({ outcome }) => outcome == "pending").length,
-      unverified,
+      readAgain: samples.filter(({ phase }) => phase == "poll").length,
       withinSeconds: VISIBLE_WITHIN / 1000,
     },
     // `unanswered` counts commands with no answer: what one of them made, if
@@ -802,18 +1010,67 @@ export const run = async ({
       note: "accounts, usernames, nodes with their principals and groups, sessions and their view rows, and every event stay",
     },
     missing: [
-      "queue backlog and dead letters after a two-minute drain: the owner's metrics for the run's window",
+      DRAIN_EVIDENCE,
       "Cloud Run, Cloud SQL, Pub/Sub and Cloud Tasks telemetry",
       "deployed revision and configuration",
-      "time to response body apart from headers, and bytes",
+      "bytes sent and received",
+      "journeys not run: registration collision, the limit boundaries, the authenticator factor, and keys, DNS and connections",
     ],
   };
   return { report, samples };
 };
 
+// A report with the owner's evidence in it, and its verdict worked out
+// again. The evidence is the owner's reading of every subscription and
+// queue once the drain was over:
+//   { "window": { "from": "<ISO time>", "to": "<ISO time>" },
+//     "subscriptions": { "<name>": { "backlog": 0, "deadLetters": 0 } },
+//     "queues": { "<name>": { "backlog": 0, "deadLetters": 0 } } }
+// The window has to cover the report's `evidence.from` to `evidence.to`,
+// and there has to be at least one of each. Every count has to be 0 for the
+// run to pass. Only names and counts are taken into the report.
+export const attach = (report, given) => {
+  const bad = (what) => {
+    throw new Error(`The evidence is not usable: ${what}`);
+  };
+  const time = (value) => (typeof value == "string" ? Date.parse(value) : NaN);
+  const [from, to] = [time(given?.window?.from), time(given?.window?.to)];
+  if (!(from <= Date.parse(report.evidence.from) && to >= Date.parse(report.evidence.to)))
+    bad(`its window has to cover ${report.evidence.from} to ${report.evidence.to}`);
+  const owner = {
+    window: { from: new Date(from).toISOString(), to: new Date(to).toISOString() },
+  };
+  for (const kind of ["subscriptions", "queues"]) {
+    const entries = Object.entries(exactly(given[kind], Object.keys(given[kind] || {}).sort()) ? given[kind] : {});
+    if (!entries.length) bad(`no ${kind}`);
+    owner[kind] = {};
+    for (const [name, counted] of entries) {
+      if (!str(name, /^[\w.-]{1,200}$/)) bad(`a name among the ${kind}`);
+      if (
+        !exactly(counted, ["backlog", "deadLetters"]) ||
+        !Object.values(counted).every((count) => Number.isInteger(count) && count >= 0)
+      )
+        bad(`${name} needs backlog and deadLetters, each a count`);
+      owner[kind][name] = { backlog: counted.backlog, deadLetters: counted.deadLetters };
+    }
+  }
+  owner.pass = ["subscriptions", "queues"].every((kind) =>
+    Object.values(owner[kind]).every(
+      ({ backlog, deadLetters }) => backlog + deadLetters == 0
+    )
+  );
+  return {
+    ...report,
+    passed: report.clientPassed && report.valid && owner.pass,
+    incomplete: false,
+    evidence: { ...report.evidence, owner },
+    missing: report.missing.filter((line) => line != DRAIN_EVIDENCE),
+  };
+};
+
 export const markdown = (r) =>
   [
-    `# Stress canary ${r.runTag}: ${r.passed && r.valid ? "passed" : r.passed ? "passed, but the runner was late: not valid" : "FAILED"}`,
+    `# Stress canary ${r.runTag}: ${verdict(r)}`,
     "",
     `Target ${r.target}, runner ${r.commit || "unknown"}${r.dirty ? " with uncommitted changes" : ""}.`,
     `From ${r.startedAt} to ${r.endedAt}.`,
@@ -825,9 +1082,15 @@ export const markdown = (r) =>
     ...Object.entries(r.gates).map(
       ([name, { count, pass }]) => `| ${name} | ${count} | ${pass ? "pass" : "FAIL"} |`
     ),
+    r.evidence.owner
+      ? `| queue backlog and dead letters, by the owner | ${[...Object.values(r.evidence.owner.subscriptions), ...Object.values(r.evidence.owner.queues)].reduce((sum, c) => sum + c.backlog + c.deadLetters, 0)} | ${r.evidence.owner.pass ? "pass" : "FAIL"} |`
+      : `| queue backlog and dead letters, by the owner | not attached | ${r.clientPassed ? "MISSING" : "not needed: the run failed"} |`,
     "",
+    r.evidence.owner
+      ? ""
+      : `The owner's evidence has to cover ${r.evidence.from} to ${r.evidence.to}, which ends ${r.evidence.drainedSeconds} seconds after the last request.`,
     `Answers: ${Object.entries(r.requests.byStatus).map(([k, v]) => `${v} ${k}`).join(", ") || "none"}.`,
-    `Read again before showing: ${r.convergence.readAgain}. Left unverified: ${r.convergence.unverified}.`,
+    `Read again before showing: ${r.convergence.readAgain}.`,
     "",
     "| Step | Count | p50 | p95 | p99 | max |",
     "| --- | --- | --- | --- | --- | --- |",
@@ -871,19 +1134,38 @@ export const describe = ({ total, rate, inFlight, reserve, instances, turns }) =
   ].join("\n");
 };
 
+// What the command exits with: 0 for a run that passed with the owner's
+// evidence, 1 for one that failed, 3 for one whose client gates passed and
+// whose evidence is still missing. 2 is a refusal: nothing was sent.
+const exitCode = (r) => (r.passed ? 0 : r.incomplete ? 3 : 1);
+const write = (dir, report) => {
+  fs.writeFileSync(path.join(dir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+  fs.writeFileSync(path.join(dir, "report.md"), markdown(report));
+};
+
 const main = async () => {
   const args = process.argv.slice(2);
   const unknown = args.filter(
     (arg) =>
       arg.startsWith("--") &&
-      !["network", "total", "rate", "in-flight", "out", "confirm", "dry"].includes(arg.slice(2))
+      !["total", "rate", "in-flight", "out", "confirm", "dry", "attach", "report"].includes(arg.slice(2))
   );
   if (unknown.length) throw new Error(`No flag ${unknown.join(", ")}`);
   const flag = (name, fallback) => {
     const at = args.indexOf(`--${name}`);
     return at < 0 ? fallback : args[at + 1];
   };
-  const network = flag("network", "development.blossm.network");
+
+  if (args.includes("--attach")) {
+    const dir = flag("report");
+    if (!dir) throw new Error("To attach evidence, pass --attach <evidence.json> --report <a run's directory>");
+    const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+    const report = attach(read(path.join(dir, "report.json")), read(flag("attach")));
+    write(dir, report);
+    console.log(`${report.runTag}: ${verdict(report)}`);
+    return void (process.exitCode = exitCode(report));
+  }
+
   const asked = {
     total: Number(flag("total", 300)),
     rate: Number(flag("rate", 1)),
@@ -892,17 +1174,17 @@ const main = async () => {
   const planned = plan(asked);
   if (args.includes("--dry")) return console.log(describe(planned));
 
-  console.log(`At most ${planned.total} requests to ${network}, ${planned.turns.length} of them at ${planned.rate} a second. No mail is sent.`);
+  console.log(`At most ${planned.total} requests to ${DEVELOPMENT}, ${planned.turns.length} of them at ${planned.rate} a second. No mail is sent.`);
   const out = flag("out");
-  if (flag("confirm") != network || !out)
-    throw new Error(`To run, pass --confirm ${network} and --out <directory>`);
+  if (flag("confirm") != DEVELOPMENT || !out)
+    throw new Error(`To run, pass --confirm ${DEVELOPMENT} and --out <directory>`);
 
   // The tag is made as an e2e run's is. Its directory holds nothing else:
   // the actors are held in memory.
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "stress-"));
   let result;
   try {
-    result = await run({ network, tag: begin(scratch), ...asked });
+    result = await run({ tag: begin(scratch), ...asked });
   } finally {
     fs.rmSync(scratch, { recursive: true });
   }
@@ -918,15 +1200,14 @@ const main = async () => {
   };
   const dir = path.join(out, `${report.startedAt.slice(0, 10)}-${report.runTag}`);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
-  fs.writeFileSync(path.join(dir, "report.md"), markdown(report));
+  write(dir, report);
   fs.writeFileSync(
     path.join(dir, "samples.ndjson"),
     result.samples.map((sample) => `${JSON.stringify(sample)}\n`).join("")
   );
   console.log(markdown(report));
   console.log(`Written to ${dir}`);
-  process.exitCode = report.passed && report.valid ? 0 : 1;
+  process.exitCode = exitCode(report);
 };
 
 if (process.argv[1] == fileURLToPath(import.meta.url))

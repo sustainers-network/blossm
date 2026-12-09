@@ -341,17 +341,21 @@ it is closed.
 
 - **Each run of the stress canary leaves three accounts for good.**
   `tools/stress/canary.mjs` registers three usernames named
-  `stress-<run tag>-0` to `-2`, and about 46 sessions with their view rows,
-  on the network it is run against. Nothing removes an account, a username
-  or a session's events, so they stay, and the usernames can never be used
-  again. It ends every session and deletes every scene it made, and its
-  report lists what it could not. A run uses three of the five registrations
-  its address gets in 15 minutes, and one of the five wrong passwords each
-  of its own usernames gets, so a second run or an e2e run from the same
-  address inside 15 minutes can be refused a registration. It is run by
-  hand, against a network with no real users' data at stake, and is capped
-  at 5,000 requests, so this is clutter and not exposure. A network that
-  can be reset whole would remove it.
+  `stress-<run tag>-0` to `-2`, and 35 sessions with their view rows, on
+  the development network, the only one it is sent to. Nothing removes an
+  account, a username or a session's events, so they stay, and the usernames
+  can never be used again. It ends every session and deletes every scene it
+  made, and its report lists what it could not. A run uses three of the five
+  registrations its address gets in 15 minutes, and one of the five wrong
+  passwords each of its own usernames gets, so a second run or an e2e run
+  from the same address inside 15 minutes can be refused a registration. It
+  is run by hand and is capped at 5,000 requests, so this is clutter and
+  not exposure. A network that can be reset whole would remove it.
+- **A stress canary's pass rests on evidence the owner types in.** The
+  runner cannot see queues or dead letters, so its own gates end as
+  incomplete, and the verdict is made by attaching the owner's counts for
+  the run's window. Nothing checks those counts against the cloud. An
+  export read straight from the monitoring API would close this.
 - **Reading the account's mailbox is enough to get in, second proof or
   not.** `account.recover-password` replaces the password with a code
   mailed to the address and signs that session in, without a second
