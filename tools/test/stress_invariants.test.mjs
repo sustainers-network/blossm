@@ -842,7 +842,7 @@ for (const [name, make] of Object.entries(states)) {
   });
 }
 
-test("a promotion repeated with the same idempotency value queues its role once: put out afterwards, the person holds nothing", async () => {
+test("a promotion repeated with the same idempotency value has its role stored once: put out afterwards, the person holds nothing", async () => {
   const r = await probe();
   await ok(add(r, "a", "c", ["GroupAdmin"], "some-idempotency"));
   await ok(add(r, "a", "c", ["GroupAdmin"], "some-idempotency"));
