@@ -221,7 +221,7 @@ Set these once in the shell that runs the commands. Every command names its
 project and account explicitly, and its region or location where one applies.
 
 ```bash
-OPERATOR="jango@blossm.network"
+OPERATOR="<OPERATOR_ACCOUNT>"
 BUILD="blossm-build@blossm-network-development.iam.gserviceaccount.com"
 RUNTIME="blossm-session@blossm-network-development.iam.gserviceaccount.com"
 EXECUTER="executer@blossm-network-development.iam.gserviceaccount.com"

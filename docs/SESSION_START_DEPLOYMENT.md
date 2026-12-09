@@ -265,7 +265,7 @@ grants.
 
 ```bash
 DIA_ROOT=/Users/jango/Documents/blossm/dia
-OPERATOR="jango@blossm.network"
+OPERATOR="<OPERATOR_ACCOUNT>"
 PROJECT="blossm-network-development"
 BUILD="blossm-build@$PROJECT.iam.gserviceaccount.com"
 EXECUTER="executer@$PROJECT.iam.gserviceaccount.com"
