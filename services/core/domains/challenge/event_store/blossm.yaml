@@ -25,8 +25,13 @@ actions:
   # A count of codes asked for, of passwords tried or of second proofs
   # asked for, see handlers.js.
   - request
-  # One of those taken back: a password that was then found right, or a
-  # second proof that was then answered right.
+  # A password about to be compared, held on its count until it is found
+  # wrong or right. `challenge.requests` writes it, and the two below.
+  - reserve-request
+  # A held password found wrong: it is counted, at the time it was held.
+  - commit-request
+  # A request taken back, held or counted: a password that was then found
+  # right, or a second proof that was then answered right.
   - release-request
 
 # The fields a state can hold and the type of each. The store refuses an event
@@ -109,6 +114,12 @@ schema:
     - Date
   requestIds:
     - String
+  # Only on a count of passwords tried: the tries being compared now, each
+  # with the time it was held and its id. One leaves when its password is
+  # found wrong, and is then counted above, or right, and is then gone.
+  reservations:
+    - requested: Date
+      requestId: String
   # On a challenge made for a second proof: where
   # `challenge.issue-factor` counted it, the root of that count and the id of
   # its request there. `challenge.answer` takes it back when the challenge
@@ -378,8 +389,75 @@ testing:
               - some-request-id
               - some-other-request-id
 
+    - action: reserve-request
+      examples:
+        # A first try held: it is among the reservations and not counted.
+        - payload:
+            requested: "2020-01-03T00:02:12.000Z"
+            requestId: some-request-id
+          result:
+            reservations:
+              - requested: "2020-01-03T00:02:12.000Z"
+                requestId: some-request-id
+        # An id that is held already is held no second time.
+        - state:
+            reservations:
+              - requested: "2020-01-03T00:02:12.000Z"
+                requestId: some-request-id
+          payload:
+            requested: "2020-01-03T00:03:12.000Z"
+            requestId: some-request-id
+          result:
+            reservations:
+              - requested: "2020-01-03T00:02:12.000Z"
+                requestId: some-request-id
+
+    - action: commit-request
+      examples:
+        # A held try found wrong: it is counted at the time it was held, and
+        # held no longer.
+        - state:
+            requests:
+              - "2020-01-03T00:01:12.000Z"
+            requestIds:
+              - some-first-request-id
+            reservations:
+              - requested: "2020-01-03T00:02:12.000Z"
+                requestId: some-request-id
+              - requested: "2020-01-03T00:03:12.000Z"
+                requestId: some-other-request-id
+          payload:
+            requestId: some-request-id
+          result:
+            requests:
+              - "2020-01-03T00:01:12.000Z"
+              - "2020-01-03T00:02:12.000Z"
+            requestIds:
+              - some-first-request-id
+              - some-request-id
+            reservations:
+              - requested: "2020-01-03T00:03:12.000Z"
+                requestId: some-other-request-id
+
     - action: release-request
       examples:
+        # A held try found right: it is held no longer, and counted nowhere.
+        - state:
+            requests:
+              - "2020-01-03T00:01:12.000Z"
+            requestIds:
+              - some-first-request-id
+            reservations:
+              - requested: "2020-01-03T00:02:12.000Z"
+                requestId: some-request-id
+          payload:
+            requestId: some-request-id
+          result:
+            requests:
+              - "2020-01-03T00:01:12.000Z"
+            requestIds:
+              - some-first-request-id
+            reservations: []
         # The second of three requests taken back: its time and its id go,
         # and the other two stay as they were.
         - state:

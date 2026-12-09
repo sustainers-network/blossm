@@ -5,12 +5,19 @@ import { restore, replace, fake, useFakeTimers } from "sinon";
 import handler from "../../main.js";
 import deps from "../../deps.js";
 
-// The command, with a store that takes any write and an id for each count
-// unless a test gives its own.
-const main = (args) =>
+// Where `challenge.requests` says a second challenge was counted: under the
+// id it was given.
+const counted = async ({ options }) => ({
+  body: { reservation: { root: "some-count-root", requestId: options.requestId } },
+});
+
+// The command. What it asks of `challenge.requests` goes to `countFn`, and
+// every other command it calls to `commandFn`, so that each is looked at on
+// its own.
+const main = ({ commandFn, countFn = counted, ...args }) =>
   handler({
-    logEventsFn: async () => {},
-    generateRootFn: () => "some-request-id",
+    commandFn: (command) =>
+      (command.name == "requests" ? countFn : commandFn)(command),
     ...args,
   });
 
@@ -270,116 +277,70 @@ describe("Command handler unit tests", () => {
   });
 
   describe("the count of second challenges made", () => {
-    const callerHmac = "7".repeat(64);
-    // One call that makes a challenge: what was counted, and what
+    // One call that makes a challenge: what was asked of the count, and what
     // `challenge.issue` was handed.
-    const made = async ({ first, callerHmac, counts = () => undefined } = {}) => {
+    const made = async ({ first = proved(), countFn = fake(counted) } = {}) => {
       const commandFn = fake(async ({ options }) => issued(options.root));
-      const logEventsFn = fake();
-      const state = first ?? proved();
-      let reads = 0;
-      const aggregateFn = fake(async (root, { domain } = {}) =>
-        domain == "account"
-          ? { state: { emailEncrypted: "some-encrypted-email" } }
-          : root == proof
-          ? state
-          : // The second challenge, which is not there, and then the count.
-          reads++
-          ? counts(root)
-          : undefined
-      );
-      const error = await thrownBy({ callerHmac, aggregateFn, commandFn, logEventsFn });
-      return { error, commandFn, logEventsFn, aggregateFn };
-    };
-    const recent = (number, lastEventNumber = number - 1) => ({
-      lastEventNumber,
-      state: {
-        requests: Array(number).fill(new Date(now - 1000).toISOString()),
-      },
-    });
-
-    it("counts a challenge that is made, numbered, before it is made, and hands on only where it was counted", async () => {
-      const { commandFn, logEventsFn } = await made({ callerHmac });
-
-      const [[counted]] = logEventsFn.firstCall.args;
-      expect(logEventsFn).to.have.been.calledOnceWith([
-        {
-          root: counted.root,
-          action: "request",
-          correctNumber: 0,
-          payload: {
-            requested: new Date(now).toISOString(),
-            requestId: "some-request-id",
-          },
-        },
-      ]);
-      expect(counted.root).to.match(uuid);
-      expect(logEventsFn).to.have.been.calledBefore(commandFn);
-      expect(commandFn.firstCall.args[0].options.flow).to.deep.equal({
-        root: counted.root,
-        requestId: "some-request-id",
+      const error = await thrownBy({
+        aggregateFn: stores({ first }),
+        commandFn,
+        countFn,
       });
-      // Neither the caller's name nor the account is written.
-      expect(JSON.stringify(logEventsFn.args)).to.not.include(callerHmac);
-      expect(JSON.stringify(logEventsFn.args)).to.not.include(account.root);
+      return { error, commandFn, countFn };
+    };
+
+    it("counts a challenge before it is made, under the challenge's own root, and hands on only where it was counted", async () => {
+      const { commandFn, countFn } = await made();
+
+      const { root } = commandFn.firstCall.args[0].options;
+      expect(countFn).to.have.been.calledOnceWith({
+        domain: "challenge",
+        name: "requests",
+        options: {
+          operation: "reserve",
+          kind: "factor",
+          identity: account.root,
+          requestId: root,
+        },
+      });
+      expect(countFn).to.have.been.calledBefore(commandFn);
+      expect(commandFn.firstCall.args[0].options.flow).to.deep.equal({
+        root: "some-count-root",
+        requestId: root,
+      });
     });
 
-    it("counts for the caller together with the account: requests with no caller named together, and an app's by the account it is checked against", async () => {
-      const root = async (given) =>
-        (await made(given)).logEventsFn.firstCall.args[0][0].root;
-      const other = { ...account, root: "some-other-account-root" };
+    it("counts an app's by the account it is checked against, whatever the sign-in gives the session", async () => {
+      const { countFn } = await made({
+        first: proved({
+          required: { method: "app" },
+          factorAccount: account,
+          upgrade: undefined,
+        }),
+      });
 
-      const mine = await root({ callerHmac });
-      expect(await root({ callerHmac })).to.equal(mine);
-      const roots = [
-        mine,
-        await root({ callerHmac: "8".repeat(64) }),
-        await root({}),
-        await root({ callerHmac, first: proved({ upgrade: { account: other, principal } }) }),
-      ];
-      expect(new Set(roots).size).to.equal(4);
-      // The account of the app, whatever the sign-in gives the session, and
-      // when it gives it nothing.
-      expect(
-        await root({
-          callerHmac,
-          first: proved({
-            required: { method: "app" },
-            factorAccount: account,
-            upgrade: undefined,
-          }),
-        })
-      ).to.equal(mine);
+      expect(countFn.firstCall.args[0].options.identity).to.equal(account.root);
     });
 
-    it("lets one caller have five made for an account in 15 minutes, and makes no sixth", async () => {
-      const fifth = await made({ callerHmac, counts: () => recent(4) });
-      expect(fifth.error).to.equal(undefined);
-      expect(fifth.logEventsFn.firstCall.args[0][0].correctNumber).to.equal(4);
+    it("makes no challenge and reads no address when the count refuses it or cannot be reached", async () => {
+      for (const refusal of [
+        Object.assign(new Error("Too many."), { statusCode: 409 }),
+        Object.assign(new Error("Down."), { statusCode: 503 }),
+      ]) {
+        const { error, commandFn } = await made({ countFn: fake.rejects(refusal) });
 
-      const sixth = await made({ callerHmac, counts: () => recent(5) });
-
-      expect(sixth.error.statusCode).to.equal(409);
-      expect(sixth.error.toJSON().info).to.deep.equal({ reason: "requests" });
-      expect(sixth.logEventsFn).to.not.have.been.called;
-      expect(sixth.commandFn).to.not.have.been.called;
-      expect(decrypt).to.have.been.calledOnce;
-
-      // Counted again once the window has passed. One taken back is not
-      // there to count: the store keeps only what is still counted.
-      clock.tick(15 * 60 * 1000);
-      expect((await made({ callerHmac, counts: () => recent(5) })).error).to.equal(
-        undefined
-      );
+        expect(error).to.equal(refusal);
+        expect(commandFn).to.not.have.been.called;
+      }
+      expect(decrypt).to.not.have.been.called;
     });
 
     it("counts nothing for a challenge that is there", async () => {
-      const logEventsFn = fake();
+      const countFn = fake(counted);
       const commandFn = fake(async ({ options }) => issued(options.root));
 
       await main({
         context,
-        callerHmac,
         options: { proof },
         aggregateFn: stores({
           made: {
@@ -388,45 +349,11 @@ describe("Command handler unit tests", () => {
           },
         }),
         commandFn,
-        logEventsFn,
+        countFn,
       });
 
-      expect(logEventsFn).to.not.have.been.called;
+      expect(countFn).to.not.have.been.called;
       expect(commandFn.firstCall.args[0].options).to.not.have.property("flow");
-    });
-
-    it("counts again when another took its number, until it is written or the limit is reached, and passes on any other failure", async () => {
-      const taken = Object.assign(new Error("Taken."), { statusCode: 412 });
-      const commandFn = fake(async ({ options }) => issued(options.root));
-      let reads = 0;
-      let counted = 3;
-      const aggregateFn = fake(async (root, { domain } = {}) =>
-        domain == "account"
-          ? { state: { emailEncrypted: "some-encrypted-email" } }
-          : root == proof
-          ? proved()
-          : reads++
-          ? recent(counted++)
-          : undefined
-      );
-      // Its number is taken each time: read at three and at four, and at
-      // five it is refused.
-      const logEventsFn = fake.rejects(taken);
-
-      const error = await thrownBy({ callerHmac, aggregateFn, commandFn, logEventsFn });
-
-      expect(error.toJSON().info).to.deep.equal({ reason: "requests" });
-      expect(logEventsFn).to.have.been.calledTwice;
-      expect(logEventsFn.secondCall.args[0][0].correctNumber).to.equal(4);
-      expect(commandFn).to.not.have.been.called;
-
-      const down = Object.assign(new Error("Down."), { statusCode: 503 });
-      const once = fake.rejects(down);
-      expect(
-        await thrownBy({ callerHmac, aggregateFn: stores(), commandFn, logEventsFn: once })
-      ).to.equal(down);
-      expect(once).to.have.been.calledOnce;
-      expect(commandFn).to.not.have.been.called;
     });
   });
 

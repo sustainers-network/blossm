@@ -22,6 +22,7 @@ import access from "../../services/core/domains/session/commands/access/deps.js"
 import registering from "../../services/core/domains/account/commands/register/deps.js";
 import proving from "../../services/core/domains/challenge/commands/password/deps.js";
 import answering from "../../services/core/domains/challenge/commands/answer/deps.js";
+import counting from "../../services/core/domains/challenge/commands/requests/deps.js";
 
 // A token is a fixed text, and a hash is the text it was made from with a
 // mark: what is under test is who is compared and counted, not bcrypt.
@@ -33,6 +34,10 @@ const hash = async (text) => `hashed:${text}`;
 const compare = async (text, hashed) => hashed == `hashed:${text}`;
 for (const deps of [registering, proving, answering])
   Object.assign(deps, { hash, compare });
+// A password that waits for a place on its caller's count looks again after
+// a turn of the timers, not a quarter of a second: as many times as it does
+// when deployed.
+counting.pause = () => new Promise((resolve) => setTimeout(resolve, 1));
 
 const network = "local.network";
 const core = "services/core/domains";
@@ -53,6 +58,7 @@ const start = () =>
       `${core}/session/commands/access`,
       `${core}/scene/commands/register`,
       `${core}/challenge/commands/answer`,
+      `${core}/challenge/commands/requests`,
       `${core}/challenge/commands/password`,
       `${core}/account/commands/register`,
       `${core}/group/commands/add_principals`,
@@ -240,7 +246,7 @@ const proofRootOf = async (from) => {
 };
 const proofs = (r) =>
   actions(r, "core.challenge").filter(
-    (action) => !["request", "release-request"].includes(action)
+    (action) => !action.endsWith("request")
   );
 
 race("one session sends the right password sixteen times at one moment: one proof, one upgrade, and the same answer to each", async (random) => {
@@ -308,28 +314,38 @@ race("one caller sends sixteen wrong passwords for one username at one moment: f
   await settled(r);
 });
 
-// The tries a caller's count for `some-username` still holds. The first
-// `request` a race writes is on that count.
+// A caller's count for `some-username`: the wrong tries it holds and the
+// places held on it by passwords being compared. The first place a race
+// holds is on that count.
 const counted = async (r) => {
-  const [{ headers }] = of(r, "core.challenge", "request");
-  return (await r.store("core.challenge").aggregate(headers.root)).state.requests;
+  const [{ headers }] = of(r, "core.challenge", "reserve-request");
+  const { requests = [], reservations = [] } = (
+    await r.store("core.challenge").aggregate(headers.root)
+  ).state;
+  return { requests, reservations };
+};
+const nothing = { requests: [], reservations: [] };
+
+// Passwords compared one turn of the event loop at a time, counted, with
+// the most that were being compared at once.
+const comparing = () => {
+  const seen = { now: 0, most: 0, compared: 0 };
+  proving.compare = async (text, hashed) => {
+    seen.most = Math.max(seen.most, ++seen.now);
+    seen.compared++;
+    await new Promise(setImmediate);
+    seen.now--;
+    return compare(text, hashed);
+  };
+  return seen;
 };
 
-race("sixteen sessions send one username's right password from one caller at one moment: each is signed in or refused uncompared, never more than five are counted, and what stays counted is what could not be taken back", async (random) => {
+race("sixteen sessions send one username's right password from one caller at one moment: every one is signed in, never more than five are compared at once, and nothing stays counted or held", async (random) => {
   const r = await start();
   const account = await registered(r);
   const sessions = [];
   for (let n = 0; n < 16; n++) sessions.push(await sessionOf(r, n));
-  let comparing = 0;
-  let most = 0;
-  let compared = 0;
-  proving.compare = async (text, hashed) => {
-    most = Math.max(most, ++comparing);
-    compared++;
-    await new Promise(setImmediate);
-    comparing--;
-    return compare(text, hashed);
-  };
+  const seen = comparing();
   jitter(stores(r), random);
 
   const replies = await Promise.all(
@@ -338,57 +354,142 @@ race("sixteen sessions send one username's right password from one caller at one
   proving.compare = compare;
   await settled(r);
 
-  // A try is counted before its password is compared and taken back once
-  // it is found right, so right passwords at one moment are refused too
-  // while five of them are being compared.
-  const signed = count(statuses(replies), 202);
-  assert.equal(signed + count(reasons(replies), "requests"), 16);
-  assert.ok(signed >= 5);
-  assert.equal(compared, signed);
-  assert.ok(most <= 5, `${most} were being compared at once`);
-  for (const [n, from] of sessions.entries())
-    assert.deepEqual(
-      await accountOf(r, from),
-      replies[n].statusCode == 202 ? account : undefined
-    );
-  assert.equal(count(proofs(r), "authenticate"), signed);
-  // A try is taken back at the number after its own, once. Each one whose
-  // number was taken stays counted, and nothing else does. That any stays
-  // is the todo below.
-  const left = (await counted(r)).length;
-  assert.equal(left, signed - of(r, "core.challenge", "release-request").length);
-  assert.ok(left <= 5);
+  // A password holds a place before it is compared and gives it back once
+  // it is found right. The sixth waits for a place while five are being
+  // compared, so right passwords at one moment go through five at a time
+  // and none is refused.
+  assert.deepEqual(reasons(replies), replies.map(() => 202));
+  assert.equal(seen.compared, 16);
+  assert.ok(seen.most <= 5, `${seen.most} were being compared at once`);
+  for (const from of sessions) assert.deepEqual(await accountOf(r, from), account);
+  assert.equal(count(proofs(r), "authenticate"), 16);
+  assert.equal(of(r, "core.challenge", "release-request").length, 16);
+  assert.deepEqual(of(r, "core.challenge", "commit-request"), []);
+  assert.deepEqual(await counted(r), nothing);
 });
 
-// Red since it was written, and kept as a todo so that it reports without
-// failing the gate: see services/core/RISKS.md, Challenge, "A right password
-// can stay counted as a try". The race above leaves tries counted under
-// every one of the gate's seeds. Two sessions are enough: both tries are
-// counted, at numbers 0 and 1, before either password is compared, so the
-// first one's taking back, numbered 1, finds its number taken.
-test(
-  "two sessions send one username's right password from one caller at one moment: both sign in, and nothing stays counted",
-  { todo: "challenge.password takes a right try back at one number, which another try at the same moment takes" },
-  async () => {
-    const r = await start();
-    await registered(r);
-    const sessions = [await sessionOf(r, 0), await sessionOf(r, 1)];
-    const roots = await Promise.all(sessions.map(proofRootOf));
-    // Each reads its proof once its try is counted and before its password
-    // is compared: both are held there.
-    r.store("core.challenge").before.aggregate = rendezvous(2, {
-      only: (query) => roots.includes(query["headers.root"]),
-    });
+test("two sessions send one username's right password from one caller at one moment: both sign in, and nothing stays counted", async () => {
+  const r = await start();
+  await registered(r);
+  const sessions = [await sessionOf(r, 0), await sessionOf(r, 1)];
+  const roots = await Promise.all(sessions.map(proofRootOf));
+  // Each reads its proof once its place is held and before its password
+  // is compared: both are held there, so each gives its place back at a
+  // number the other's writes have moved.
+  r.store("core.challenge").before.aggregate = rendezvous(2, {
+    only: (query) => roots.includes(query["headers.root"]),
+  });
 
-    const replies = await Promise.all(
-      sessions.map((from) => signIn(r, from, "some-password", callerOf(0)))
+  const replies = await Promise.all(
+    sessions.map((from) => signIn(r, from, "some-password", callerOf(0)))
+  );
+  await settled(r);
+
+  assert.deepEqual(statuses(replies), [202, 202]);
+  assert.deepEqual(await counted(r), nothing);
+});
+
+race("sixteen sessions send right and wrong passwords, picked by the seed, from one caller at one moment: never more than five are compared at once or found wrong in all, each wrong one stays counted, and nothing stays held", async (random) => {
+  const r = await start();
+  const account = await registered(r);
+  const sessions = [];
+  for (let n = 0; n < 16; n++) sessions.push(await sessionOf(r, n));
+  const right = sessions.map(() => random() < 0.75);
+  const seen = comparing();
+  jitter(stores(r), random);
+
+  const replies = await Promise.all(
+    sessions.map((from, n) =>
+      signIn(r, from, right[n] ? "some-password" : "some-wrong-password", callerOf(0))
+    )
+  );
+  proving.compare = compare;
+  await settled(r);
+
+  const wrong = count(reasons(replies), "credentials");
+  const refused = count(reasons(replies), "requests");
+  const signed = count(statuses(replies), 202);
+  assert.equal(signed + wrong + refused, 16);
+  assert.equal(seen.compared, signed + wrong);
+  assert.ok(seen.most <= 5, `${seen.most} were being compared at once`);
+  assert.ok(wrong <= 5, `${wrong} wrong passwords were compared`);
+  // Nobody is refused while fewer than five wrong ones are counted.
+  if (refused) assert.equal(wrong, 5);
+  for (const [n, reply] of replies.entries()) {
+    if (reply.statusCode == 202) assert.ok(right[n]);
+    if (reasons([reply])[0] == "credentials") assert.ok(!right[n]);
+    assert.deepEqual(
+      await accountOf(r, sessions[n]),
+      reply.statusCode == 202 ? account : undefined
     );
-    await settled(r);
-
-    assert.deepEqual(statuses(replies), [202, 202]);
-    assert.deepEqual(await counted(r), []);
   }
-);
+  const left = await counted(r);
+  assert.equal(left.requests.length, wrong);
+  assert.deepEqual(left.reservations, []);
+});
+
+race("five comparisons from one caller never finish, and eleven more passwords arrive: none of them is compared, each ends refused, and the next is compared only once the five have left the window", async (random) => {
+  const r = await start();
+  const account = await registered(r);
+  const sessions = [];
+  for (let n = 0; n < 17; n++) sessions.push(await sessionOf(r, n));
+  let compared = 0;
+  let abandoned;
+  const all = new Promise((resolve) => (abandoned = resolve));
+  // The first five that are compared are never answered, as when the
+  // instance comparing them is lost. Their requests never end.
+  proving.compare = (text, hashed) =>
+    ++compared > 5
+      ? compare(text, hashed)
+      : (compared == 5 && abandoned(), new Promise(() => {}));
+  jitter(stores(r), random);
+
+  for (const from of sessions.slice(0, 5))
+    signIn(r, from, random() < 0.5 ? "some-password" : "some-wrong-password", callerOf(0));
+  await all;
+  const replies = await Promise.all(
+    sessions
+      .slice(5, 16)
+      .map((from) =>
+        signIn(r, from, random() < 0.5 ? "some-password" : "some-wrong-password", callerOf(0))
+      )
+  );
+
+  // Each waited for a place, was given none and compared nothing.
+  assert.deepEqual(reasons(replies), replies.map(() => "requests"));
+  assert.equal(compared, 5);
+  assert.deepEqual(proofs(r), []);
+  const held = await counted(r);
+  assert.equal(held.reservations.length, 5);
+  assert.deepEqual(held.requests, []);
+  // Another caller is compared meanwhile.
+  assert.equal(
+    (await signIn(r, sessions[5], "some-password", callerOf(1))).statusCode,
+    202
+  );
+  assert.equal(compared, 6);
+
+  // The five leave the window fifteen minutes after they were held, and
+  // only then is the caller's next password compared.
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 15 * 60 * 1000 - 5000;
+    assert.deepEqual(
+      reasons([await signIn(r, sessions[16], "some-password", callerOf(0))]),
+      ["requests"]
+    );
+    assert.equal(compared, 6);
+    Date.now = () => now() + 15 * 60 * 1000;
+    const reply = await signIn(r, sessions[16], "some-password", callerOf(0));
+    assert.equal(reply.statusCode, 202);
+    assert.equal(compared, 7);
+  } finally {
+    Date.now = now;
+    proving.compare = compare;
+  }
+  await settled(r);
+  assert.deepEqual(await accountOf(r, sessions[16]), account);
+});
 
 // A challenge issued to a session, which an accepted answer gives a
 // principal, with two events for one store to carry.
@@ -501,24 +602,26 @@ const grouped = async (r) => {
     }))
   );
 };
-const add = (r, by, name, roles) =>
+const add = (r, by, name, roles, idempotency) =>
   r.request("add-principals.group.core", {
     root: group,
     payload: { principals: [{ ...person(name), roles }] },
     context: as(by),
+    idempotency,
   });
-const remove = (r, by, name, roles) =>
+const remove = (r, by, name, roles, idempotency) =>
   r.request("remove-principals.group.core", {
     root: group,
     payload: { principals: [{ ...person(name), ...(roles && { roles }) }] },
     context: as(by),
+    idempotency,
   });
 // Who the group lists as admins, and who holds the admin role in it.
 const listed = async (r) =>
   [...((await r.store("core.group").aggregate(group)).state.admins || [])].sort();
 const holding = async (r) => {
   const holders = [];
-  for (const name of ["a", "b", "c"]) {
+  for (const name of ["a", "b", "c", "d"]) {
     const found = await r.store("core.principal").aggregate(person(name).root);
     if (
       (found?.state.roles || []).some(
@@ -641,7 +744,9 @@ race("every change to one person in a group, crossed with another and with its r
   ]);
 });
 
-race("promotions, demotions, removals and additions of one person, three at a time and picked by the seed, with their queued roles delivered late and out of order: the group's list of admins and the roles agree once everything is delivered", async (random) => {
+// `some` says which of the writes that wait the queue delivers between
+// rounds, and in what order.
+const crossing = (some) => async (random) => {
   const r = await start();
   await grouped(r);
   r.holdQueued();
@@ -663,7 +768,7 @@ race("promotions, demotions, removals and additions of one person, three at a ti
     const replies = await Promise.all([pick()(), pick()(), pick()()]);
     seen.push(...reasons(replies));
     // Now and then the queue catches up, in an order of its own.
-    if (random() < 0.5) deliveries += await r.deliverQueued(shuffled(random));
+    if (random() < 0.5) deliveries += await r.deliverQueued(some(random));
   }
   deliveries += await r.deliverQueued(shuffled(random));
   await settled(r);
@@ -682,8 +787,35 @@ race("promotions, demotions, removals and additions of one person, three at a ti
       .length,
     1 + written
   );
-  assert.deepEqual(await holding(r), await listed(r));
-});
+  // Told apart: a role held off the list is more than the list says, and a
+  // place on the list with no role is less.
+  const [holders, list] = [await holding(r), await listed(r)];
+  assert.deepEqual(
+    holders.filter((root) => !list.includes(root)),
+    [],
+    "MORE: the admin role is held off the list"
+  );
+  assert.deepEqual(
+    list.filter((root) => !holders.includes(root)),
+    [],
+    "LESS: on the list without the admin role"
+  );
+};
+
+race("promotions, demotions, removals and additions of one person, three at a time and picked by the seed, with their queued roles delivered late and out of order: the group's list of admins and the roles agree once everything is delivered", crossing(shuffled));
+
+// The queue above delivers everything that waits each time it catches up.
+// This one delivers only some of it, so that one of two roles queued for
+// the same change can be written long before the other. At the gate's
+// seeds the list and the roles agree. Of seeds 1 to 500 it leaves the role
+// held off the list at 28, first at seed 34, and someone on the list
+// without it at 42, first at seed 12: the todos below are those orderings.
+race(
+  "the same, with only some of the queued roles delivered each time the queue catches up",
+  crossing((random) => (writes) =>
+    shuffled(random)(writes).slice(0, Math.ceil(random() * writes.length))
+  )
+);
 
 // Red since it was written, and kept as a todo so that it reports without
 // failing the gate: see services/core/RISKS.md, Principal. The race above
@@ -711,5 +843,225 @@ test(
     await settled(r);
 
     assert.deepEqual(await holding(r), await listed(r));
+  }
+);
+
+// Whether crossed or repeated changes can leave someone with more than the
+// group's list of admins says: a role in the group after they were put out
+// or demoted. Each probe holds the queue and delivers it in the order named.
+const probe = async () => {
+  const r = await start();
+  await grouped(r);
+  r.holdQueued();
+  return r;
+};
+const ok = async (reply, status = 202) => assert.equal((await reply).statusCode, status);
+const first = ([write]) => [write];
+const reversed = (writes) => [...writes].reverse();
+
+
+// The four orderings that are reachable, each a todo: see
+// services/core/RISKS.md, Principal. `states` makes each one, for the tests
+// after them that an admin can always take the role away again.
+const refused = "This group isn't accessible.";
+const states = {
+  // A promotion sent again before its role is written queues the role a
+  // second time. One is delivered, the person is put out or demoted and
+  // that is delivered, and the second role lands last.
+  "a promotion repeated before its role is written, then the person is put out, and the second role is delivered last":
+    async (r, by = "b") => {
+      await ok(add(r, "a", "c", ["GroupAdmin"]));
+      await ok(add(r, by, "c", ["GroupAdmin"]));
+      assert.equal(await r.deliverQueued(first), 1);
+      await ok(remove(r, "b", "c"));
+      assert.equal(await r.deliverQueued(reversed), 2);
+      return [];
+    },
+  "a promotion repeated before its role is written, then the person is demoted, and the second role is delivered last":
+    async (r, by = "b") => {
+      await ok(add(r, "a", "c", ["GroupAdmin"]));
+      await ok(add(r, by, "c", ["GroupAdmin"]));
+      assert.equal(await r.deliverQueued(first), 1);
+      await ok(remove(r, "b", "c", ["GroupAdmin"]));
+      assert.equal(await r.deliverQueued(reversed), 2);
+      return ["GroupMember"];
+    },
+  // The same of someone added as a member twice.
+  "someone added as a member twice before the role is written, then put out, and the second role is delivered last":
+    async (r, by = "b") => {
+      await ok(add(r, "a", "d", ["GroupMember"]));
+      await ok(add(r, by, "d", ["GroupMember"]));
+      assert.equal(await r.deliverQueued(first), 1);
+      await ok(remove(r, "b", "d"));
+      assert.equal(await r.deliverQueued(reversed), 2);
+      return [];
+    },
+  // A removal sent while an addition's role is on its way finds nobody to
+  // remove and is answered 204, and the person joins afterwards.
+  "someone is added as a member, and an admin puts them out before the role is written":
+    async (r) => {
+      await ok(add(r, "a", "d", ["GroupMember"]));
+      await ok(remove(r, "b", "d"), 204);
+      assert.equal(await r.deliverQueued(), 1);
+      return [];
+    },
+};
+const whose = (name) => (name.startsWith("a promotion") ? "c" : "d");
+
+for (const [name, make] of Object.entries(states)) {
+  test(
+    `${name}: they hold what the last change left them`,
+    { todo: "a role queued by an earlier change is delivered after a later one took it away" },
+    async () => {
+      const r = await probe();
+      const left = await make(r);
+      await settled(r);
+      assert.deepEqual(await rolesOf(r, whose(name)), left);
+    }
+  );
+  // Sent again by the same admin it is the same.
+  if (name.includes("twice") || name.startsWith("a promotion"))
+    test(
+      `${name}, repeated by the same admin: they hold what the last change left them`,
+      { todo: "a role queued by an earlier change is delivered after a later one took it away" },
+      async () => {
+        const r = await probe();
+        const left = await make(r, "a");
+        await settled(r);
+        assert.deepEqual(await rolesOf(r, whose(name)), left);
+      }
+    );
+  // No role is out of an admin's reach: putting them out again takes it.
+  test(`${name}: an admin then puts them out, and they hold nothing`, async () => {
+    const r = await probe();
+    await make(r);
+    await ok(remove(r, "a", whose(name)));
+    assert.equal(await r.deliverQueued(), 1);
+    await settled(r);
+    assert.deepEqual(await rolesOf(r, whose(name)), []);
+    assert.deepEqual(await holding(r), await listed(r));
+  });
+}
+
+test("a promotion repeated with the same idempotency value has its role stored once: put out afterwards, the person holds nothing", async () => {
+  const r = await probe();
+  await ok(add(r, "a", "c", ["GroupAdmin"], "some-idempotency"));
+  await ok(add(r, "a", "c", ["GroupAdmin"], "some-idempotency"));
+  assert.equal(await r.deliverQueued(first), 1);
+  await ok(remove(r, "b", "c"));
+  // The second role is the first one's event again, and the store keeps one.
+  assert.equal(await r.deliverQueued(reversed), 2);
+  await settled(r);
+  assert.deepEqual(await rolesOf(r, "c"), []);
+  assert.deepEqual(await holding(r), await listed(r));
+});
+
+test("while a promotion's role is on its way nobody takes it away, and while a demotion's is nobody promotes: either admin is told to wait", async () => {
+  const r = await probe();
+  await ok(add(r, "a", "c", ["GroupAdmin"]));
+  for (const by of ["a", "b"])
+    for (const roles of [undefined, ["GroupAdmin"]])
+      assert.deepEqual(reasons([await remove(r, by, "c", roles)]), [waiting]);
+  assert.equal(await r.deliverQueued(), 1);
+
+  await ok(remove(r, "b", "c", ["GroupAdmin"]));
+  for (const by of ["a", "b"])
+    assert.deepEqual(reasons([await add(r, by, "c", ["GroupAdmin"])]), [waiting]);
+  assert.equal(await r.deliverQueued(), 1);
+  await settled(r);
+  assert.deepEqual(await rolesOf(r, "c"), ["GroupMember"]);
+  assert.deepEqual(await holding(r), await listed(r));
+});
+
+test("a change that is refused queues nothing: one that loses its number, one told to wait, and one from someone who is no admin leave nobody a role", async () => {
+  const r = await probe();
+  // Two promotions of two people read the list before either writes it.
+  const groups = r.store("core.group");
+  groups.before.transaction = rendezvous(2);
+  const crossed = await Promise.all([
+    add(r, "a", "c", ["GroupAdmin"]),
+    add(r, "b", "d", ["GroupAdmin"]),
+  ]);
+  delete groups.before.transaction;
+  assert.deepEqual(statuses(crossed).sort(), [202, 412]);
+  const [won, lost] = crossed[0].statusCode == 202 ? ["c", "d"] : ["d", "c"];
+  // Told to wait, with the winner's role on its way.
+  assert.deepEqual(reasons([await remove(r, "a", won)]), [waiting]);
+  // A member who is no admin, and someone who is in no group.
+  for (const by of [lost, "nobody"])
+    for (const change of [
+      () => add(r, by, "d", ["GroupAdmin"]),
+      () => add(r, by, "d", ["GroupMember"]),
+      () => remove(r, by, "a"),
+    ])
+      assert.deepEqual(reasons([await change()]), [refused]);
+
+  // Only the winner's role was queued.
+  assert.equal(await r.deliverQueued(), 1);
+  await settled(r);
+  assert.deepEqual(await rolesOf(r, won), ["GroupAdmin", "GroupMember"]);
+  assert.deepEqual(await rolesOf(r, lost), lost == "c" ? ["GroupMember"] : []);
+  assert.deepEqual(await rolesOf(r, "nobody"), []);
+  assert.deepEqual(await holding(r), await listed(r));
+});
+
+test("a group keeps an admin who can act: two admins who remove each other at one moment, a sole admin put out by the one they promoted, and an admin who tries to leave", async () => {
+  const r = await probe();
+  const groups = r.store("core.group");
+  groups.before.transaction = rendezvous(2);
+  const each = await Promise.all([remove(r, "a", "b"), remove(r, "b", "a")]);
+  delete groups.before.transaction;
+  assert.deepEqual(statuses(each).sort(), [202, 412]);
+  const [stays, goes] = each[0].statusCode == 202 ? ["a", "b"] : ["b", "a"];
+  assert.deepEqual(await listed(r), [person(stays).root]);
+  // An admin can't remove or demote themselves.
+  for (const roles of [undefined, ["GroupAdmin"]])
+    assert.equal((await remove(r, stays, stays, roles)).statusCode, 403);
+
+  // Put out, and at once refused, with the role still held until the
+  // queue takes it: the list decides.
+  assert.deepEqual(await rolesOf(r, goes), ["GroupAdmin", "GroupMember"]);
+  for (const change of [
+    () => add(r, goes, "d", ["GroupMember"]),
+    () => add(r, goes, "d", ["GroupAdmin"]),
+    () => remove(r, goes, "c"),
+    () => remove(r, goes, stays),
+  ])
+    assert.deepEqual(reasons([await change()]), [refused]);
+  assert.equal(await r.deliverQueued(), 1);
+
+  // The sole admin promotes someone, who puts them out before their own
+  // role is written: the list has them, so they may, and the group is theirs.
+  await ok(add(r, stays, "c", ["GroupAdmin"]));
+  await ok(remove(r, "c", stays));
+  assert.deepEqual(reasons([await add(r, stays, "d", ["GroupMember"])]), [refused]);
+  assert.equal(await r.deliverQueued(reversed), 2);
+  await settled(r);
+  assert.deepEqual(await listed(r), [person("c").root]);
+  assert.deepEqual(await holding(r), [person("c").root]);
+  assert.deepEqual(await rolesOf(r, stays), []);
+  assert.deepEqual(await rolesOf(r, "d"), []);
+  await ok(add(r, "c", "d", ["GroupMember"]));
+});
+
+// An addition that promotes no one is not numbered, so it does not compete
+// with the removal of the admin who sent it.
+test(
+  "an admin is put out between the read and the write of their own addition of a member: nobody is added",
+  { todo: "group.add-principals does not number an addition that promotes no one, so it is written after its sender is put out" },
+  async () => {
+    const r = await probe();
+    const principals = r.store("core.principal");
+    // Once, after the addition has read the group's list.
+    principals.before.aggregate = async () => {
+      delete principals.before.aggregate;
+      await ok(remove(r, "b", "a"));
+    };
+    const reply = await add(r, "a", "d", ["GroupMember"]);
+    await r.deliverQueued();
+    await settled(r);
+
+    assert.deepEqual(await listed(r), [person("b").root]);
+    assert.deepEqual([reply.statusCode, await rolesOf(r, "d")], [403, []]);
   }
 );

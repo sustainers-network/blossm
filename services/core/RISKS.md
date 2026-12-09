@@ -164,24 +164,28 @@ it is closed.
   username are counted together on one root, and nothing reads that count
   or alerts on it yet. What bounds a spread-out guess is the password's
   length and a rate limit at the edge. Tries with no caller named share
-  one count of five per username. That count of everyone's tries holds
-  right passwords too: nothing is taken back from it.
-- **Right passwords at one moment can be refused as too many.** A try is
-  counted before its password is compared and taken back once it is found
-  right. More than five sign-ins to one username from one caller at the
-  same moment, all with the right password, are answered `requests` beyond
-  the five being compared, and sign in when sent again. One address shared
-  by many people who sign in to one account at once would meet it.
-- **A right password can stay counted as a try.** Two sessions that send
-  one username's right password from one caller at one moment are enough:
-  `tools/test/stress_invariants.test.mjs` keeps that as a todo. It is taken back once,
-  at the number after its own. When another try from the same caller for
-  the same username took that number at that moment, when the store does
-  not answer, or when the request dies between the comparison and the
-  write, it stays counted for its 15 minutes and the sign-in goes on. So
-  someone signing in at the moment tries are made from their own address
-  can still be refused after fewer than five wrong ones. It errs towards
+  one count of five per username. The count of everyone's tries is only
+  watched: it limits nobody, and it holds right passwords too, since
+  nothing is taken back from it.
+- **A password whose comparison never finishes holds its place for 15
+  minutes.** A password holds a place on its caller's count while it is
+  compared, and held and counted places together are never more than
+  five, so that no sixth wrong password is ever compared. When the
+  instance comparing one is lost, or its place can be neither counted nor
+  given back, the place stays held until the time it was held is 15
+  minutes past: giving it up sooner could let a comparison still running
+  finish as a sixth wrong one. Five such leave that caller refused for
+  that username until then, right password or not. It errs towards
   refusing, never towards more guesses.
+  `tools/test/stress_invariants.test.mjs` runs it.
+- **A password can wait up to about 10 seconds for a place.** While five
+  from one caller for one username are being compared, the next reads the
+  count every quarter of a second, 40 times, holding its request and
+  `session.save`'s, and is then refused uncompared with `requests`. A
+  comparison takes about a tenth of a second, so only places that are
+  stuck, see above, are waited out. Someone who holds five open that way
+  from one address makes later requests from that address for that
+  username each hold an instance's slot for those seconds.
 - **Someone with the password and not the second proof is made five
   second challenges per caller per account in 15 minutes.** A right
   password is no longer counted as a try, so this is what bounds them:
@@ -191,12 +195,15 @@ it is closed.
   at a code, from one address. It does not bound them for the account
   across addresses: each address gets its own five, and a mailed code is
   further held by `challenge.issue`'s limits. Calls with no caller named
-  share one count for the account. Two calls for one proof at one moment
-  may both be counted while one challenge is made, and the other's count
-  stays for its 15 minutes. So does the count of a challenge that is never
-  answered right, of one whose taking back failed (it is not numbered, and
-  tried once), and it is taken back for an app's code found right even
-  when that answer then ends as `factor-replayed`.
+  share one count for the account. Calls for one proof, at one moment or
+  one after another, are counted once, under the challenge's own root. A
+  challenge that could not be made after it was counted stays counted,
+  and the same proof asked for again makes it without counting more. The
+  count of a challenge that is never answered right stays for its 15
+  minutes. A right answer is written only once its count is taken back:
+  when that fails the request fails, and the same answer sent again takes
+  it back. It is taken back for an app's code found right even when that
+  answer then ends as `factor-replayed`.
 - **That an unknown username is refused like a wrong password is read from
   the code, not measured.** Each does one read of the account and one
   bcrypt comparison of the same cost, the unknown one against a fixed hash.
@@ -654,6 +661,27 @@ it is closed.
   weighs the role, and demoting or removing them is refused with that 409
   each time. Promoting them again writes the role. Found by
   `tools/test/stress_invariants.test.mjs`, where it is kept as a todo.
+- **A change sent twice can give back a role that a later change took
+  away.** A promotion or an addition sent again before its role is written
+  queues the role a second time, unless both carry the same idempotency
+  value. When one is delivered, the person is then put out or demoted and
+  that is delivered, and the second role lands last, they hold
+  `GroupAdmin` or `GroupMember` in a group whose list no longer has them.
+  With `GroupAdmin` a gateway lets them create and revoke the keys of the
+  group's node and verify it, though the group's own commands and
+  `scene.delete` refuse them by the list. With `GroupMember` they read the
+  group's views and its members. An admin who puts them out again takes
+  the role: nothing is beyond reach. It needs the queue to deliver the two
+  roles far apart, which nobody outside chooses. Kept as todos in
+  `tools/test/stress_invariants.test.mjs`.
+- **Someone put out while their addition is on its way joins all the
+  same.** The removal finds nobody to remove and is answered 204, and the
+  queued role is written afterwards. Putting them out again once it is
+  written removes them.
+- **An admin put out while their own addition of a member is being read
+  still adds that member.** An addition that promotes no one is not
+  numbered, so it does not lose to the removal. It is the one request that
+  was on its way: the next is refused.
 - **Three writers change the list without the group's numbering:** creating a
   scene, a session merging into an account, and revoking a key. On a merge
   the account's principal gets the roles first and the session principal's

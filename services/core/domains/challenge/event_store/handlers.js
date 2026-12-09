@@ -3,34 +3,80 @@
 // the password command's limit.
 const KEPT_REQUESTS = 20;
 
+// A count's requests, each time beside the id of its request, in the same
+// place of the two lists.
+const held = (state) => ({
+  requests: state.requests || [],
+  requestIds: state.requestIds || [],
+  reservations: state.reservations || [],
+});
+
+// A request added to a count's counted ones, unless its id is there already.
+const counted = (state, { requested, requestId }) => {
+  const { requests, requestIds } = held(state);
+  if (requestIds.includes(requestId)) return state;
+  return {
+    ...state,
+    requests: [...requests, requested].slice(-KEPT_REQUESTS),
+    requestIds: [...requestIds, requestId].slice(-KEPT_REQUESTS),
+  };
+};
+
 export default {
   // A count of challenge requests, of passwords tried or of second proofs
   // asked for. Its aggregate is keyed by the email, the identity a recovery
   // was asked for or the username's account, alone or with the caller's
-  // address, not by a challenge. Each time is kept beside the id of its
+  // name, not by a challenge. Each time is kept beside the id of its
   // request, in the same place of the two lists, so that one request can be
-  // taken back.
-  request: (state, payload) => {
+  // taken back. A request whose id is counted already is counted no second
+  // time.
+  request: counted,
+  // A password about to be compared, held apart from the counted requests
+  // until it is found wrong (`commit-request`) or right (`release-request`).
+  // `challenge.requests` writes all three, and only for a count it owns. An
+  // id held or counted already is held no second time.
+  "reserve-request": (state, { requested, requestId }) => {
+    const { requestIds, reservations } = held(state);
+    if (
+      requestIds.includes(requestId) ||
+      reservations.some((one) => one.requestId == requestId)
+    )
+      return state;
     return {
       ...state,
-      requests: [...(state.requests || []), payload.requested].slice(
-        -KEPT_REQUESTS
-      ),
-      requestIds: [...(state.requestIds || []), payload.requestId].slice(
+      reservations: [...reservations, { requested, requestId }].slice(
         -KEPT_REQUESTS
       ),
     };
   },
-  // One counted request taken back, by its id: a password that was then
-  // found right, or a second proof that was then answered right. Every other
-  // request stays counted, and an id the count does not hold takes nothing
-  // back.
-  "release-request": (state, payload) => {
-    const kept = (_, index) => state.requestIds[index] != payload.requestId;
+  // A held request found wrong: it is counted, at the time it was held. An
+  // id that is not held changes nothing.
+  "commit-request": (state, { requestId }) => {
+    const { reservations } = held(state);
+    const mine = reservations.find((one) => one.requestId == requestId);
+    if (!mine) return state;
+    return counted(
+      {
+        ...state,
+        reservations: reservations.filter((one) => one != mine),
+      },
+      mine
+    );
+  },
+  // One request taken back, by its id, held or counted: a password that was
+  // then found right, or a second proof that was then answered right. Every
+  // other request stays as it was, and an id the count does not hold takes
+  // nothing back.
+  "release-request": (state, { requestId }) => {
+    const { requests, requestIds, reservations } = held(state);
+    const kept = (_, index) => requestIds[index] != requestId;
     return {
       ...state,
-      requests: state.requests.filter(kept),
-      requestIds: state.requestIds.filter(kept),
+      requests: requests.filter(kept),
+      requestIds: requestIds.filter(kept),
+      ...(state.reservations && {
+        reservations: reservations.filter((one) => one.requestId != requestId),
+      }),
     };
   },
   issue: (state, payload) => {
