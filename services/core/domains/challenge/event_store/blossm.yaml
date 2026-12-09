@@ -130,6 +130,23 @@ schema:
   expires: Date
   events:
     - Object
+  # The groups a sign-in moves the session principal's place in to the
+  # account's principal, once it is proved: the group, who gives the place
+  # up and who takes it. Carried beside `events` and seen to after them, by
+  # `group.change-principals`.
+  groupTransfers:
+    - group:
+        root: String
+        service: String
+        network: String
+      from:
+        root: String
+        service: String
+        network: String
+      to:
+        root: String
+        service: String
+        network: String
   claims:
     exp: Date
     iss: String

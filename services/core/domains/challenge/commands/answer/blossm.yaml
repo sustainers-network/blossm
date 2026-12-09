@@ -113,10 +113,21 @@ testing:
     - domain: principal
       procedure: event-store
       service: core
-    # A session principal that runs a group hands its place on the group's
-    # list of admins to the account's principal.
+    # The group store. A sign-in that moves a place in a group has the
+    # command that owns who is in a group write it there: no step here does.
     - domain: group
       procedure: event-store
+      service: core
+    # The real command that owns who is in a group, called to move the
+    # session principal's place in each group to the account's principal.
+    - name: change-principals
+      domain: group
+      procedure: command
+      service: core
+    # The real command that one calls to write each principal its roles.
+    - name: apply-principal
+      domain: group
+      procedure: command
       service: core
     # The real command that makes the challenge for a second proof, called
     # once an answer whose account asks for one is stored as ended.
@@ -439,6 +450,101 @@ testing:
           network: some.network
         session:
           root: some-pushed-session-root
+          service: some-service
+          network: some.network
+      code: 204
+    # The same for an answer that carries a group to move a place in: 204
+    # once the move, the session's upgrade and `complete` are stored.
+    - pre:
+        # The session the answer came from.
+        - domain: session
+          service: core
+          root: some-moving-session-root
+          action: start
+          payload:
+            device:
+              os: some-os
+        # A group the session's principal runs.
+        - domain: group
+          service: core
+          root: some-moving-group-root
+          action: set-admins
+          payload:
+            admins:
+              - some-moving-principal-root
+        # The network it lets in.
+        - domain: group
+          service: core
+          root: some-moving-group-root
+          action: add-networks
+          payload:
+            networks:
+              - some.network
+        # The group's record of what that principal holds in it, on the root
+        # worked out from the group and that principal.
+        - domain: group
+          service: core
+          root: c4d1d9e3-7246-4534-9780-5892e6d20672
+          action: set-principal-roles
+          payload:
+            group:
+              root: some-moving-group-root
+              service: core
+              network: local.network
+            principal:
+              root: some-moving-principal-root
+              service: core
+              network: local.network
+            roles:
+              - GroupMember
+              - GroupAdmin
+            revision: 0
+        # That record is written to the principal.
+        - domain: group
+          service: core
+          root: c4d1d9e3-7246-4534-9780-5892e6d20672
+          action: complete-principal-roles
+          payload:
+            source: some-event-hash
+            revision: 0
+      event:
+        action: answer
+        domain: challenge
+        service: core
+      root: some-moving-root
+      payload:
+        answered: "2020-01-03T00:02:13.000Z"
+        answerNumber: 0
+        groupTransfers:
+          # Its place in the group it runs, for the account's principal.
+          - group:
+              root: some-moving-group-root
+              service: core
+              network: local.network
+            from:
+              root: some-moving-principal-root
+              service: core
+              network: local.network
+            to:
+              root: some-moved-principal-root
+              service: core
+              network: local.network
+        upgrade:
+          principal:
+            root: some-moved-principal-root
+            service: core
+            network: local.network
+        claims:
+          iss: some-iss
+          aud: some-aud
+          exp: 9999-12-31T00:00:00.000Z
+      context:
+        challenge:
+          root: some-moving-root
+          service: some-service
+          network: some.network
+        session:
+          root: some-moving-session-root
           service: some-service
           network: some.network
       code: 204

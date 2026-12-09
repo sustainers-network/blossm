@@ -1301,8 +1301,41 @@ const visitorWithScene = async (r) => {
     body: { context: visitor },
   } = await registerScene(r);
   await r.settled();
+  // And a role over something that is no group, which a merge hands over by
+  // events of its own, numbered from the visitor's principal as it is read.
+  await r.store("core.principal").seed([
+    {
+      root: visitor.principal.root,
+      action: "add-roles",
+      payload: {
+        roles: [
+          {
+            id: "SomeOwnRole",
+            subject: { root: "some-thing-root", domain: "thing", service: "core", network },
+          },
+        ],
+      },
+    },
+  ]);
   return visitor;
 };
+// Who the scene's group lists as admins.
+const adminsOf = async (r) => {
+  const [{ payload }] = r.store("core.scene").events();
+  return (await r.store("core.group").aggregate(payload.group.root)).state.admins;
+};
+// No role in a group is added to a principal or removed from one by an
+// event of its own: each is written whole, by the group.
+const noGroupRoleDeltas = (r) =>
+  assert.deepEqual(
+    r
+      .store("core.principal")
+      .events()
+      .filter(({ headers }) => ["add-roles", "remove-roles"].includes(headers.action))
+      .flatMap(({ payload }) => payload.roles)
+      .filter(({ subject }) => subject.domain == "group"),
+    []
+  );
 const saveWithPassword = (r, from) =>
   r.request("save.session.core", {
     payload: { username: "some-username", password: "some-password" },
@@ -1332,14 +1365,21 @@ test("session.save with a password, from a session that registered a scene: the 
     notices.map(() => 204)
   );
   assert.deepEqual(await rolesOf(r, visitor.principal.root), []);
-  assert.deepEqual(await rolesOf(r, principal.root), ["AccountAdmin", ...held]);
-  // The scene's group lists the account's principal where the visitor's was.
-  assert.deepEqual(actions(r, "core.group").slice(-1), ["replace-admins"]);
-  assert.deepEqual(proofActions(r), ["authenticate", "complete"]);
   assert.deepEqual(
-    actions(r, "core.principal").slice(-2),
-    ["add-roles", "remove-roles"]
+    (await rolesOf(r, principal.root)).sort(),
+    ["AccountAdmin", ...held].sort()
   );
+  // The scene's group lists the account's principal where the visitor's was.
+  assert.deepEqual(await adminsOf(r), [principal.root]);
+  assert.deepEqual(proofActions(r), ["authenticate", "complete"]);
+  // The role over what is no group is handed over by the merge's two
+  // events, and the place in the group is moved by the group: its record of
+  // each principal, written to each.
+  assert.deepEqual(
+    actions(r, "core.principal").slice(-4).sort(),
+    ["add-roles", "remove-roles", "set-group-roles", "set-group-roles"]
+  );
+  noGroupRoleDeltas(r);
   assert.deepEqual(actions(r, "core.session"), [
     "start",
     "start",
@@ -1376,6 +1416,8 @@ test("session.save with a password, when the session's principal changes after t
   );
   assert.deepEqual(await rolesOf(r, principal.root), ["AccountAdmin"]);
   assert.equal((await rolesOf(r, visitor.principal.root)).includes("SomeLaterRole"), true);
+  // The visitor's place in the group is not moved either.
+  assert.deepEqual(await adminsOf(r), [visitor.principal.root]);
   assert.deepEqual(actions(r, "core.session"), ["start", "start", "upgrade"]);
 
   const reply = await saveWithPassword(r, visitor);
@@ -1385,6 +1427,8 @@ test("session.save with a password, when the session's principal changes after t
   assert.deepEqual(reply.body.context, signedIn);
   assert.deepEqual(await rolesOf(r, visitor.principal.root), []);
   assert.equal((await rolesOf(r, principal.root)).includes("SomeLaterRole"), true);
+  assert.deepEqual(await adminsOf(r), [principal.root]);
+  noGroupRoleDeltas(r);
   assert.deepEqual(proofActions(r), [
     "authenticate",
     "complete",
@@ -1438,6 +1482,107 @@ test("session.save with a password after a stale merge, sent twice so that the s
     proofActions(r).filter((action) => action == "authenticate").length,
     2
   );
+});
+
+// A mailed code's challenge carries the groups to move as a password's proof
+// does, and its answer moves them the same way.
+test("challenge.answer for a session that registered a scene: the request and the notice move its place in the scene's group to the account's principal once", async () => {
+  const r = await start();
+  const {
+    body: { context: visitor },
+  } = await registerScene(r);
+  await r.settled();
+  const [{ payload: scene }] = r.store("core.scene").events();
+  await r.store("core.challenge").seed([
+    {
+      root: challenge.root,
+      action: "issue",
+      payload: {
+        code: await hash("some-code"),
+        expires: new Date(Date.now() + 60000).toISOString(),
+        upgrade: { principal },
+        claims,
+        groupTransfers: [
+          { group: scene.group, from: visitor.principal, to: principal },
+        ],
+      },
+      context: visitor,
+    },
+  ]);
+  r.store("core.group").before.transaction = rendezvous(2);
+
+  const reply = await r.request("answer.challenge.core", {
+    payload: { code: "some-code" },
+    context: { ...visitor, challenge },
+    claims,
+  });
+  const notices = await r.settled();
+
+  assert.equal(reply.statusCode, 202);
+  assert.deepEqual(
+    statuses(notices),
+    notices.map(() => 204)
+  );
+  assert.deepEqual(await adminsOf(r), [principal.root]);
+  assert.deepEqual(await rolesOf(r, visitor.principal.root), []);
+  assert.deepEqual((await rolesOf(r, principal.root)).sort(), [
+    "GroupAdmin",
+    "GroupMember",
+  ]);
+  // The founding, then one move: the group's record of each principal and
+  // its list in one write, and each record written to its principal.
+  assert.deepEqual(actions(r, "core.group").slice(founded.length).sort(), [
+    "complete-principal-roles",
+    "complete-principal-roles",
+    "set-admins",
+    "set-principal-roles",
+    "set-principal-roles",
+  ]);
+  noGroupRoleDeltas(r);
+});
+
+test("key.create, then key.revoke twice: the key's place in the scene's group is written and taken away by the group, once each", async () => {
+  const r = await start();
+  await verifiedNode(r);
+  const created = await r.request("create.key.system", {
+    payload: { name: "some-name", roles: ["some-role"] },
+    context: inNode,
+    claims,
+  });
+  await r.settled();
+  const [{ payload: key }] = r.store("system.key").events();
+  const inGroup = async () =>
+    ((await r.store("core.principal").aggregate(key.principal.root)).state.roles || [])
+      .filter(({ subject }) => subject.root == inNode.group.root)
+      .map(({ id }) => id);
+  assert.deepEqual(await inGroup(), ["GroupMember"]);
+
+  const revoke = () =>
+    r.request("revoke.key.system", {
+      root: created.body.root,
+      context: inNode,
+      claims,
+    });
+  assert.equal((await revoke()).statusCode, 202);
+  await r.settled();
+  assert.deepEqual(await inGroup(), []);
+  const written = actions(r, "core.group");
+
+  // Revoked again, the key holds nothing in the group and nothing is written
+  // there.
+  assert.equal((await revoke()).statusCode, 202);
+  const notices = await r.settled();
+  assert.deepEqual(
+    statuses(notices),
+    notices.map(() => 204)
+  );
+  assert.deepEqual(actions(r, "core.group"), written);
+  assert.deepEqual(actions(r, "system.key"), ["create", "complete", "revoke"]);
+  assert.deepEqual(
+    actions(r, "core.principal").filter((action) => action == "set-group-roles").length,
+    2
+  );
+  noGroupRoleDeltas(r);
 });
 
 // Emails. A session is saved to one, an account is given one, and a password

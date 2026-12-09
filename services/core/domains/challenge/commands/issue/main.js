@@ -139,6 +139,7 @@ export default async ({
   // back when it is answered right: a root and an id, and nothing else.
   options: {
     events,
+    groupTransfers,
     upgrade,
     identity,
     purpose = "sign-in",
@@ -293,6 +294,7 @@ export default async ({
           issued: deps.stringDate(),
           expires: deps.moment().add(THREE_MINUTES, "s").toDate().toISOString(),
           ...(events && { events }),
+          ...(groupTransfers?.length && { groupTransfers }),
         },
         correctNumber: 0,
         root,

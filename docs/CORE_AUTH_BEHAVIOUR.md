@@ -204,12 +204,15 @@ the caller sees for such an error is unknown.
   core.account holds its HMAC: the account registered with it, or the claim
   `account.add-email` had written, which names the username account that
   is then read. For a known email: principal `add-roles` on the
-  account's principal when it lacks a role the session's principal holds, a
-  numbered principal `remove-roles` on the session's principal, and group
-  `replace-admins` for each group the session's principal administers. For a
-  username, from a session with a principal of its own that is no account's:
-  the same events as for a known email, worked out by the same function and
-  passed to `challenge.password`. The account is read on the root worked out
+  account's principal when it lacks a role the session's principal holds, and
+  a numbered principal `remove-roles` on the session's principal, both for
+  every role but those in a group. Beside them, as `groupTransfers`, each
+  group the session's principal holds a role in, with who gives the place
+  up and who takes it: no event, since `group.change-principals` owns who is
+  in a group and is asked to move the place once the challenge is answered.
+  For a username, from a session with a principal of its own that is no
+  account's: the same events and groups as for a known email, worked out by
+  the same function and passed to `challenge.password`. The account is read on the root worked out
   from the username, before the password is compared, and nothing is
   written. For an email that has an account, the
   challenge is also passed that account's reference (`options.account`).
@@ -413,7 +416,9 @@ the caller sees for such an error is unknown.
 - Caller: internal only, no gateway route. Called by `session.save`,
   `account.add-email`, `account.recover-password`,
   `account.enable-email-factor` and `challenge.issue-factor`, each of which
-  passes the events and the upgrade the challenge is to carry. It reads no
+  passes the events and the upgrade the challenge is to carry, and
+  `session.save` also the groups a place is to be moved in
+  (`groupTransfers`), kept on the challenge beside its events. It reads no
   account and works neither out.
 - Input: `email` (an email, lowercased), or none: a challenge with no
   email is counted, made, stored and answered as any other, and mailed to
@@ -593,7 +598,12 @@ the caller sees for such an error is unknown.
   often as it takes. `carried:<service>.<domain>`
   for each store the challenge carries events for (core.principal first on a
   merge, where the session principal's `remove-roles` is numbered, then
-  core.account and core.group), all of one store's events written together.
+  core.account), all of one store's events written together. Then
+  `group-move:<group root>` for each group in the challenge's
+  `groupTransfers`, a call to `group.change-principals` with
+  `operation: move`, which gives the account's principal what the session's
+  holds in that group then, its place on the list of admins too, and writes
+  both principals their roles. A second run finds nothing left to move.
   `session-upgrade`, a call to `session.upgrade`. Last `complete` on the
   challenge root, not numbered so that a pickup cannot take its place and
   kept once by its step, with `source` (the hash of
@@ -679,7 +689,8 @@ the caller sees for such an error is unknown.
   of either: one that could never be an account's is answered as a wrong
   one. Beside the payload `session.save` may pass `events`, the merge of
   the session's own principal into the account's, to write once the
-  password is found right. A gateway passes no such thing on.
+  password is found right, and `groupTransfers`, the groups that principal's
+  place in is then moved. A gateway passes no such thing on.
 - Preconditions: in this order. A place on the count of this username and
   the caller, from `challenge.requests`: fewer than 5 wrong passwords
   counted there in the last 15 minutes, or 409 with `reason: requests` and
@@ -749,9 +760,12 @@ the caller sees for such an error is unknown.
   `session-upgrade`, only `complete` with `outcome: next-factor`.
   Otherwise, as steps:
   `carried:<service>.<domain>` for each store the proof carries events for
-  (core.principal first, where the session principal's `remove-roles` is
-  numbered, then core.group), all of one store's events written together,
-  as `challenge.answer` writes a challenge's. `session-upgrade`, a call to
+  (core.principal, where the session principal's `remove-roles` is
+  numbered), all of one store's events written together, as
+  `challenge.answer` writes a challenge's. Then `group-move:<group root>`
+  for each group in the proof's `groupTransfers`, a call to
+  `group.change-principals` with `operation: move`, as `challenge.answer`
+  makes it. `session-upgrade`, a call to
   `session.upgrade`. Last `complete`
   on the proof's root, not numbered so that a pickup cannot take its place
   and kept once by its step, with `source` (the hash of the `authenticate`
@@ -787,7 +801,8 @@ the caller sees for such an error is unknown.
   and the notice of one proof write the same steps.
   A merge whose numbered event is refused, because the session's principal
   changed after `session.save` worked it out, writes nothing but `complete`
-  with `outcome: stale-merge`, and the session is left as it was. The proof
+  with `outcome: stale-merge`, and the session is left as it was, its place
+  in every group too. The proof
   written after it is numbered straight after its own pickup, so it is
   written only if nothing else was since the stale one was read, and a
   request that reads the new proof before it is finished carries on from
@@ -913,7 +928,8 @@ the caller sees for such an error is unknown.
   mailed. It has
   `challenge.issue` write the second challenge on a root worked out from the session's root, the proof's
   root, the number of the proof's event and the method (SHA-256, shaped
-  as a uuid), with the proof's upgrade, events and claims and with
+  as a uuid), with the proof's upgrade, events, `groupTransfers` and claims
+  and with
   `method`. For `method: email` the account's address is decrypted with
   the `email/address` key and handed to `challenge.issue`, which counts
   and mails as for a sign-in. For `method: password` nothing is counted
@@ -958,7 +974,8 @@ the caller sees for such an error is unknown.
   identity a caller of `challenge.issue` named, alone or with
   the caller's name, or the proof that a session's password was found
   right (worked out from the session's root, holding when, `method`, its
-  number, the upgrade and the events it carries, never a username or password), or the
+  number, the upgrade, the events and the `groupTransfers` it carries, never a
+  username or password), or the
   second challenge of a sign-in (worked out from the session's root, the
   first proof's root, the number of its event and the method), or a count of
   passwords tried at a username, by one caller or by everyone (worked

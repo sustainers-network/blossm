@@ -76,7 +76,7 @@ const complete = async ({
   commandFn,
   logEventsFn,
 }) => {
-  const { events = [], upgrade, required } = source.payload;
+  const { events = [], groupTransfers = [], upgrade, required } = source.payload;
 
   const done = (outcome, given) => ({
     events: [
@@ -121,6 +121,20 @@ const complete = async ({
     }
   }
 
+  // The session principal's place in each group it was in is moved to the
+  // account's principal, by the command that owns who is in a group: one
+  // step for each group. It moves what is held in the group now, so a place
+  // lost since the merge was worked out is not handed on, and a second run
+  // finds nothing left to move.
+  for (const { group, from, to } of groupTransfers)
+    await commandFn({
+      domain: "group",
+      name: "change-principals",
+      root: group.root,
+      options: { operation: "move", from, to },
+      step: `group-move:${group.root}`,
+    });
+
   // Writes the account and its principal to the session. It signs nothing.
   try {
     await commandFn({
@@ -149,7 +163,7 @@ export default async ({
   // `events` are any events to write once the password is found right and
   // before the session is given the account: `session.save` works them out,
   // to hand the roles of the session's own principal to the account's.
-  options: { events } = {},
+  options: { events, groupTransfers } = {},
   aggregateFn,
   commandFn,
   logEventsFn,
@@ -196,6 +210,7 @@ export default async ({
       context,
       claims,
       events,
+      groupTransfers,
       payload,
       aggregateFn,
       commandFn,
@@ -225,6 +240,7 @@ const attempt = async ({
   context,
   claims,
   events,
+  groupTransfers,
   payload,
   aggregateFn,
   commandFn,
@@ -332,6 +348,7 @@ const attempt = async ({
           ? { required: { method: "app" }, factorAccount: account.state.account }
           : { required: { method: "email" } })),
       ...(events?.length && { events }),
+      ...(groupTransfers?.length && { groupTransfers }),
       ...(claims && { claims }),
     },
   });

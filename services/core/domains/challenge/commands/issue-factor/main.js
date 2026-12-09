@@ -55,6 +55,7 @@ export default async ({
     factorAccount,
     upgrade,
     events,
+    groupTransfers,
     claims,
     answerNumber,
     authenticationNumber,
@@ -159,6 +160,7 @@ export default async ({
           ...(flow && { flow }),
           ...(upgrade && { upgrade }),
           ...(events?.length && { events }),
+          ...(groupTransfers?.length && { groupTransfers }),
         },
       });
 

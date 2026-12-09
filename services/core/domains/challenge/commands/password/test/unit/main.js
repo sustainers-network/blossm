@@ -15,7 +15,7 @@ import deps from "../../deps.js";
 const merge = (state, payload) => ({ ...state, ...payload });
 const handlers = {
   // eslint-disable-next-line no-unused-vars
-  authenticate: ({ source, outcome, session, principal, account, events, required, factorAccount, ...state }, payload) => ({
+  authenticate: ({ source, outcome, session, principal, account, events, groupTransfers, required, factorAccount, ...state }, payload) => ({
     ...state,
     ...payload,
   }),
@@ -71,6 +71,7 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
   const stores = new Map();
   const kept = new Map();
   const upgrades = new Map();
+  const moves = new Map();
   const order = [];
   const signed = [];
   const finished = [];
@@ -221,6 +222,21 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
         finish();
         return {};
       }
+      // The command that owns who is in a group, asked to move a place. It
+      // finds a place that is moved and writes nothing, so a second send
+      // changes nothing.
+      if (command.name == "change-principals") {
+        if (fail.step == command.step) throw fail.error;
+        if (!moves.has(set.idempotency)) {
+          moves.set(set.idempotency, {
+            domain: command.domain,
+            root: command.root,
+            options: command.options,
+          });
+          order.push(command.step);
+        }
+        return { statusCode: 202 };
+      }
       assert.equal(command.domain, "session");
       if (command.name == "upgrade") {
         if (fail.step == "session-upgrade") throw fail.error;
@@ -264,7 +280,10 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
       ),
   };
   const runEvent = run(options);
-  const request = async (sent = payload, { callerHmac, from = context, events } = {}) => {
+  const request = async (
+    sent = payload,
+    { callerHmac, from = context, events, groupTransfers } = {}
+  ) => {
     const reply = {};
     const res = {
       set: () => res,
@@ -286,7 +305,9 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
           context: from,
           claims,
           // What `session.save` passes beside the payload.
-          ...(events && { options: { events } }),
+          ...(events && {
+            options: { events, ...(groupTransfers && { groupTransfers }) },
+          }),
           headers: {},
           // The caller's address, as a gateway passes it on.
           ...(callerHmac && { tx: { callerHmac } }),
@@ -325,6 +346,7 @@ const fixture = ({ registered = "finished", push, factor } = {}) => {
     events,
     kept,
     upgrades,
+    moves,
     of,
     proof: () => of("authenticate")[0],
     counts,
@@ -947,14 +969,16 @@ describe("Password sign-in through the command runtime", () => {
     // What `session.save` works out: the account's principal takes the
     // roles, the session's gives them up at the number it had, and takes the
     // account principal's place in a group.
-    const merge = (number = 3) => [
+    // The session principal's place in a group, to be moved to the
+    // account's principal once the merge's events are written.
+    const groupTransfers = [
       {
-        domain: "group",
-        service: "core",
-        action: "replace-admins",
-        root: "some-group",
-        payload: { admins: [old, principal.root] },
+        group: { root: "some-group", service: "core", network: "some.network" },
+        from: { root: old, service: "core", network: "some.network" },
+        to: principal,
       },
+    ];
+    const merge = (number = 3) => [
       {
         domain: "principal",
         service: "core",
@@ -971,7 +995,7 @@ describe("Password sign-in through the command runtime", () => {
         payload: { roles },
       },
     ];
-    const carried = ["carried:core.principal", "carried:core.group"];
+    const carried = ["carried:core.principal", "group-move:some-group"];
     // The session's own principal, with as many events as `number` says.
     const withPrincipal = (f, number = 3) =>
       f.events("core.principal").push(
@@ -985,7 +1009,7 @@ describe("Password sign-in through the command runtime", () => {
       const f = fixture();
       withPrincipal(f);
 
-      const reply = await f.request(payload, { events: merge() });
+      const reply = await f.request(payload, { events: merge(), groupTransfers });
 
       assert.equal(reply.status, 202);
       assert.deepEqual(f.order, [
@@ -996,6 +1020,19 @@ describe("Password sign-in through the command runtime", () => {
         "answered",
       ]);
       assert.deepEqual(f.proof().payload.events, merge());
+      assert.deepEqual(f.proof().payload.groupTransfers, groupTransfers);
+      // One call to the owner for the group, after the merge's events.
+      assert.deepEqual([...f.moves.values()], [
+        {
+          domain: "group",
+          root: "some-group",
+          options: {
+            operation: "move",
+            from: groupTransfers[0].from,
+            to: principal,
+          },
+        },
+      ]);
       assert.deepEqual(
         f.events("core.principal").slice(3).map((e) => [e.headers.root, e.headers.action]),
         [
@@ -1003,9 +1040,9 @@ describe("Password sign-in through the command runtime", () => {
           [old, "remove-roles"],
         ]
       );
-      assert.equal(f.events("core.group").length, 1);
+      assert.equal(f.moves.size, 1);
       // The same again writes the merge no second time.
-      await f.request(payload, { events: merge() });
+      await f.request(payload, { events: merge(), groupTransfers });
       assert.equal(f.events("core.principal").length, 5);
     });
 
@@ -1013,11 +1050,11 @@ describe("Password sign-in through the command runtime", () => {
       const f = fixture({ push: true });
       withPrincipal(f);
 
-      await f.request(payload, { events: merge() });
+      await f.request(payload, { events: merge(), groupTransfers });
       await f.pushed();
 
       assert.equal(f.events("core.principal").length, 5);
-      assert.equal(f.events("core.group").length, 1);
+      assert.equal(f.moves.size, 1);
       assert.equal(f.upgrades.size, 1);
     });
 
@@ -1026,13 +1063,13 @@ describe("Password sign-in through the command runtime", () => {
       // The session's principal changed after the merge was worked out.
       withPrincipal(f, 4);
 
-      const error = await thrownBy(() => f.request(payload, { events: merge() }));
+      const error = await thrownBy(() => f.request(payload, { events: merge(), groupTransfers }));
 
       assert.equal(error.statusCode, 409);
       assert.deepEqual(error.toJSON().info, { reason: "stale-merge" });
       assert.deepEqual(f.order, ["authenticate", "complete"]);
       assert.equal(f.events("core.principal").length, 4);
-      assert.equal(f.events("core.group").length, 0);
+      assert.equal(f.moves.size, 0);
       assert.equal(f.upgrades.size, 0);
       assert.deepEqual(f.signed, []);
       const [complete] = f.kept.get(`${f.proof().hash} complete`);
@@ -1047,16 +1084,16 @@ describe("Password sign-in through the command runtime", () => {
     it("proves the password again after a stale merge, with the merge worked out anew, at the cost of a pickup", async () => {
       const f = fixture();
       withPrincipal(f, 4);
-      await thrownBy(() => f.request(payload, { events: merge() }));
+      await thrownBy(() => f.request(payload, { events: merge(), groupTransfers }));
 
       // A wrong password proves nothing again.
       const wrong = await thrownBy(() =>
-        f.request({ username, password: "wrong" }, { events: merge(4) })
+        f.request({ username, password: "wrong" }, { events: merge(4), groupTransfers })
       );
       assert.deepEqual(wrong.toJSON().info, { reason: "credentials" });
       assert.equal(f.of("authenticate").length, 1);
 
-      const reply = await f.request(payload, { events: merge(4) });
+      const reply = await f.request(payload, { events: merge(4), groupTransfers });
 
       assert.equal(reply.status, 202);
       const [, again] = f.of("authenticate");
@@ -1068,7 +1105,7 @@ describe("Password sign-in through the command runtime", () => {
       assert.deepEqual(f.signed.length, 1);
       // Asked once more, it is picked up from the second proof.
       const before = f.events("core.principal").length;
-      assert.equal((await f.request(payload, { events: merge(6) })).status, 202);
+      assert.equal((await f.request(payload, { events: merge(6), groupTransfers })).status, 202);
       assert.equal(f.of("authenticate").length, 2);
       assert.equal(f.events("core.principal").length, before);
     });
@@ -1076,10 +1113,10 @@ describe("Password sign-in through the command runtime", () => {
     it("does not take another store's refusal, or the principal's for another reason, for a stale merge", async () => {
       const f = fixture();
       withPrincipal(f);
-      f.fail.step = "carried:core.group";
+      f.fail.step = "group-move:some-group";
       f.fail.error = stale();
       assert.equal(
-        await thrownBy(() => f.request(payload, { events: merge() })),
+        await thrownBy(() => f.request(payload, { events: merge(), groupTransfers })),
         f.fail.error
       );
 
@@ -1088,7 +1125,7 @@ describe("Password sign-in through the command runtime", () => {
       g.fail.step = "carried:core.principal";
       g.fail.error = Object.assign(new Error("unavailable"), { statusCode: 503 });
       assert.equal(
-        await thrownBy(() => g.request(payload, { events: merge() })),
+        await thrownBy(() => g.request(payload, { events: merge(), groupTransfers })),
         g.fail.error
       );
       assert.equal(g.of("complete").length, 0);
@@ -1103,7 +1140,7 @@ describe("Password sign-in through the command runtime", () => {
         publicInfo: { reason: "session-has-account" },
       });
 
-      const error = await thrownBy(() => f.request(payload, { events: merge() }));
+      const error = await thrownBy(() => f.request(payload, { events: merge(), groupTransfers }));
 
       assert.deepEqual(error.toJSON().info, { reason: "session-has-account" });
       assert.deepEqual(f.order, ["authenticate", ...carried, "complete"]);

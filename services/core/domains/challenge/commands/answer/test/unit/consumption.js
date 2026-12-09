@@ -39,18 +39,25 @@ const claims = { iss: "some-iss", aud: "some-aud", exp: "2027-01-01T00:00:00.000
 
 // What a session saved to an existing account carries: the account's
 // principal takes the session principal's roles, the session principal gives
-// them up at the number it had when that was worked out, and the group and
-// the account each get an event.
+// them up at the number it had when that was worked out, and the account
+// gets an event. Its place in a group is not an event: it is named to be
+// moved, by the command that owns who is in a group.
 const carried = [
-  { domain: "group", service: "core", action: "replace-admins", root: "group-root", payload: { admins: ["session-principal", principal.root] } },
   { domain: "principal", service: "core", action: "add-roles", root: principal.root, payload: { roles: ["some-role"] } },
   { domain: "principal", service: "core", action: "remove-roles", root: "session-principal", correctNumber: 3, payload: { roles: ["some-role"] } },
   { domain: "account", service: "core", action: "note", root: account.root, payload: { noted: true } },
 ];
+const groupTransfers = [
+  {
+    group: { root: "group-root", service: "core", network: "some.network" },
+    from: { root: "session-principal", service: "core", network: "some.network" },
+    to: principal,
+  },
+];
 const steps = [
   "carried:core.principal",
   "carried:core.account",
-  "carried:core.group",
+  "group-move:group-root",
   "session-upgrade",
   "complete",
 ];
@@ -73,6 +80,7 @@ const fixture = ({ issue = {}, sessionPrincipalEvents = 3, push } = {}) => {
   const stores = new Map();
   const kept = new Map();
   const upgrades = new Map();
+  const moves = new Map();
   const order = [];
   const signed = [];
   const fail = {};
@@ -108,6 +116,9 @@ const fixture = ({ issue = {}, sessionPrincipalEvents = 3, push } = {}) => {
           code: "hashed-code",
           expires,
           events: carried,
+          // The place in a group goes with the merge, and with no other
+          // events a challenge is issued with.
+          ...(!issue.events && { groupTransfers }),
           upgrade: { account, principal },
           claims,
           ...issue,
@@ -169,6 +180,21 @@ const fixture = ({ issue = {}, sessionPrincipalEvents = 3, push } = {}) => {
           order.push("session-upgrade");
         }
         return { body: { context: { ...set.context, ...command.payload } } };
+      }
+      // The command that owns who is in a group, asked to move a place. It
+      // finds a place that is moved and writes nothing, so a second send
+      // changes nothing.
+      if (command.name == "change-principals") {
+        if (fail.step == command.step) throw fail.error;
+        if (!moves.has(set.idempotency)) {
+          moves.set(set.idempotency, {
+            domain: command.domain,
+            root: command.root,
+            options: command.options,
+          });
+          order.push(command.step);
+        }
+        return { statusCode: 202 };
       }
       assert.equal(command.name, "access");
       if (fail.step == "access") throw fail.error;
@@ -235,6 +261,7 @@ const fixture = ({ issue = {}, sessionPrincipalEvents = 3, push } = {}) => {
     events,
     kept,
     upgrades,
+    moves,
     answer,
     counts,
     stored,
@@ -284,6 +311,7 @@ describe("Challenge consumption through the command runtime", () => {
       answered: new Date(now).toISOString(),
       answerNumber: 1,
       events: carried,
+      groupTransfers,
       upgrade: { account, principal },
       claims,
     });
@@ -621,7 +649,7 @@ describe("Challenge consumption through the command runtime", () => {
       });
       assert.equal(f.events("core.principal").length, 4);
       assert.equal(f.events("core.account").length, 0);
-      assert.equal(f.events("core.group").length, 0);
+      assert.equal(f.moves.size, 0);
       assert.equal(f.upgrades.size, 0);
       assert.deepEqual(f.signed, []);
     });

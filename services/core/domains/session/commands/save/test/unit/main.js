@@ -133,6 +133,20 @@ const sessionPrincipalAggregate = {
   }
 };
 
+// The roles a merge hands over by events of its own: all but those in a
+// group, whose place is moved by the command that owns who is in a group.
+const outside = (roles) => roles.filter((role) => role.subject.domain != "group");
+const transfer = (groupRoot, from, to) => ({
+  group: { root: groupRoot, service, network },
+  from,
+  to,
+});
+const sessionPrincipal = {
+  root: contextPrincipalRoot,
+  service: contextPrincipalService,
+  network: contextPrincipalNetwork,
+};
+
 process.env.SERVICE = service;
 process.env.NETWORK = network;
 process.env.GCP_REGION = region;
@@ -234,13 +248,13 @@ describe("Command handler unit tests", () => {
           principal: account.state.principal,
         },
         events: [
-          // Every role, group roles among them: holding one is being in the group.
+          // Every role but those in a group.
           {
             action: "add-roles",
             domain: "principal",
             service,
             root: principalRoot,
-            payload: { roles: sessionPrincipalAggregate.state.roles },
+            payload: { roles: outside(sessionPrincipalAggregate.state.roles) },
           },
           {
             action: "remove-roles",
@@ -249,8 +263,17 @@ describe("Command handler unit tests", () => {
             root: contextPrincipalRoot,
             // Numbered from the principal as it was when saved.
             correctNumber: 5,
-            payload: { roles: sessionPrincipalAggregate.state.roles },
+            payload: { roles: outside(sessionPrincipalAggregate.state.roles) },
           },
+        ],
+        // Holding a role in a group is being in it: the place is moved, by
+        // the command that owns who is in a group, once the code is answered.
+        groupTransfers: [
+          transfer(
+            sessionPrincipalGroupRoot,
+            sessionPrincipal,
+            account.state.principal
+          ),
         ],
       },
     });
@@ -427,8 +450,19 @@ describe("Command handler unit tests", () => {
             service,
             root: principalRoot,
             correctNumber: 5,
-            payload: { roles: principalAggregate.state.roles },
+            payload: { roles: outside(principalAggregate.state.roles) },
           },
+        ],
+        groupTransfers: [
+          transfer(
+            principalGroupRoot,
+            {
+              root: principalRoot,
+              service: principalService,
+              network: principalNetwork,
+            },
+            account.state.principal
+          ),
         ],
       },
     });
@@ -490,7 +524,7 @@ describe("Command handler unit tests", () => {
       payload: { roles: [sameIdRole] },
     });
   });
-  it("should carry a group role over to the account's principal with principal events alone", async () => {
+  it("should carry no event for a group role, and name its group to be moved", async () => {
     replace(deps, "secret", fake.returns(hmacSecret));
     replace(deps, "hmacCreate", fake.returns(hmacEmail));
 
@@ -525,16 +559,13 @@ describe("Command handler unit tests", () => {
       queryAggregatesFn: queryAggregatesFnFake,
     });
 
-    const { events } = commandFnFake.lastCall.args[0].options;
-    expect(events.map((e) => `${e.domain}:${e.action}:${e.root}`)).to.deep.equal([
-      `principal:add-roles:${principalRoot}`,
-      `principal:remove-roles:${contextPrincipalRoot}`,
-    ]);
-    expect(events[0].payload.roles.map((role) => role.id)).to.deep.equal([
-      "some-new-group-role-id",
+    const { events, groupTransfers } = commandFnFake.lastCall.args[0].options;
+    expect(events).to.deep.equal([]);
+    expect(groupTransfers).to.deep.equal([
+      transfer(principalGroupRoot, sessionPrincipal, account.state.principal),
     ]);
   });
-  it("should put the account's principal in the session principal's place on the admin list of a group it runs", async () => {
+  it("should name a group once however many roles are held in it, and write nothing to its list of admins", async () => {
     replace(deps, "secret", fake.returns(hmacSecret));
     replace(deps, "hmacCreate", fake.returns(hmacEmail));
 
@@ -566,18 +597,11 @@ describe("Command handler unit tests", () => {
       queryAggregatesFn: stub().returns([account]),
     });
 
-    expect(commandFnFake.lastCall.args[0].options.events.slice(2)).to.deep.equal(
-      [
-        {
-          domain: "group",
-          service,
-          network,
-          action: "replace-admins",
-          root: principalGroupRoot,
-          payload: { admins: [contextPrincipalRoot, principalRoot] },
-        },
-      ]
-    );
+    const { events, groupTransfers } = commandFnFake.lastCall.args[0].options;
+    expect(events).to.deep.equal([]);
+    expect(groupTransfers).to.deep.equal([
+      transfer(principalGroupRoot, sessionPrincipal, account.state.principal),
+    ]);
   });
   it("should return successfully if account not found with no principal in the context", async () => {
     const queryAggregatesFnFake = fake.returns([]);
@@ -1175,14 +1199,15 @@ describe("Command handler unit tests", () => {
             .returns(principalAggregate),
           queryAggregatesFn: fake.returns([registered]),
         });
-        const { events } = byEmail.firstCall.args[0].options;
+        const { events, groupTransfers } = byEmail.firstCall.args[0].options;
 
         assert.equal(events.length, 2);
+        assert.equal(groupTransfers.length, 1);
         assert.deepEqual(command, {
           name: "password",
           domain: "challenge",
           payload: { username, password: "some-password" },
-          options: { events },
+          options: { events, groupTransfers },
         });
         // The account is read on the root worked out from the username.
         assert.deepEqual(aggregateFn.firstCall.args, [

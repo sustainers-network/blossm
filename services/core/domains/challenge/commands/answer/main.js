@@ -212,7 +212,13 @@ const complete = async ({
   commandFn,
   logEventsFn,
 }) => {
-  const { events = [], upgrade, required, factor } = source.payload;
+  const {
+    events = [],
+    groupTransfers = [],
+    upgrade,
+    required,
+    factor,
+  } = source.payload;
 
   const done = (outcome, given) => ({
     events: [
@@ -287,6 +293,20 @@ const complete = async ({
       if (outcome) return done(outcome);
     }
   }
+
+  // The session principal's place in each group it was in is moved to the
+  // account's principal, by the command that owns who is in a group: one
+  // step for each group. It moves what is held in the group now, so a place
+  // lost since the merge was worked out is not handed on, and a second run
+  // finds nothing left to move.
+  for (const { group, from, to } of groupTransfers)
+    await commandFn({
+      domain: "group",
+      name: "change-principals",
+      root: group.root,
+      options: { operation: "move", from, to },
+      step: `group-move:${group.root}`,
+    });
 
   // Writes the session's new principal and account. It signs nothing.
   if (upgrade)
@@ -545,6 +565,9 @@ export default async ({
             answered: deps.stringDate(),
             answerNumber,
             ...(carried && { events: carried }),
+            ...(state.groupTransfers && {
+              groupTransfers: state.groupTransfers,
+            }),
             ...(factor && {
               factor,
               // For a caller that never got its answer and sends the code

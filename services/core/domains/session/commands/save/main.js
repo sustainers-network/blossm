@@ -14,21 +14,39 @@ const getEventsForPermissionsMerge = async ({
     domain: "principal",
   });
 
-  // Every role the account's principal takes over from the session principal.
-  // Group roles are among them: holding a role in a group is being in it, so
-  // the account's principal takes the session principal's place in each.
-  const handedOver = sessionPrincipalAggregate
+  const held = sessionPrincipalAggregate
     ? sessionPrincipalAggregate.state.roles || []
     : [];
+  const inGroup = (role) => role.subject.domain == "group";
 
-  // The groups the session principal runs. Each lists its admins, so the
-  // account's principal takes that place too. A role that has gone since
-  // changes the principal's number, which refuses the merge.
-  const groupsRun = handedOver
-    .filter(
-      (role) => role.id == "GroupAdmin" && role.subject.domain == "group"
-    )
-    .map((role) => role.subject);
+  // Every role the account's principal takes over from the session
+  // principal by the events below: all but those in a group.
+  const handedOver = held.filter((role) => !inGroup(role));
+
+  // The groups the session principal is in. Holding a role in a group is
+  // being in it, so the account's principal takes the session principal's
+  // place in each, an admin's place too. That is not written by an event
+  // here: `group.change-principals` owns who is in a group, and is asked to
+  // move the place once the challenge is answered, from what the session
+  // principal holds in the group then.
+  const groupTransfers = [
+    ...new Map(
+      held
+        .filter(inGroup)
+        .map(({ subject: { root, service, network } }) => [
+          `${network}:${service}:${root}`,
+          {
+            group: { root, service, network },
+            from: {
+              root: sessionPrincipalAggregate.root,
+              service: sessionPrincipalAggregate.service,
+              network: sessionPrincipalAggregate.network,
+            },
+            to: principal,
+          },
+        ])
+    ).values(),
+  ];
 
   return {
     accountRoot,
@@ -66,17 +84,8 @@ const getEventsForPermissionsMerge = async ({
             },
           ]
         : []),
-      // The session principal gives its place to the account's. The group
-      // decides when the event lands whether there is still a place to give.
-      ...groupsRun.map((group) => ({
-        domain: "group",
-        service: group.service,
-        network: group.network,
-        action: "replace-admins",
-        root: group.root,
-        payload: { admins: [sessionPrincipalAggregate.root, principal.root] },
-      })),
     ],
+    groupTransfers,
     principal,
   };
 };
@@ -100,8 +109,8 @@ const rootFor = (parts) => {
 };
 
 // The events that hand the roles of the session's own principal to the
-// principal of a username's account, the same merge an email sign-in
-// carries, or none. Worked out before the password is compared, by reading
+// principal of a username's account, and the groups its place in is to be
+// moved, the same merge an email sign-in carries, or nothing. Worked out before the password is compared, by reading
 // only, and nothing here refuses: whatever is wrong with the username or
 // the password is for `challenge.password` to say, in its one way.
 const getEventsForUsernameMerge = async ({ username, context, aggregateFn }) => {
@@ -129,13 +138,13 @@ const getEventsForUsernameMerge = async ({ username, context, aggregateFn }) => 
   if (!sessionPrincipalAggregate || sessionPrincipalAggregate.state.subject)
     return;
 
-  const { events } = await getEventsForPermissionsMerge({
+  const { events, groupTransfers } = await getEventsForPermissionsMerge({
     principal: account.state.principal,
     accountRoot: account.root,
     sessionPrincipalAggregate,
     aggregateFn,
   });
-  return events;
+  return { events, groupTransfers };
 };
 
 const getEventsForAccountRegistering = async ({
@@ -253,14 +262,12 @@ export default async ({
 
   // The command that owns passwords does all of a password sign-in, and what
   // it answers is passed on as it is. The caller's name goes with the call,
-  // and so do the events of a merge, which it writes once the password is
-  // found right and before the session is given the account.
+  // and so do the events of a merge and the groups to move, which it sees
+  // to once the password is found right and before the session is given
+  // the account.
   if (sent(username)) {
-    const events = await getEventsForUsernameMerge({
-      username,
-      context,
-      aggregateFn,
-    });
+    const { events, groupTransfers } =
+      (await getEventsForUsernameMerge({ username, context, aggregateFn })) || {};
     // An account that asks for a second proof is not signed in to yet: the
     // answer then names a challenge and how it is answered, `required`, and
     // has a token for answering it and no context.
@@ -271,7 +278,12 @@ export default async ({
       name: "password",
       domain: "challenge",
       payload: { username, password },
-      ...(events?.length && { options: { events } }),
+      ...((events?.length || groupTransfers?.length) && {
+        options: {
+          ...(events.length && { events }),
+          ...(groupTransfers.length && { groupTransfers }),
+        },
+      }),
     });
     return {
       response: {
@@ -325,7 +337,7 @@ export default async ({
   // If an account is found, merge the roles given to the principal already in the context
   // to the account's principal.
   // If not found, register a new account and set the principal to be the principal in the context.
-  const { events, principal, accountRoot } = subject
+  const { events, groupTransfers, principal, accountRoot } = subject
     ? { events: [], principal: context.principal, accountRoot: subject.root }
     : account
     ? await getEventsForPermissionsMerge({
@@ -354,6 +366,9 @@ export default async ({
     payload: { email },
     options: {
       events,
+      // The groups the session principal's place in is moved to the
+      // account's principal, once the code is answered.
+      ...(groupTransfers?.length && { groupTransfers }),
       // The account the code signs in to. Whether it asks for a second
       // proof after the code is read by `challenge.answer`, when the code is
       // accepted, and not here.

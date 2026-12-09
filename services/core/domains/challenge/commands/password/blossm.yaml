@@ -103,10 +103,21 @@ testing:
     - domain: principal
       procedure: event-store
       service: core
-    # A session principal that runs a group hands its place on the group's
-    # list of admins to the account's principal, in the same carried events.
+    # The group store. A sign-in that moves a place in a group has the
+    # command that owns who is in a group write it there: no step here does.
     - domain: group
       procedure: event-store
+      service: core
+    # The real command that owns who is in a group, called to move the
+    # session principal's place in each group to the account's principal.
+    - name: change-principals
+      domain: group
+      procedure: command
+      service: core
+    # The real command that one calls to write each principal its roles.
+    - name: apply-principal
+      domain: group
+      procedure: command
       service: core
     # The real command that makes the challenge for a second proof, called
     # once the proof of an account that asks for one is stored as ended. No
@@ -304,8 +315,9 @@ testing:
         exp: 9999-12-31T00:00:00.000Z
       code: 400
     # A session with a principal of its own signs in, and `session.save` has
-    # passed the events that hand its role to the account's principal: 202,
-    # once those events, the session's upgrade and `complete` are written.
+    # passed the events that hand its role to the account's principal and the
+    # group its place in is to be moved: 202, once those events, the move,
+    # the session's upgrade and `complete` are written.
     - pre:
         # The session that signs in.
         - domain: session
@@ -315,7 +327,64 @@ testing:
           payload:
             device:
               os: some-os
+        # A group the session's principal runs.
+        - domain: group
+          service: core
+          root: some-merging-group-root
+          action: set-admins
+          payload:
+            admins:
+              - some-merging-principal-root
+        # The network it lets in.
+        - domain: group
+          service: core
+          root: some-merging-group-root
+          action: add-networks
+          payload:
+            networks:
+              - some.network
+        # The group's record of what that principal holds in it, on the root
+        # worked out from the group and that principal.
+        - domain: group
+          service: core
+          root: d490728d-cd5f-4a44-b0e3-dadec442a9ae
+          action: set-principal-roles
+          payload:
+            group:
+              root: some-merging-group-root
+              service: core
+              network: local.network
+            principal:
+              root: some-merging-principal-root
+              service: core
+              network: local.network
+            roles:
+              - GroupMember
+              - GroupAdmin
+            revision: 0
+        # That record is written to the principal.
+        - domain: group
+          service: core
+          root: d490728d-cd5f-4a44-b0e3-dadec442a9ae
+          action: complete-principal-roles
+          payload:
+            source: some-event-hash
+            revision: 0
       options:
+        groupTransfers:
+          # Its place in the group it runs, for the account's principal.
+          - group:
+              root: some-merging-group-root
+              service: core
+              network: local.network
+            from:
+              root: some-merging-principal-root
+              service: core
+              network: local.network
+            to:
+              root: some-principal-root
+              service: core
+              network: local.network
         events:
           - domain: principal
             service: core
