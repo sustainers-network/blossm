@@ -654,6 +654,22 @@ test("a hop has to be an edge of the model, and can say nothing the model says",
     model(journeyed(with_(2, (h) => ({ ...h, payload: { colour: "string" } })))).findings,
     at(2, 'a hop cannot say "payload"')
   );
+  // An action worked out as the code runs can be named when the store
+  // declares it, with a line to show for it.
+  const worked = {
+    [`${MAKE}/main.js`]:
+      'export default async ({ payload }) => ({\n  events: [\n    { action: "make", root: "r", payload: {} },\n    { action: `${payload.colour}-mend`, root: "r", payload: {} },\n  ],\n});\n',
+    [`${MAKE}/helper.js`]: null,
+    [`${THING}/event_store/blossm.yaml`]: `procedure: event-store\ndomain: thing\nservice: a\nactions:\n  - make\n  - mend\nschema:\n  colour: String\n${"runtimeServiceAccounts"}:\n  development: identity-3\n`,
+    [`${THING}/event_store/handlers.js`]: "export default { make: (state) => state, mend: (state) => state };\n",
+  };
+  const mended = model(journeyed(with_(3, (h) => ({ ...h, actions: ["mend"], focus: "-mend" })), worked));
+  assert.deepEqual(mended.findings, []);
+  assert.deepEqual(mended.data.journeys.list[0].steps[0].hops[2].unread, ["mend"]);
+  assert.deepEqual(
+    model(journeyed(with_(3, (h) => ({ ...h, actions: ["melt"], focus: "-mend" })), worked)).findings,
+    at(3, 'writes:C.a.thing.make>S.a.thing has no event "melt"')
+  );
   // A hop the model has an edge for is that edge, not an authored one.
   assert.deepEqual(
     model(journeyed(with_(3, () => ({ authored: "writes", from: "C.a.thing.make", to: "S.a.thing", focus: 'action: "make"' })))).findings,

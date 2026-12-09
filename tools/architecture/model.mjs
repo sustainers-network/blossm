@@ -680,6 +680,7 @@ export const model = (
   const { journeys, findings: untraced } = readJourneys(root, journeysFile, {
     components,
     edges: all,
+    contracts,
     scenarios,
     sources,
   });

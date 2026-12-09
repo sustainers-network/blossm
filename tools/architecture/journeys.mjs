@@ -35,12 +35,12 @@ const KEYS = [
 const said = (value) => typeof value == "string" && value.trim() != "";
 const list = (value) => (Array.isArray(value) ? value : []);
 
-// Returns { journeys, findings }. `components`, `edges` and `scenarios` are
-// the model's, and `sources` its shown files by path.
+// Returns { journeys, findings }. `components`, `edges`, `contracts` and
+// `scenarios` are the model's, and `sources` its shown files by path.
 export const readJourneys = (
   root,
   file,
-  { components, edges, scenarios, sources }
+  { components, edges, contracts, scenarios, sources }
 ) => {
   const findings = [];
   const full = path.join(root, file);
@@ -117,9 +117,22 @@ export const readJourneys = (
             }
             if ("from" in hop || "to" in hop)
               wrong("an edge has its own ends, so the hop names none");
-            for (const action of list(hop.actions))
-              if (!(edge.actions || []).includes(action))
+            // An event the edge does not list can still be named when its
+            // action is worked out as the code runs: the writer has events
+            // the model could not read, and the store declares the action.
+            // The hop then says so, and needs a line to show for it.
+            const unread = list(hop.actions).filter(
+              (action) => !(edge.actions || []).includes(action)
+            );
+            for (const action of unread)
+              if (
+                edge.type != "writes" ||
+                !contracts[edge.from]?.emitsUnread ||
+                !(contracts[edge.to]?.actions || []).includes(action)
+              )
                 wrong(`${hop.edge} has no event "${action}"`);
+              else if (!("focus" in hop))
+                wrong(`"${action}" is not read from the code, so the hop has no line to show for it`);
             out = {
               edge: edge.id,
               type: edge.type,
@@ -129,6 +142,7 @@ export const readJourneys = (
               ...((hop.actions || edge.actions) && {
                 actions: list(hop.actions || edge.actions),
               }),
+              ...(unread.length && { unread }),
             };
           } else if ("external" in hop) {
             if (!EXTERNALS.includes(hop.external))

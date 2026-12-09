@@ -604,7 +604,7 @@
               {},
               h("p", { class: "says" }, says(hop), hop.condition && h("em", {}, ` When ${hop.condition}.`)),
               hop.why && h("p", { class: "because" }, prose(hop.why)),
-              h("p", { class: "tags" }, hop.waitsFor && h("span", { class: `tag w-${hop.waitsFor}` }, WAIT[hop.waitsFor]), hop.authored && h("span", { class: "tag" }, "not in the model"))
+              h("p", { class: "tags" }, hop.waitsFor && h("span", { class: `tag w-${hop.waitsFor}` }, WAIT[hop.waitsFor]), (hop.authored || hop.unread) && h("span", { class: "tag" }, hop.authored ? "not in the model" : "event not read from the code"))
             )
           ),
           h(
@@ -713,6 +713,7 @@
           "Evidence",
           edge ? "derived" : "authored",
           edge && [h("p", {}, "The edge ", h("code", {}, edge.id), ", read from:"), readFrom(edge)],
+          hop.unread && h("p", {}, "The model reads no ", events({ actions: hop.unread }), " from this code: the action is worked out when it runs. The store declares it, and a person named it here, with the lines below as evidence. ", badge("authored")),
           hop.authored && h("p", {}, "The model has no edge for this hop: what it writes is worked out when the code runs. A person wrote the hop, with the lines below as its evidence."),
           hop.external && h("p", {}, "One end is outside the network, so the model has no edge for it."),
           h("p", { class: "muted" }, "That this hop happens here, in this order, is ", h("code", {}, D.journeys.file), ".")
