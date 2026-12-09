@@ -352,11 +352,24 @@ it is closed.
   from the same address inside 15 minutes can be refused a registration. It
   is run by hand and is capped at 5,000 requests, so this is clutter and
   not exposure. A network that can be reset whole would remove it.
-- **A stress canary's pass rests on evidence the owner types in.** The
-  runner cannot see queues or dead letters, so its own gates end as
-  incomplete, and the verdict is made by attaching the owner's counts for
-  the run's window. Nothing checks those counts against the cloud. An
-  export read straight from the monitoring API would close this.
+- **A stress canary's pass says nothing of tasks that ran out of tries.**
+  The runner cannot see queues or dead letters, so its own gates end as
+  incomplete, and the verdict is made by attaching what the owner's export
+  (`yarn stress-evidence`, `tools/stress/README.md`) read from Cloud
+  Monitoring: the backlog of every subscription and queue after the drain,
+  and what each subscription with a dead-letter policy forwarded to its
+  dead letters. Cloud Tasks has no dead letters: a task that runs out of
+  tries is deleted, and nothing the export reads counts those. So a pass
+  shows empty queues, not that every task was done. A place for failed
+  tasks to be sent to, or a check of every task's outcome, would close
+  this.
+- **The stress canary's evidence export has not been run against the
+  cloud.** Its metric names, their labels, how a sample is timed and how
+  pages end are taken from Google's documentation and tested only against
+  answers made up from it. It refuses whatever it cannot read whole rather
+  than writing a zero, so a wrong reading of the documentation should show
+  as a run left incomplete, not as a false pass. The file it writes can
+  still be edited by hand before it is attached: nothing signs it.
 - **Reading the account's mailbox is enough to get in, second proof or
   not.** `account.recover-password` replaces the password with a code
   mailed to the address and signs that session in, without a second

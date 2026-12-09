@@ -13,8 +13,12 @@ yarn -s stress --dry
 # A run. Both flags are needed: the network named, and where the report goes.
 yarn -s stress --confirm development.blossm.network --out <directory>
 
-# Afterwards, the owner's reading of the queues, to make the verdict:
-yarn -s stress --attach <evidence.json> --report <directory>/<UTC date>-<run tag>
+# Afterwards, for the owner only: read the subscriptions and queues from
+# the cloud, which writes owner-evidence.json into the run's directory.
+yarn -s stress-evidence --report <directory>/<UTC date>-<run tag>
+
+# Then make the verdict with it. The export prints this line whole:
+yarn -s stress --attach <directory>/<UTC date>-<run tag>/owner-evidence.json --report <directory>/<UTC date>-<run tag>
 ```
 
 - A run goes to `development.blossm.network` and nowhere else. There is no
@@ -84,27 +88,110 @@ run whose own gates all passed is written as incomplete: `clientPassed` is
 true, `incomplete` is true and `passed` is false.
 
 The report's `evidence.from` and `evidence.to` are the window to read: from
-the first request to the end of the two minutes. The owner reads every
-subscription and queue at or after `evidence.to` and writes:
+the first request to the end of the two minutes.
+
+### The export
+
+```bash
+yarn -s stress-evidence --report <the run's directory>
+```
+
+`evidence.mjs` is for the owner to run and nobody else, an agent included:
+it runs `gcloud` as whoever is signed in. It takes that one flag. The
+project and the location are read from `config.yaml`, have to be
+`blossm-network-development` and `us-east1`, and no flag names others. It:
+
+1. Reads `report.json` and refuses a report evidence cannot be for: not a
+   canary's of schema 2, not of the development network, a run that failed
+   or was not valid, or one that has its evidence already.
+2. Lists every subscription and every queue with `gcloud pubsub
+   subscriptions list` and `gcloud tasks queues list`.
+3. Takes an access token from `gcloud auth print-access-token` and holds it
+   in memory. It goes into the `Authorization` header of the requests to
+   Cloud Monitoring and nowhere else: not onto a command line, not into a
+   file, and not into anything printed.
+4. Reads three metrics from Cloud Monitoring, every page of each:
+   `pubsub.googleapis.com/subscription/num_undelivered_messages` and
+   `cloudtasks.googleapis.com/queue/depth` for backlog, and
+   `pubsub.googleapis.com/subscription/dead_letter_message_count` for what
+   was forwarded to the dead letters.
+5. Lists the subscriptions and queues again, and refuses if any of them or
+   any dead-letter policy is not as it was.
+6. Writes `owner-evidence.json` in the run's directory, whole or not at
+   all, and prints the `--attach` line to run next.
+
+These metrics are sampled once a minute and a sample can take two to four
+minutes to show. So the export waits until a minute after `evidence.to`,
+then asks every 15 seconds until 6 minutes after it. Run long after the
+run, it asks once.
+
+A reading that is not there is never written as zero. A sample that says 0
+is a zero; no series, or no sample from after the drain, is not known, and
+the export refuses: exit 2, with `owner-evidence.json` not written, and one
+from before left as it was. It refuses, naming the subscription or queue
+and the reading:
+
+- a subscription or queue with no backlog sample in the minute from
+  `evidence.to`, or with two series, or a series for one that was not
+  listed or that is labelled as another project, place or metric;
+- a subscription with a dead-letter policy whose count of forwards does not
+  cover the whole window, in intervals with no gap;
+- a subscription that failed to forward to its dead letters, since its
+  count of forwards is then not all it gave up on;
+- a value that is not a whole count of 0 or more;
+- an answer from Cloud Monitoring that is an error, not JSON, or partial
+  (`executionErrors` or `unreachable`), and pages that do not end;
+- a listing that is empty, names another project or location, or holds a
+  name twice; a `gcloud` that fails; no token.
+
+A count above zero is a reading like any other and is written. `--attach`
+is what fails the run for it.
+
+### What is written, and what it shows
 
 ```json
 {
-  "window": { "from": "2026-12-10T10:00:00Z", "to": "2026-12-10T10:07:00Z" },
+  "window": { "from": "2026-12-10T10:00:00.000Z", "to": "2026-12-10T10:07:00.000Z" },
   "subscriptions": {
-    "<subscription>": { "backlog": 0, "deadLetters": 0 }
+    "<a subscription with a dead-letter policy>": { "backlog": 0, "deadLetters": 0 },
+    "<a subscription with none>": { "backlog": 0, "deadLetters": null }
   },
   "queues": {
-    "<queue>": { "backlog": 0, "deadLetters": 0 }
+    "<queue>": { "backlog": 0, "deadLetters": null }
   }
 }
 ```
 
-`backlog` is what is still waiting and `deadLetters` what was moved to the
-dead letters in the window. The window has to cover the report's, there has
-to be at least one subscription and one queue, and every count has to be 0
-for the run to pass. `--attach` writes names and counts into `report.json`,
-works the verdict out again and rewrites `report.md`. This shape stands
-until the owner's export is built.
+- `backlog` is the first sample of what was still waiting, at or after
+  `evidence.to` and no more than a minute after it. Every subscription and
+  queue has one.
+- `deadLetters` is a count for a subscription with a dead-letter policy:
+  what it forwarded to its dead letters, summed over the whole intervals
+  that touch the run's window.
+- `deadLetters` is `null` where there are none to count: a subscription
+  with no dead-letter policy, and every queue, since Cloud Tasks has no
+  dead letters. `null` is never a zero and never a reading that was not
+  made. `--attach` refuses a field left out, a count for a queue, and a
+  `null` backlog.
+- `window` is from the start of the first interval counted to the end of
+  the last, so it is as wide as what was read, and wider than the run's.
+  `--attach` refuses one that does not cover the report's.
+
+The run passes when every backlog is 0 and every count of dead letters is
+0. The two are held apart and each has a row of its own in `report.md`,
+which also says how many subscriptions and queues have no dead letters to
+count: a message a subscription forwarded is also backlog of the dead
+letters' own subscription, so one sum would count it twice. `--attach`
+writes names and counts into `report.json`, works the verdict out again and
+rewrites `report.md`.
+
+A pass then says this and no more: after the drain no subscription and no
+queue had anything waiting, and no subscription with a dead-letter policy
+forwarded anything to its dead letters during the window. It does not say
+that no Cloud Tasks task was given up on. A task that runs out of tries is
+deleted, and no metric read here counts those. Every report says so under
+what is missing. Showing it would take a place that failed tasks are sent
+to, or a check of every task's outcome.
 
 What the command exits with:
 
@@ -112,7 +199,7 @@ What the command exits with:
 | --- | --- |
 | 0 | Passed: the client gates and the owner's evidence. Only `--attach` can exit 0, and `--dry`. |
 | 1 | Failed: a gate, the runner's own lateness, or evidence that shows backlog or dead letters. |
-| 2 | Refused: a flag, a ceiling, another network, or evidence that is not usable. Nothing was sent or changed. |
+| 2 | Refused: a flag, a ceiling, another network, or evidence that is not usable. Nothing was sent or changed. `stress-evidence` exits 2 for every refusal, and 0 once the evidence is written. |
 | 3 | Incomplete: the client gates passed and the owner's evidence is not attached yet. |
 
 ## The report
