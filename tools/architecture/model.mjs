@@ -146,9 +146,9 @@ const sourcePaths = (root, dir, tracked) => {
     files.push(file);
     for (const [, specifier] of fs
       .readFileSync(full, "utf8")
-      .matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.[^"']+)["']/g)) {
+      .matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["']([./][^"']*)["']/g)) {
       const next = path.normalize(path.join(path.dirname(file), specifier));
-      if (next.startsWith(".."))
+      if (path.isAbsolute(specifier) || next.startsWith(".."))
         problems.push(`${relative}: imports ${specifier}, from outside its procedure`);
       else if (next.startsWith("test/"))
         problems.push(`${relative}: imports ${specifier}, a test file`);
@@ -278,8 +278,8 @@ const layout = (nodes, edges, { width, height }) => {
 
 // Builds the whole model. Returns { data, findings, denied }. A finding is
 // something the site cannot show truthfully, and fails the build. `denied`
-// lists what may appear in shown source and nowhere else: the names of
-// secrets and of this deployment's cloud resources.
+// lists what may appear in shown source and nowhere else: this deployment's
+// cloud coordinates and the network's own domain.
 export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
   const findings = [];
   const fail = (message) => {
@@ -313,8 +313,9 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
   }
 
   // What the wiring check refuses cannot be drawn as true.
-  const wiring = checkWiring(root).findings.filter((f) => inScope(f.path));
-  for (const f of wiring) fail(f.message);
+  // Out of scope it does not fail the build, and it is still not true.
+  const wiring = checkWiring(root).findings;
+  for (const f of wiring) if (inScope(f.path)) fail(f.message);
   const miswired = new Set(wiring.map((f) => f.key));
 
   const procedures = loadProcedures(root).filter((p) => {
@@ -472,13 +473,15 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
 
     // Events a command writes, read from its main.js. One the wiring check
     // refuses, for a store that is not there or does not declare it, is not
-    // drawn: the check's finding above has already failed the build.
+    // drawn as a write. It is listed apart, as what the store does not
+    // declare.
     if (config.procedure == "command") {
       const src = readSource(root, p.dir, "main.js");
       const { events, skipped } = src
         ? emittedEvents(src, config)
         : { events: [], skipped: 0 };
       contract.emits = [];
+      contract.undeclared = [];
       contract.emitsUnread = skipped;
       for (const { action, service, domain } of events) {
         const store = find({ service, domain, procedure: "event-store" });
@@ -487,8 +490,10 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
           !store ||
           miswired.has(`emit-undeclared ${at}`) ||
           miswired.has(`emit-to-missing-store ${at}`)
-        )
+        ) {
+          contract.undeclared.push({ action, store: `${service}.${domain}` });
           continue;
+        }
         if (!contract.emits.some((e) => e.action == action && e.store == store.id))
           contract.emits.push({ action, store: store.id });
         edge({
@@ -599,10 +604,6 @@ export const model = (root, { doc = DOC, guide: guideFile = GUIDE } = {}) => {
     for (const file of files) {
       const relative = `${p.dir}/${file}`;
       const raw = read(relative);
-      // A secret is read by name. The name may be shown in the code that
-      // reads it and nowhere else.
-      for (const [, name] of raw.matchAll(/\bsecret\(\s*["'`]([^"'`]+)["'`]/g))
-        denied.add(name);
       const reason = unsafe(raw);
       if (reason) {
         fail(`${relative}: ${reason}, so it cannot be shown. Correct the file.`);

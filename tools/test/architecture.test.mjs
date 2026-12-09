@@ -259,6 +259,7 @@ test("a missing entry file fails the build", () => {
 test("an import that leaves the procedure, names a test or is not there fails the build", () => {
   for (const [specifier, why] of [
     ["../../event_store/handlers.js", "from outside its procedure"],
+    [["", "tmp", "outside.js"].join("/"), "from outside its procedure"],
     ["./test/main.js", "a test file"],
     ["./gone.js", "which is not there"],
   ]) {
@@ -284,6 +285,25 @@ test("an emitted action its store does not declare fails the build and is not dr
   assert.match(findings[0], /emits `break` to .*event_store, which does not declare that action/);
   assert.ok(!edgeIds(data).includes("writes:C.a.thing.make>S.a.thing"));
   assert.deepEqual(data.contracts["C.a.thing.make"].emits, []);
+  assert.deepEqual(data.contracts["C.a.thing.make"].undeclared, [{ action: "break", store: "a.thing" }]);
+});
+
+test("out of scope, a write its store does not declare does not fail the build and is still not drawn", () => {
+  const COIN = "services/wallet/domains/coin";
+  const { data, findings } = model(
+    network({
+      [`${COIN}/event_store/blossm.yaml`]: "procedure: event-store\ndomain: coin\nservice: wallet\nactions:\n  - mint\n",
+      [`${COIN}/event_store/handlers.js`]: "export default {};\n",
+      [`${COIN}/commands/mint/blossm.yaml`]: "procedure: command\nname: mint\ndomain: coin\nservice: wallet\n",
+      [`${COIN}/commands/mint/main.js`]:
+        'export default async () => ({\n  events: [{ action: "mint", root: "r" }, { action: "burn", root: "r" }],\n});\n',
+    })
+  );
+  assert.deepEqual(findings, []);
+  const k = data.contracts["C.wallet.coin.mint"];
+  assert.deepEqual(k.emits, [{ action: "mint", store: "S.wallet.coin" }]);
+  assert.deepEqual(k.undeclared, [{ action: "burn", store: "wallet.coin" }]);
+  assert.deepEqual(data.edges.find((e) => e.id == "writes:C.wallet.coin.mint>S.wallet.coin").actions, ["mint"]);
 });
 
 test("a subscribed action its store does not declare fails the build and is not drawn", () => {
@@ -347,30 +367,17 @@ test("a source file that holds credential material fails the build and is not sh
   }
 });
 
-test("a secret's name and a vendor's host are shown in the code that holds them and nowhere else", () => {
+test("a secret's name and a vendor's host are not refused, in source or outside it", () => {
   const helper =
     'export default (deps) => [deps.secret("payments-live-key"), "smtp.vendor.com"];\n';
-  const shown = model(network({ [`${MAKE}/helper.js`]: helper }));
-  assert.deepEqual(shown.findings, []);
-  assert.equal(shown.data.sources[`${MAKE}/helper.js`].raw, helper);
-  assert.ok(shown.denied.includes("payments-live-key"));
-  assert.doesNotThrow(() => page(shown.data, shown.denied));
-
-  // The same name as a payload field would put it in a contract.
-  const leaked = model(
-    network({
-      [`${MAKE}/helper.js`]: helper,
-      [`${MAKE}/blossm.yaml`]:
-        "procedure: command\nname: make\ndomain: thing\nservice: a\npayload:\n  payments-live-key:\n    type: string\nruntimeServiceAccounts:\n  development: identity-2\n",
-    })
-  );
-  assert.throws(
-    () => page(leaked.data, leaked.denied),
-    /outside its source files the page line \d+ holds the name of a secret or of a cloud resource/
-  );
+  const { data, findings, denied } = model(network({ [`${MAKE}/helper.js`]: helper }));
+  assert.deepEqual(findings, []);
+  assert.equal(data.sources[`${MAKE}/helper.js`].raw, helper);
+  data.contracts["C.a.thing.make"].behaviour.parts.Result = "read with payments-live-key, sent through smtp.vendor.com";
+  assert.doesNotThrow(() => page(data, denied));
 });
 
-test("outside source, hosts, this deployment's names and absolute paths are refused", () => {
+test("outside source, this deployment's names, the network's own domain and credential material are refused", () => {
   const root = network();
   const withResult = (text) => {
     const { data, denied } = model(root);
@@ -378,10 +385,13 @@ test("outside source, hosts, this deployment's names and absolute paths are refu
     return () => page(data, denied);
   };
   assert.doesNotThrow(withResult("mailed, as to someone at example.com"));
-  assert.throws(withResult("sent through smtp.vendor.com"), /holds a host name/);
-  assert.throws(withResult("in fixture-project-1234"), /holds the name of a secret or of a cloud resource/);
-  assert.throws(withResult(`kept at ${["", "var", "data", "x"].join("/")}`), /holds an absolute path/);
+  assert.throws(withResult("in fixture-project-1234"), /holds a name of this deployment/);
+  assert.throws(withResult(`kept at ${["", "Users", "someone", "x"].join("/")}`), /holds a path on someone's computer/);
   assert.throws(withResult("mailed to someone@example.com"), /holds an email/);
+  // The network's own domain, as config.yaml names it.
+  const own = model(network({ "config.yaml": "network: thing.network\n" }));
+  own.data.contracts["C.a.thing.make"].behaviour.parts.Result = "served at c.thing.a.thing.network";
+  assert.throws(() => page(own.data, own.denied), /holds a name of this deployment/);
 });
 
 test("the first page's words name every kind and domain in scope once, and nothing else", () => {
@@ -424,9 +434,9 @@ test("the first page's words name every kind and domain in scope once, and nothi
 });
 
 test("the first page's words are held to the rule for everything outside source", () => {
-  const { data, denied } = model(network({ [GUIDE]: guide((g) => ({ ...g, intro: "Ask mail.vendor.com." })) }));
-  assert.equal(data.guide.intro, "Ask mail.vendor.com.");
-  assert.throws(() => page(data, denied), /outside its source files the page line \d+ holds a host name/);
+  const { data, denied } = model(network({ [GUIDE]: guide((g) => ({ ...g, intro: "It is fixture-project-1234." })) }));
+  assert.equal(data.guide.intro, "It is fixture-project-1234.");
+  assert.throws(() => page(data, denied), /outside its source files the page line \d+ holds a name of this deployment/);
 });
 
 test("the kinds are in the order the first page gives, and a domain is laid out in those columns", () => {

@@ -7,16 +7,18 @@
 // - Inside a shown source file, which is only ever a file git tracks:
 //   credential material is refused (`unsafe`): private keys, signed tokens,
 //   connection strings, email and service account addresses, IP addresses,
-//   concrete URLs, wallet addresses and paths on someone's computer. The NAME
-//   a secret is read by and the host of a vendor are part of the committed
-//   code and are shown with it.
-// - Everywhere else (components, edges, contracts, behaviour prose, layouts,
-//   and the page's own script and style): all of the above is refused, and so
-//   are secret names, bare host names, the names of this deployment's cloud
-//   resources and absolute paths (`unsafeOutside`).
+//   concrete URLs, wallet addresses and paths under someone's home directory.
+// - Everywhere else (components, edges, contracts, behaviour and guide prose,
+//   scenario steps, layouts, and the page's own script and style): the same,
+//   and also this deployment's cloud coordinates as config.yaml gives them
+//   (project ids, service accounts, bucket and instance names) and the
+//   network's own domain (`unsafeOutside`).
+//
+// The name a secret is read by and the host name of a vendor are not refused
+// anywhere: they are in tracked files the owner wrote, and are not secret.
 //
 // This is not the rule for a page anyone else can read. Publishing the page
-// would need the stricter rule applied to source too, or the source left out.
+// would need a stricter one, or the source left out.
 
 const RULES = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, "holds a private key"],
@@ -48,19 +50,6 @@ const RULES = [
   ],
 ];
 
-const OUTSIDE_RULES = [
-  // example.com and its like are reserved for examples and name no one. The
-  // network's own domain is refused by name, from the model's list.
-  [
-    /(?<![\w@/.-])(?!example\.(?:com|org|net)\b)(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app)\b(?![\w-])/,
-    "holds a host name",
-  ],
-  [
-    /(?<![\w.:<-])\/(?:Users|home|var|etc|tmp|opt|private|usr|root|mnt|workspace)\/[\w.-]/,
-    "holds an absolute path",
-  ],
-];
-
 const first = (text, rules) => {
   for (const [pattern, reason] of rules) {
     const found = pattern.exec(text);
@@ -73,13 +62,14 @@ const first = (text, rules) => {
 export const unsafe = (text) => first(text, RULES);
 
 // Why text that is not a source file cannot be in the page. `denied` lists
-// the secret names and cloud resource names to refuse word for word.
+// this deployment's cloud coordinates and the network's own domain, refused
+// word for word.
 export const unsafeOutside = (text, denied = []) => {
-  const reason = first(text, [...RULES, ...OUTSIDE_RULES]);
+  const reason = first(text, RULES);
   if (reason) return reason;
   for (const name of denied) {
     const at = text.indexOf(name);
     if (at >= 0)
-      return `line ${text.slice(0, at).split("\n").length} holds the name of a secret or of a cloud resource (${name.length} characters, starting "${name.slice(0, 2)}")`;
+      return `line ${text.slice(0, at).split("\n").length} holds a name of this deployment (${name.length} characters, starting "${name.slice(0, 2)}")`;
   }
 };

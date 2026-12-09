@@ -419,6 +419,7 @@
           "derived",
           k.actions && h("p", {}, "Holds: ", k.actions.map((a, i) => [i ? ", " : "", h("code", {}, a)])),
           k.emits && k.emits.length > 0 && h("ul", {}, k.emits.map((e) => h("li", {}, "writes ", h("code", {}, e.action), " to ", ref(e.store)))),
+          k.undeclared && k.undeclared.length > 0 && h("ul", {}, k.undeclared.map((e) => h("li", { class: "muted" }, "writes ", h("code", {}, e.action), " to ", h("code", {}, e.store), ": not declared by the store"))),
           k.emitsUnread > 0 && h("p", { class: "muted" }, k.emitsUnread == 1 ? "1 more written event has an action, domain or service that is worked out when the command runs, so it is not listed." : `${k.emitsUnread} more written events have an action, domain or service that is worked out when the command runs, so they are not listed.`),
           k.consumes.length > 0 && h("ul", {}, k.consumes.map((e) => h("li", {}, "runs on ", h("code", {}, e.action), " from ", ref(e.store)))),
           k.schema && [h("h3", {}, "What the store keeps"), shape(k.schema)]
