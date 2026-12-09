@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{policy}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Blossm architecture</title>
+<style>{{style}}</style>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="#/start" aria-label="Blossm architecture, the whole network"><span aria-hidden="true">🌸</span> Blossm architecture</a>
+  <nav id="crumbs" aria-label="Where you are"></nav>
+  <div class="search">
+    <label class="hidden" for="search">Search</label>
+    <input id="search" type="search" placeholder="Search procedures, events, code. Press /" autocomplete="off" spellcheck="false">
+    <ol id="results" hidden></ol>
+  </div>
+  <label class="toggle"><input id="scope" type="checkbox"> out of scope</label>
+</header>
+<main id="view" tabindex="-1"></main>
+<aside id="drawer" hidden aria-label="Evidence"></aside>
+<footer id="foot"></footer>
+<svg id="ns" hidden></svg>
+<script type="application/json" id="architecture-data">{{data}}</script>
+<script>{{script}}</script>
+</body>
+</html>

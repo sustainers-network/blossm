@@ -149,6 +149,79 @@ const importedPackages = (src) => {
   return names;
 };
 
+// Whether the braces from `open` to `close` take a value apart instead of
+// making one: `const { action } = event`, or a parameter of an arrow function
+// such as `({ action, payload }, state) => ...`. Neither is an event.
+const isPattern = (src, open, close) => {
+  if (/^\s*=(?![=>])/.test(src.slice(close))) return true;
+  let depth = 0;
+  let at = open - 1;
+  for (; at >= 0; at--) {
+    if ("}])".includes(src[at])) depth++;
+    else if ("{[(".includes(src[at]) && depth-- === 0) break;
+  }
+  return (
+    at >= 0 &&
+    src[at] === "(" &&
+    /^\s*=>/.test(src.slice(at + balanced(src, at).length))
+  );
+};
+
+// The events a command's main.js emits, as far as they can be read without
+// running it: each with its action, the service and domain of the store it is
+// sent to, and the fields of its payload when that is written out. `skipped`
+// counts the ones whose action, domain or service is not a literal. `src` has
+// its comments blanked out, and `config` is the command's blossm.yaml.
+export const emittedEvents = (src, config) => {
+  const events = [];
+  let skipped = 0;
+  const re = /(?:^|[,{\s])action\s*(?::\s*(?:"([^"]*)"|'([^']*)'))?/g;
+  let m;
+  while ((m = re.exec(src))) {
+    const at = src.indexOf("action", m.index);
+    // Only object properties: `action: ...` or shorthand `action,`.
+    if (!/^action\s*[:,}]/.test(src.slice(at))) continue;
+    const action = m[1] ?? m[2];
+    let depth = 0;
+    let open = at;
+    for (; open >= 0; open--) {
+      if ("}])".includes(src[open])) depth++;
+      else if ("{[(".includes(src[open]) && depth-- === 0) break;
+    }
+    if (open < 0 || src[open] !== "{") continue;
+    const event = balanced(src, open);
+    if (isPattern(src, open, open + event.length)) continue;
+    const flat = shallow(event);
+    // An emitted event always carries a root or a payload.
+    if (!/(?:^|,)\s*(?:root|payload)\b/.test(flat)) continue;
+    const domain = property(flat, "domain", config.domain);
+    const service = property(flat, "service", config.service);
+    if (!action || domain === null || service === null) {
+      skipped++;
+      continue;
+    }
+    const payloadAt = event.search(/[,{]\s*payload\s*:\s*\{/);
+    events.push({
+      action,
+      service: service ?? config.service,
+      domain: domain ?? config.domain,
+      payloadFields:
+        payloadAt < 0
+          ? []
+          : handlerKeys(
+              `export default ${balanced(
+                event,
+                event.indexOf("{", payloadAt + 1)
+              )}`
+            ) || [],
+    });
+  }
+  return { events, skipped };
+};
+
+// A file of a procedure with its comments blanked out, or null without one.
+export const readSource = (root, dir, file) => read(root, dir, file);
+
 export const check = (
   root,
   { cliSrc = path.join(REPO, "node_modules/@blossm/cli/src") } = {}
@@ -290,31 +363,11 @@ export const check = (
   for (const p of kind("command")) {
     const src = read(root, p.dir, "main.js");
     if (!src) continue;
-    const re = /(?:^|[,{\s])action\s*(?::\s*(?:"([^"]*)"|'([^']*)'))?/g;
-    let m;
-    while ((m = re.exec(src))) {
-      const at = src.indexOf("action", m.index);
-      // Only object properties: `action: ...` or shorthand `action,`.
-      if (!/^action\s*[:,}]/.test(src.slice(at))) continue;
-      const action = m[1] ?? m[2];
-      let depth = 0;
-      let open = at;
-      for (; open >= 0; open--) {
-        if ("}])".includes(src[open])) depth++;
-        else if ("{[(".includes(src[open]) && depth-- === 0) break;
-      }
-      if (open < 0 || src[open] !== "{") continue;
-      const flat = shallow(balanced(src, open));
-      // An emitted event always carries a root or a payload.
-      if (!/(?:^|,)\s*(?:root|payload)\b/.test(flat)) continue;
-      const domain = property(flat, "domain", p.config.domain);
-      const service = property(flat, "service", p.config.service);
-      if (!action || domain === null || service === null) {
-        skippedEmits++;
-        continue;
-      }
-      const target = [service ?? p.config.service, domain ?? p.config.domain];
-      const store = storeFor(target[1], target[0]);
+    const { events, skipped } = emittedEvents(src, p.config);
+    skippedEmits += skipped;
+    for (const { action, service, domain, payloadFields } of events) {
+      const target = [service, domain];
+      const store = storeFor(domain, service);
       if (!store)
         add(
           "emit-to-missing-store",
@@ -332,11 +385,8 @@ export const check = (
           `main.js emits \`${action}\` to ${store.dir}, which does not declare that action`
         );
       // The store saves only the payload fields its schema declares.
-      const payloadAt = balanced(src, open).search(/[,{]\s*payload\s*:\s*\{/);
-      if (store && payloadAt >= 0) {
-        const event = balanced(src, open);
-        const literal = balanced(event, event.indexOf("{", payloadAt + 1));
-        for (const field of handlerKeys(`export default ${literal}`) || [])
+      if (store)
+        for (const field of payloadFields)
           if (!(field in (store.config.schema || {})))
             add(
               "payload-field-not-in-schema",
@@ -344,7 +394,6 @@ export const check = (
               `${action}.${field}->${target.join(".")}`,
               `main.js emits \`${action}\` with payload field \`${field}\`, which the schema of ${store.dir} does not declare, so the store drops it`
             );
-      }
     }
   }
 

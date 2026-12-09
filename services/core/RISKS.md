@@ -661,6 +661,27 @@ it is closed.
   weighs the role, and demoting or removing them is refused with that 409
   each time. Promoting them again writes the role. Found by
   `tools/test/stress_invariants.test.mjs`, where it is kept as a todo.
+- **A change sent twice can give back a role that a later change took
+  away.** A promotion or an addition sent again before its role is written
+  queues the role a second time, unless both carry the same idempotency
+  value. When one is delivered, the person is then put out or demoted and
+  that is delivered, and the second role lands last, they hold
+  `GroupAdmin` or `GroupMember` in a group whose list no longer has them.
+  With `GroupAdmin` a gateway lets them create and revoke the keys of the
+  group's node and verify it, though the group's own commands and
+  `scene.delete` refuse them by the list. With `GroupMember` they read the
+  group's views and its members. An admin who puts them out again takes
+  the role: nothing is beyond reach. It needs the queue to deliver the two
+  roles far apart, which nobody outside chooses. Kept as todos in
+  `tools/test/stress_invariants.test.mjs`.
+- **Someone put out while their addition is on its way joins all the
+  same.** The removal finds nobody to remove and is answered 204, and the
+  queued role is written afterwards. Putting them out again once it is
+  written removes them.
+- **An admin put out while their own addition of a member is being read
+  still adds that member.** An addition that promotes no one is not
+  numbered, so it does not lose to the removal. It is the one request that
+  was on its way: the next is refused.
 - **Three writers change the list without the group's numbering:** creating a
   scene, a session merging into an account, and revoking a key. On a merge
   the account's principal gets the roles first and the session principal's
