@@ -474,7 +474,7 @@
   resolved "https://registry.npmjs.org/@blossm/robo-say/-/robo-say-0.0.12.tgz#a29b02335562b45f507740a03d62da508567d80e"
   integrity sha512-l6ASVi1+a6lgvVHPcib7sbXFHrrfZek9QE0A6Igua2wQCCMyiLmA1TEDMux+9PyEvhAnQ8ygmxP1hHjwaZ+ceA==
 
-"@blossm/rpc-delivery-consts@^0.0.2":
+"@blossm/rpc-delivery-consts@0.0.2", "@blossm/rpc-delivery-consts@^0.0.2":
   version "0.0.2"
   resolved "https://registry.npmjs.org/@blossm/rpc-delivery-consts/-/rpc-delivery-consts-0.0.2.tgz#27c8ec78daac5e754155b6c992200ba5d619c0e7"
   integrity sha512-KVUHse5OLRC3c6MrxrlOBN52VC6onWcU9Jc1ykhPA9r6n/D6MEDQfJRAumGLPntpgZUC95oANUr1ogIqnYZBFg==

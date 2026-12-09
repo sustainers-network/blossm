@@ -11,7 +11,8 @@
 // root for each store, where a transaction works on a copy that is dropped
 // when it throws), the unique columns of the Postgres events table, a
 // store's search for the roots whose state holds a value, the notice a store
-// publishes for a committed event, and tokens.
+// publishes for a committed event, the queue a command leaves a write for
+// (written at once, or held until a test delivers it), and tokens.
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
@@ -27,6 +28,7 @@ import aggregate from "@blossm/event-store-aggregate";
 import createEvent from "@blossm/create-event";
 import eventRules from "@blossm/merge-cli-template/src/event_rules.js";
 import { preconditionFailed, resourceNotFound } from "@blossm/errors";
+import { QUEUED } from "@blossm/rpc-delivery-consts";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 
@@ -106,6 +108,10 @@ export default async ({ network, stores, commands, standIns = {} }) => {
     ])
   );
   const notices = [];
+  // Writes a command leaves for a queue, kept here while `holding` is set:
+  // a queue delivers them later and in no promised order.
+  const held = [];
+  let holding = false;
 
   // The notice a store publishes for an event, pushed to every command with
   // a rule for its topic. Nothing waits for it, as nothing does for Pub/Sub.
@@ -219,6 +225,9 @@ export default async ({ network, stores, commands, standIns = {} }) => {
     storeOf[`${config.service}.${config.domain}`] = {
       before,
       events: () => committed,
+      // What is committed, as a copy, and a store made to hold a copy again.
+      committedState: () => structuredClone({ committed, counts }),
+      restore: (state) => ({ committed, counts } = structuredClone(state)),
       // Writes events straight to the store, as a test's starting point, and
       // sends no notice of them. Answers them as stored.
       seed: async (events) => {
@@ -333,13 +342,18 @@ export default async ({ network, stores, commands, standIns = {} }) => {
             context: sentContext,
             claims: sentClaims,
           }),
-      addFn: ({ domain, service, claims, eventData, tx, ...asked }) =>
-        store({ domain, service }).add({
-          eventData,
-          returnOutcomes: asked.returnOutcomes,
-          returnEvents: asked.returnEvents,
-          tx: { ...tx, claims },
-        }),
+      addFn: ({ domain, service, claims, eventData, tx, ...asked }) => {
+        const add = () =>
+          store({ domain, service }).add({
+            eventData,
+            returnOutcomes: asked.returnOutcomes,
+            returnEvents: asked.returnEvents,
+            tx: { ...tx, claims },
+          });
+        if (!holding || !asked.async) return add();
+        held.push(add);
+        return { delivery: QUEUED };
+      },
       eventFn: async (reference) =>
         (await store(reference).event(reference)).body,
       readStepFn: async ({ domain, service, ...step }) =>
@@ -417,11 +431,20 @@ export default async ({ network, stores, commands, standIns = {} }) => {
     // `callerHmac` is the caller's name, as a gateway passes it on.
     request: (
       id,
-      { payload = {}, context, claims, idempotency, options: sent, callerHmac } = {}
+      {
+        payload = {},
+        root,
+        context,
+        claims,
+        idempotency,
+        options: sent,
+        callerHmac,
+      } = {}
     ) =>
       commandOf[id]
         .post({
           payload,
+          ...(root && { root }),
           headers: { issued: new Date().toISOString(), idempotency },
           context,
           claims,
@@ -430,6 +453,25 @@ export default async ({ network, stores, commands, standIns = {} }) => {
         })
         .catch((error) => ({ statusCode: error.statusCode, error })),
     notify,
+    // From here on a write left for a queue waits until it is delivered.
+    holdQueued: () => (holding = true),
+    // Delivers the writes that wait, those `choose` answers and in its
+    // order, and leaves the rest waiting. Answers how many it delivered.
+    deliverQueued: async (choose = (writes) => writes) => {
+      const waiting = held.splice(0);
+      const writes = choose(waiting);
+      held.push(...waiting.filter((write) => !writes.includes(write)));
+      for (const write of writes) await write();
+      return writes.length;
+    },
+    // Everything every store has committed, and a runtime made to hold it
+    // again: a restart keeps what was committed and nothing that was running.
+    committedState: () =>
+      Object.fromEntries(
+        Object.entries(storeOf).map(([name, s]) => [name, s.committedState()])
+      ),
+    restore: (state) =>
+      Object.entries(state).forEach(([name, held]) => storeOf[name].restore(held)),
     // Every notice sent so far, once each has been answered, and the notices
     // those runs caused.
     settled: async () => {

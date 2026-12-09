@@ -166,7 +166,15 @@ it is closed.
   length and a rate limit at the edge. Tries with no caller named share
   one count of five per username. That count of everyone's tries holds
   right passwords too: nothing is taken back from it.
-- **A right password can stay counted as a try.** It is taken back once,
+- **Right passwords at one moment can be refused as too many.** A try is
+  counted before its password is compared and taken back once it is found
+  right. More than five sign-ins to one username from one caller at the
+  same moment, all with the right password, are answered `requests` beyond
+  the five being compared, and sign in when sent again. One address shared
+  by many people who sign in to one account at once would meet it.
+- **A right password can stay counted as a try.** Two sessions that send
+  one username's right password from one caller at one moment are enough:
+  `tools/test/stress_invariants.test.mjs` keeps that as a todo. It is taken back once,
   at the number after its own. When another try from the same caller for
   the same username took that number at that moment, when the store does
   not answer, or when the request dies between the comparison and the
@@ -636,6 +644,16 @@ it is closed.
   If a role's event were lost after its retries they would keep disagreeing:
   repeating the last change (promote again, or demote again) writes the role
   again.
+- **A removal sent twice can undo a later promotion.** Each removal sent
+  before the first one's roles are written queues the removal of the roles
+  again. The 409 above looks at what is written: once the first is delivered
+  the person is off the list and holds no role, so a promotion is let
+  through, and if the second removal is delivered after the promotion's
+  role the person is on the list and holds nothing in the group. They can
+  then act as an admin in the group's own commands and nowhere a gateway
+  weighs the role, and demoting or removing them is refused with that 409
+  each time. Promoting them again writes the role. Found by
+  `tools/test/stress_invariants.test.mjs`, where it is kept as a todo.
 - **Three writers change the list without the group's numbering:** creating a
   scene, a session merging into an account, and revoking a key. On a merge
   the account's principal gets the roles first and the session principal's

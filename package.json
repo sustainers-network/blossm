@@ -40,6 +40,7 @@
     "@blossm/event-store-commit-step": "0.0.4",
     "@blossm/event-store-get-event": "0.0.2",
     "@blossm/event-store-post": "0.0.162",
+    "@blossm/rpc-delivery-consts": "0.0.2",
     "@blossm/gcp-token": "^0.0.89",
     "@blossm/phone-number": "^0.0.10",
     "@blossm/random-int-of-length": "^0.0.12",
