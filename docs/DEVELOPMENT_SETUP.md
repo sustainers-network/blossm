@@ -792,7 +792,11 @@ error.
 
 ### What it runs
 
-```bash
+These are what the tool gives `gcloud`, for the record and not for running
+by hand: the first prints ack ids and each notice's data, which the tool
+reads and never shows.
+
+```text
 gcloud pubsub subscriptions pull event-dead-letters --project=blossm-network-development --limit=<1 or 50> --format=json
 gcloud pubsub subscriptions modify-message-ack-deadline event-dead-letters --project=blossm-network-development --ack-deadline=0 --ack-ids=<ack ids>
 gcloud pubsub topics publish <action>.<domain>.<service> --project=blossm-network-development --message=<the notice>
