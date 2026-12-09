@@ -155,7 +155,7 @@
       step(1, "What this is", "authored", G.next.what, h("p", { class: "big" }, G.intro)),
       step(
         2,
-        "The shape every request takes",
+        "The kinds of procedure",
         "authored",
         G.next.shape,
         h("p", {}, `These are the network's ${G.request.length + G.ways.flatMap((way) => way.steps).length} kinds of procedure, in the order this site reads them. Each domain uses the ones it needs. Open a kind to list every procedure of it and every exception to what is said of it.`),
@@ -338,7 +338,7 @@
         h(
           "p",
           {},
-          `${many(D.components.filter((c) => c.group == id).length, "procedure")}, in columns by kind, in the order a request meets them.${layout.others ? " Below the line, faint, are the procedures of other domains that these touch." : ""} Open a procedure for its contract, or a line for where it was read from.`
+          `${many(D.components.filter((c) => c.group == id).length, "procedure")}, in columns by kind, in the order this site reads them.${layout.others ? " Below the line, faint, are the procedures of other domains that these touch." : ""} Open a procedure for its contract, or a line for where it was read from.`
         ),
         exceptionsOn(id),
         withGroup && groups.has(withGroup) && h("p", { class: "muted" }, `Lines to and from ${groups.get(withGroup).title} are picked out. `, link(toGroup(id), "Show all alike"))

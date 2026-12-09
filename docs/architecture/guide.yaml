@@ -24,7 +24,7 @@ next:
   keeps: Knowing the parts, follow one request through them.
   follow: Once the parts and the journeys are familiar, the whole map can be read.
 
-# 2. The shape every request takes. `request` is the way in, in order. `ways`
+# 2. The kinds of procedure. `request` is the way in, in order. `ways`
 # are the ways back out, each in order. Together they name every kind once,
 # and their order is the order of the columns on a domain's page.
 person: Someone, or another network's machine, sending a request with their token.
@@ -152,10 +152,10 @@ exceptions:
     text: The gateway's own GET / names a view's update channel and reads no token. It refuses a request that names no session, and shows no rows.
   - on: C.core.account.enable-email-factor
     rule: writes-events
-    text: Writes no event itself. It hands the event that turns the mailed code on to challenge.issue, and it is written when the code mailed for that challenge is answered.
+    text: Writes no event itself. It hands the event that turns the mailed code on to challenge.issue. challenge.answer writes it when the code mailed for that challenge is answered and the account has not changed since.
   - on: C.core.account.recover-password
     rule: writes-events
-    text: Writes no event itself. For an account with an email it hands the event that replaces the password to challenge.issue. It is written when the mailed code is answered, or, for an account whose second proof is an authenticator app, once that proof is given too. For a username with no account or no email it hands nothing.
+    text: Writes no event itself. For an account with an email it hands the event that replaces the password to challenge.issue. challenge.answer writes it when the mailed code is answered, or, for an account whose second proof is an authenticator app, once that proof is given too, and in both cases only when the account has not changed since. For a username with no account or no email it hands nothing.
   - on: C.core.session.access
     rule: writes-events
     text: Writes no event. It signs the context it is sent, after checking that the session is not terminated and that the context's account and principal are the session's.
@@ -170,7 +170,7 @@ exceptions:
     text: Writes no event. It hands a notice to Pushpin for the streams held on a channel.
   - on: C.core.challenge.issue-factor
     rule: writes-events
-    text: Writes no event itself. For a challenge that is not there yet it asks challenge.requests to count it and challenge.issue to make it. For one that is there it asks challenge.issue alone, for another token.
+    text: Writes no event itself. For a challenge that is not there yet it asks challenge.requests to count it and, when that is allowed, challenge.issue to make it. For one that is there and not used up it asks challenge.issue alone, for another token. One that is used up it refuses.
   - on: F.public-key
     rule: reads-events
     text: Reads no events. It answers with the public key of a version of the key that signs access tokens.
