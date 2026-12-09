@@ -172,7 +172,9 @@ it is closed.
   same moment, all with the right password, are answered `requests` beyond
   the five being compared, and sign in when sent again. One address shared
   by many people who sign in to one account at once would meet it.
-- **A right password can stay counted as a try.** It is taken back once,
+- **A right password can stay counted as a try.** Two sessions that send
+  one username's right password from one caller at one moment are enough:
+  `tools/test/stress_invariants.test.mjs` keeps that as a todo. It is taken back once,
   at the number after its own. When another try from the same caller for
   the same username took that number at that moment, when the store does
   not answer, or when the request dies between the comparison and the
