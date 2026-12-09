@@ -973,24 +973,68 @@ test("cleaning up gets 5 minutes: what is not tried by then is listed", async ()
 
 const evidenceFor = (report, counts = {}) => ({
   window: { from: report.evidence.from, to: report.evidence.to },
-  subscriptions: { "scenes-projection": { backlog: 0, deadLetters: 0 }, "event-dead-letters": { backlog: 0, deadLetters: 0, ...counts } },
-  queues: { "core-group": { backlog: 0, deadLetters: 0 } },
+  subscriptions: {
+    "scenes-projection": { backlog: 0, deadLetters: null },
+    "core-command": { backlog: 0, deadLetters: 0, ...counts },
+  },
+  queues: { "core-group": { backlog: 0, deadLetters: null } },
 });
 
 test("the owner's evidence makes the verdict: all zero passes, anything else fails, and a failed run stays failed", async () => {
   const { report } = await canary();
+  // The window evidence is for is the report's own start and end.
+  assert.deepEqual([report.evidence.from, report.evidence.to], [report.startedAt, report.endedAt]);
   const passed = attach(report, evidenceFor(report));
   assert.deepEqual([passed.passed, passed.incomplete, passed.clientPassed], [true, false, true]);
   assert.match(markdown(passed), /^# Stress canary abc123: passed\n/);
-  assert.match(markdown(passed), /\| queue backlog and dead letters, by the owner \| 0 \| pass \|/);
+  // Backlog and forwards have a row each, and what has no dead letters is
+  // counted as that, not as a zero.
+  assert.match(markdown(passed), /\| backlog after the drain, of 2 subscriptions and 1 queues \| 0 \| pass \|/);
+  assert.match(
+    markdown(passed),
+    /\| Pub\/Sub dead-letter forwards during the evidence window, of the 1 subscriptions with a dead-letter policy \(not applicable to 2 subscriptions and queues\) \| 0 \| pass \|/
+  );
   assert.ok(!passed.missing.some((line) => line.startsWith("queue backlog")));
-  assert.deepEqual(passed.evidence.owner.queues, { "core-group": { backlog: 0, deadLetters: 0 } });
+  // What no evidence shows stays said, once.
+  assert.equal(passed.missing.filter((line) => line.startsWith("Cloud Tasks retry exhaustion")).length, 1);
+  assert.match(markdown(passed), /- Cloud Tasks retry exhaustion: a task that runs out of tries is deleted/);
+  // Null is kept as null.
+  assert.deepEqual(passed.evidence.owner.queues, { "core-group": { backlog: 0, deadLetters: null } });
+  assert.deepEqual(passed.evidence.owner.subscriptions["scenes-projection"], { backlog: 0, deadLetters: null });
 
-  for (const counts of [{ backlog: 2 }, { deadLetters: 1 }]) {
+  for (const [counts, rows] of [
+    [{ backlog: 2 }, /queues \| 2 \| FAIL \|\n.*queues\) \| 0 \| pass \|/],
+    [{ deadLetters: 1 }, /queues \| 0 \| pass \|\n.*queues\) \| 1 \| FAIL \|/],
+    // Never added up into one count.
+    [{ backlog: 2, deadLetters: 3 }, /queues \| 2 \| FAIL \|\n.*queues\) \| 3 \| FAIL \|/],
+  ]) {
     const failed = attach(report, evidenceFor(report, counts));
     assert.deepEqual([failed.passed, failed.incomplete], [false, false]);
     assert.match(markdown(failed), /^# Stress canary abc123: FAILED: the owner's evidence shows backlog or dead letters\n/);
+    assert.match(markdown(failed), rows);
   }
+  // A backlog where dead letters do not apply still fails.
+  const waiting = evidenceFor(report);
+  waiting.queues["core-group"].backlog = 1;
+  assert.equal(attach(report, waiting).passed, false);
+
+  // A name is only ever a key: `__proto__` among them is refused as a name,
+  // and changes nothing.
+  const proto = JSON.parse(
+    JSON.stringify(evidenceFor(report)).replace('"core-group"', '"__proto__"')
+  );
+  assert.ok(Object.hasOwn(proto.queues, "__proto__"));
+  const kept = attach(report, proto);
+  assert.deepEqual(Object.keys(kept.evidence.owner.queues), ["__proto__"]);
+  assert.ok(Object.hasOwn(kept.evidence.owner.queues, "__proto__"));
+  assert.equal(Object.getPrototypeOf(kept.evidence.owner.queues), Object.prototype);
+  assert.equal({}.backlog, undefined);
+  const protoBacklog = structuredClone(proto);
+  Object.defineProperty(protoBacklog.queues, "__proto__", {
+    value: { backlog: 5, deadLetters: null },
+    enumerable: true,
+  });
+  assert.equal(attach(report, protoBacklog).passed, false);
 
   // Evidence that does not cover the run and its drain, or is not whole.
   const good = evidenceFor(report);
@@ -1000,10 +1044,23 @@ test("the owner's evidence makes the verdict: all zero passes, anything else fai
     { ...good, window: {} },
     { ...good, subscriptions: {} },
     { ...good, queues: undefined },
+    // Null is for dead letters that do not apply, and for nothing else: a
+    // field left out, a backlog, or a reading that was not made.
     { ...good, queues: { q: { backlog: 0 } } },
-    { ...good, queues: { q: { backlog: "0", deadLetters: 0 } } },
-    { ...good, queues: { q: { backlog: -1, deadLetters: 0 } } },
-    { ...good, queues: { "someone@example.com": { backlog: 0, deadLetters: 0 } } },
+    { ...good, queues: { q: { backlog: 0, deadLetters: undefined } } },
+    { ...good, queues: { q: { backlog: null, deadLetters: null } } },
+    { ...good, subscriptions: { s: { backlog: null, deadLetters: 0 } } },
+    { ...good, subscriptions: { s: { deadLetters: null } } },
+    { ...good, subscriptions: { s: { backlog: 0 } } },
+    { ...good, subscriptions: { s: { backlog: 0, deadLetters: "n/a" } } },
+    { ...good, subscriptions: { s: { backlog: 0, deadLetters: -1 } } },
+    { ...good, subscriptions: { s: { backlog: 0, deadLetters: 0.5 } } },
+    { ...good, subscriptions: { s: { backlog: 2 ** 53, deadLetters: 0 } } },
+    // A queue has no dead letters to count.
+    { ...good, queues: { q: { backlog: 0, deadLetters: 0 } } },
+    { ...good, queues: { q: { backlog: "0", deadLetters: null } } },
+    { ...good, queues: { q: { backlog: -1, deadLetters: null } } },
+    { ...good, queues: { "someone@example.com": { backlog: 0, deadLetters: null } } },
     {},
     null,
   ])

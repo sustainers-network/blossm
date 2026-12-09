@@ -943,13 +943,16 @@ export const run = async ({
   const sent = load.filter(({ started }) => started != undefined).length;
   const latenessP95 = spread(lateness).p95;
   const valid = loopP99 <= 20 && latenessP95 <= 1000 / rate;
+  // Read once: the report's end is the end of the window its evidence is
+  // for, to the millisecond.
+  const ended = wall(now());
   const report = {
     schema: 2,
     profile: "canary",
     runTag: tag,
     target: network,
     startedAt: wall(t0),
-    endedAt: wall(now()),
+    endedAt: ended,
     caps: { total, rate, inFlight, reserve, ceilings: HARD },
     // `passed` is the whole verdict, and stays false until the owner's
     // evidence is attached: the client gates alone are `clientPassed`.
@@ -965,7 +968,7 @@ export const run = async ({
     // end of the drain.
     evidence: {
       from: wall(t0),
-      to: wall(now()),
+      to: ended,
       drainedSeconds: clientPassed ? DRAIN / 1000 : 0,
       lastRequestAt: wall(sendingEnded),
       owner: null,
@@ -1034,20 +1037,32 @@ export const run = async ({
       "deployed revision and configuration",
       "bytes sent and received",
       "journeys not run: registration collision, the limit boundaries, the authenticator factor, and keys, DNS and connections",
+      TASKS_UNOBSERVED,
     ],
   };
   return { report, samples };
 };
 
+// What a passing run still does not show, with or without evidence.
+const TASKS_UNOBSERVED =
+  "Cloud Tasks retry exhaustion: a task that runs out of tries is deleted, and nothing read here observes that";
+
 // A report with the owner's evidence in it, and its verdict worked out
-// again. The evidence is the owner's reading of every subscription and
-// queue once the drain was over:
+// again. The evidence is a reading of every subscription and queue once the
+// drain was over, as tools/stress/evidence.mjs writes it:
 //   { "window": { "from": "<ISO time>", "to": "<ISO time>" },
-//     "subscriptions": { "<name>": { "backlog": 0, "deadLetters": 0 } },
-//     "queues": { "<name>": { "backlog": 0, "deadLetters": 0 } } }
+//     "subscriptions": { "<name>": { "backlog": 0, "deadLetters": 0 },
+//                        "<name>": { "backlog": 0, "deadLetters": null } },
+//     "queues": { "<name>": { "backlog": 0, "deadLetters": null } } }
+// `backlog` is what was still waiting after the drain. `deadLetters` is what
+// a subscription forwarded to its dead letters in the window, and `null`
+// where that does not apply: a subscription with no dead-letter policy, and
+// every queue, since Cloud Tasks has no dead letters. `null` is never a
+// zero and never a missing reading: a field left out is refused.
 // The window has to cover the report's `evidence.from` to `evidence.to`,
-// and there has to be at least one of each. Every count has to be 0 for the
-// run to pass. Only names and counts are taken into the report.
+// and there has to be at least one of each. The run passes when every
+// backlog is 0 and every count of dead letters that applies is 0. Only names
+// and counts are taken into the report.
 export const attach = (report, given) => {
   const bad = (what) => {
     throw new Error(`The evidence is not usable: ${what}`);
@@ -1056,35 +1071,67 @@ export const attach = (report, given) => {
   const [from, to] = [time(given?.window?.from), time(given?.window?.to)];
   if (!(from <= Date.parse(report.evidence.from) && to >= Date.parse(report.evidence.to)))
     bad(`its window has to cover ${report.evidence.from} to ${report.evidence.to}`);
+  const count = (value) => Number.isSafeInteger(value) && value >= 0;
+  // Built from entries, so that no name, `__proto__` included, is anything
+  // but a key.
+  const taken = (kind) => {
+    const entries = exactly(given[kind], Object.keys(given[kind] || {}).sort())
+      ? Object.entries(given[kind])
+      : [];
+    if (!entries.length) bad(`no ${kind}`);
+    return Object.fromEntries(
+      entries.map(([name, counted]) => {
+        if (!str(name, /^[\w.-]{1,200}$/)) bad(`a name among the ${kind}`);
+        if (
+          !exactly(counted, ["backlog", "deadLetters"]) ||
+          !count(counted.backlog) ||
+          !(counted.deadLetters === null || (kind == "subscriptions" && count(counted.deadLetters)))
+        )
+          bad(
+            `${name} needs backlog, a count, and deadLetters, ${kind == "queues" ? "null: a queue has none" : "a count or null"}`
+          );
+        return [name, { backlog: counted.backlog, deadLetters: counted.deadLetters }];
+      })
+    );
+  };
   const owner = {
     window: { from: new Date(from).toISOString(), to: new Date(to).toISOString() },
+    subscriptions: taken("subscriptions"),
+    queues: taken("queues"),
   };
-  for (const kind of ["subscriptions", "queues"]) {
-    const entries = Object.entries(exactly(given[kind], Object.keys(given[kind] || {}).sort()) ? given[kind] : {});
-    if (!entries.length) bad(`no ${kind}`);
-    owner[kind] = {};
-    for (const [name, counted] of entries) {
-      if (!str(name, /^[\w.-]{1,200}$/)) bad(`a name among the ${kind}`);
-      if (
-        !exactly(counted, ["backlog", "deadLetters"]) ||
-        !Object.values(counted).every((count) => Number.isInteger(count) && count >= 0)
-      )
-        bad(`${name} needs backlog and deadLetters, each a count`);
-      owner[kind][name] = { backlog: counted.backlog, deadLetters: counted.deadLetters };
-    }
-  }
-  owner.pass = ["subscriptions", "queues"].every((kind) =>
-    Object.values(owner[kind]).every(
-      ({ backlog, deadLetters }) => backlog + deadLetters == 0
-    )
+  // Backlog and forwards are held apart and never added up: a message a
+  // subscription forwarded is also backlog of the dead letters' own
+  // subscription.
+  owner.pass = [...Object.values(owner.subscriptions), ...Object.values(owner.queues)].every(
+    ({ backlog, deadLetters }) => backlog == 0 && (deadLetters === null || deadLetters == 0)
   );
   return {
     ...report,
     passed: report.clientPassed && report.valid && owner.pass,
     incomplete: false,
     evidence: { ...report.evidence, owner },
-    missing: report.missing.filter((line) => line != DRAIN_EVIDENCE),
+    missing: [
+      ...report.missing.filter((line) => line != DRAIN_EVIDENCE && line != TASKS_UNOBSERVED),
+      TASKS_UNOBSERVED,
+    ],
   };
+};
+
+// The rows of a report for what the owner's evidence shows.
+const ownerRows = (r) => {
+  const { owner } = r.evidence;
+  if (!owner)
+    return [
+      `| all subscription and queue backlog after the drain, and configured Pub/Sub dead-letter forwards during the evidence window | not attached | ${r.clientPassed ? "MISSING" : "not needed: the run failed"} |`,
+    ];
+  const all = [...Object.values(owner.subscriptions), ...Object.values(owner.queues)];
+  const sum = (list, field) => list.reduce((total, counted) => total + counted[field], 0);
+  const applies = all.filter(({ deadLetters }) => deadLetters !== null);
+  const [backlog, forwards] = [sum(all, "backlog"), sum(applies, "deadLetters")];
+  return [
+    `| backlog after the drain, of ${Object.keys(owner.subscriptions).length} subscriptions and ${Object.keys(owner.queues).length} queues | ${backlog} | ${backlog ? "FAIL" : "pass"} |`,
+    `| Pub/Sub dead-letter forwards during the evidence window, of the ${applies.length} subscriptions with a dead-letter policy (not applicable to ${all.length - applies.length} subscriptions and queues) | ${forwards} | ${forwards ? "FAIL" : "pass"} |`,
+  ];
 };
 
 export const markdown = (r) =>
@@ -1101,12 +1148,10 @@ export const markdown = (r) =>
     ...Object.entries(r.gates).map(
       ([name, { count, pass }]) => `| ${name} | ${count} | ${pass ? "pass" : "FAIL"} |`
     ),
-    r.evidence.owner
-      ? `| queue backlog and dead letters, by the owner | ${[...Object.values(r.evidence.owner.subscriptions), ...Object.values(r.evidence.owner.queues)].reduce((sum, c) => sum + c.backlog + c.deadLetters, 0)} | ${r.evidence.owner.pass ? "pass" : "FAIL"} |`
-      : `| queue backlog and dead letters, by the owner | not attached | ${r.clientPassed ? "MISSING" : "not needed: the run failed"} |`,
+    ...ownerRows(r),
     "",
     r.evidence.owner
-      ? ""
+      ? `The owner's evidence covers ${r.evidence.owner.window.from} to ${r.evidence.owner.window.to}.`
       : `The owner's evidence has to cover ${r.evidence.from} to ${r.evidence.to}, which ends ${r.evidence.drainedSeconds} seconds after the last request.`,
     `Answers: ${Object.entries(r.requests.byStatus).map(([k, v]) => `${v} ${k}`).join(", ") || "none"}.`,
     `Read again before showing: ${r.convergence.readAgain}.`,
