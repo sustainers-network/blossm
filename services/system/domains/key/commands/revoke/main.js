@@ -1,6 +1,6 @@
 import deps from "./deps.js";
 
-export default async ({ root, context, aggregateFn }) => {
+export default async ({ root, context, aggregateFn, commandFn }) => {
   const node = context.node;
 
   const keyAggregate = await aggregateFn(root);
@@ -9,9 +9,8 @@ export default async ({ root, context, aggregateFn }) => {
   if (keyAggregate.state.domain.root != node.root)
     throw deps.forbiddenError.message("A key can only be revoked by its node.");
 
-  // Take away what a key holds: its role over the node, so a connection
-  // token it already opened stops passing the gateways' permission checks,
-  // and its place in the scene's group.
+  // Take away the key's role over the node, so a connection token it
+  // already opened stops passing the gateways' permission checks.
   const removeRole = {
     domain: "principal",
     service: "core",
@@ -28,36 +27,32 @@ export default async ({ root, context, aggregateFn }) => {
             network: node.network,
           },
         },
-        // Both rungs: an admin may have promoted the key.
-        ...["GroupMember", "GroupAdmin"].map((id) => ({
-          id,
-          subject: {
-            root: context.group.root,
-            domain: "group",
-            service: context.group.service,
-            network: context.group.network,
-          },
-        })),
       ],
     },
   };
 
-  // An admin may have promoted the key, so it comes off the group's list of
-  // admins as well. Not numbered: a revocation must not wait on the group.
-  const removeAdmin = {
-    domain: "group",
-    service: context.group.service,
-    network: context.group.network,
-    action: "remove-admins",
-    root: context.group.root,
-    payload: { admins: [keyAggregate.state.principal.root] },
+  // And its place in the scene's group, once the revocation is written:
+  // everything it holds there, an admin's place too if it was promoted.
+  // `group.change-principals` owns who is in a group and writes it. When it
+  // fails the request does, with the key revoked, and revoking again runs
+  // this again. For a key that holds nothing in the group it writes nothing.
+  const thenFn = async () => {
+    await commandFn({
+      domain: "group",
+      service: context.group.service,
+      name: "change-principals",
+      root: context.group.root,
+      options: {
+        operation: "set",
+        principals: [{ ...keyAggregate.state.principal, roles: [] }],
+      },
+    });
   };
 
-  // Already revoked. The role removal is sent again all the same: it is
-  // queued after the revocation is written, so an earlier attempt can have
-  // revoked the key and failed before the removal was queued. Removing a role
-  // that is already gone changes nothing.
-  if (keyAggregate.state.revoked) return { events: [removeRole, removeAdmin] };
+  // Already revoked. What the key held is taken away all the same: an
+  // earlier attempt can have revoked the key and failed before that was
+  // done. Removing a role that is already gone changes nothing.
+  if (keyAggregate.state.revoked) return { events: [removeRole], thenFn };
 
   return {
     events: [
@@ -69,7 +64,7 @@ export default async ({ root, context, aggregateFn }) => {
         payload: { revoked: deps.stringDate() },
       },
       removeRole,
-      removeAdmin,
     ],
+    thenFn,
   };
 };

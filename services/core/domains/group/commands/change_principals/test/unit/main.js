@@ -303,6 +303,40 @@ describe("Command handler unit tests", () => {
     assert.deepEqual(f.applied.map(({ principal }) => principal), [member.root]);
   });
 
+  it("should read again when a set loses its number, and write nothing when it finds what it asked for", async () => {
+    const f = await grouped();
+    const key = who("key");
+    const set = { operation: "set", principals: [{ ...key, roles: ["GroupMember"] }] };
+    // The same step, run for a request and for a notice at one moment: the
+    // other run writes between this one's reads and its write.
+    let crossed = false;
+    const result = await main({
+      root,
+      options: set,
+      aggregateFn: async (...args) => {
+        const found = await f.aggregateFn(...args);
+        if (!crossed && args[0] != root) {
+          crossed = true;
+          await f.ask("set", set);
+        }
+        return found;
+      },
+      logEventsFn: f.logEventsFn,
+      commandFn: f.commandFn,
+    });
+    assert.deepEqual(result, { statusCode: 204 });
+    assert.equal(f.writes.length, 1);
+    assert.deepEqual(roles(f, key), ["GroupMember"]);
+  });
+
+  it("should make no group for a set that names no network", async () => {
+    const f = fixture();
+    await assert.rejects(f.ask("set", { principals: [{ ...member, roles: [] }] }), {
+      statusCode: 404,
+    });
+    assert.deepEqual(f.writes, []);
+  });
+
   it("should send a record that never reached its principal there again, and answer 202", async () => {
     const f = await grouped();
     f.fixtureState.applies = false;

@@ -216,8 +216,15 @@ race("one node is registered thirty-two times with one idempotency value at one 
     assert.deepEqual(reply.body.receipt, replies[0].body.receipt);
   assert.deepEqual(actions(r, "system.node"), ["register", "complete"]);
   assert.deepEqual(actions(r, "core.scene"), ["register", "complete"]);
-  assert.deepEqual(actions(r, "core.principal"), ["add-roles"]);
-  assert.deepEqual(actions(r, "core.group"), ["add-admins", "add-networks"]);
+  // One group, made once, with one record of its founder, written to the
+  // founder once.
+  assert.deepEqual(actions(r, "core.principal"), ["set-group-roles"]);
+  assert.deepEqual(actions(r, "core.group"), [
+    "set-principal-roles",
+    "set-admins",
+    "add-networks",
+    "complete-principal-roles",
+  ]);
   assert.deepEqual(actions(r, "core.session"), ["start", "upgrade"]);
 });
 

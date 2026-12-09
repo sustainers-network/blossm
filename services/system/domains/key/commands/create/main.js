@@ -7,7 +7,12 @@ const rule = "create.key.system";
 // done. `operation.source` is the stored event and `operation.id` its hash.
 // Everything written is taken from that event, so a second run writes the
 // same. The secret is not in the event, so nothing here can know or answer it.
-const setUp = async ({ operation: { id, source }, context, logEventsFn }) => {
+const setUp = async ({
+  operation: { id, source },
+  context,
+  commandFn,
+  logEventsFn,
+}) => {
   const { principal, roles } = source.payload;
   const key = {
     root: source.headers.root,
@@ -15,8 +20,8 @@ const setUp = async ({ operation: { id, source }, context, logEventsFn }) => {
     network: process.env.NETWORK,
   };
 
-  // The key's own principal: its roles and what it is the principal of, both
-  // written together.
+  // The key's own principal: its roles over the node and what it is the
+  // principal of, both written together.
   await logEventsFn(
     [
       {
@@ -34,18 +39,6 @@ const setUp = async ({ operation: { id, source }, context, logEventsFn }) => {
                 network: context.node.network,
               },
             })),
-            // A key is a member of the scene's group, like anyone who acts
-            // in the scene. Its tokens name the scene, and a scene's token
-            // only works for a principal with a role in the scene's group.
-            {
-              id: "GroupMember",
-              subject: {
-                root: context.group.root,
-                domain: "group",
-                service: context.group.service,
-                network: context.group.network,
-              },
-            },
           ],
         },
         root: principal.root,
@@ -62,6 +55,23 @@ const setUp = async ({ operation: { id, source }, context, logEventsFn }) => {
     { step: "principal-setup" }
   );
 
+  // A key is a member of the scene's group, like anyone who acts in the
+  // scene. Its tokens name the scene, and a scene's token only works for a
+  // principal with a role in the scene's group. `group.change-principals`
+  // owns who is in a group and writes it. A second run finds the key a
+  // member and writes nothing.
+  await commandFn({
+    domain: "group",
+    service: context.group.service,
+    name: "change-principals",
+    root: context.group.root,
+    options: {
+      operation: "set",
+      principals: [{ ...principal, roles: ["GroupMember"] }],
+    },
+    step: "group-member",
+  });
+
   return {
     events: [
       {
@@ -75,8 +85,15 @@ const setUp = async ({ operation: { id, source }, context, logEventsFn }) => {
   };
 };
 
-export default async ({ operation, payload, context, aggregateFn, logEventsFn }) => {
-  if (operation) return setUp({ operation, context, logEventsFn });
+export default async ({
+  operation,
+  payload,
+  context,
+  aggregateFn,
+  commandFn,
+  logEventsFn,
+}) => {
+  if (operation) return setUp({ operation, context, commandFn, logEventsFn });
 
   const node = context.domain == "node" && context.node;
 

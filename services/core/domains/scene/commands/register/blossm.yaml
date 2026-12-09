@@ -129,6 +129,17 @@ testing:
       domain: session
       procedure: command
       service: core
+    # The real command that owns who is in a group, called to make the
+    # scene's group with its founder as admin.
+    - name: change-principals
+      domain: group
+      procedure: command
+      service: core
+    # The real command that one calls to write the founder their roles.
+    - name: apply-principal
+      domain: group
+      procedure: command
+      service: core
     # The principal store, where the founder's roles are written.
     - domain: principal
       procedure: event-store

@@ -61,8 +61,9 @@ const same = (a, b) => a.root == b.root;
 // themselves. A member removes only themselves.
 //
 // `set`, for those principals: each holds exactly the roles named. No one is
-// asked for: its callers are commands that have decided already. A group
-// that is not there is made on `root`, with `options.network` let in.
+// asked for: its callers are commands that have decided already. With
+// `options.network` named, a group that is not there is made on `root` with
+// that network let in.
 //
 // `move`, from `options.from` to `options.to`: the second holds what both
 // held, the first nothing, and the first's place among the admins is the
@@ -85,194 +86,215 @@ export default async ({
       "This is not something to ask of a group."
     );
 
-  const found =
-    root || operation != "add"
-      ? await aggregateFn(root, { notFoundThrows: operation != "set" })
-      : undefined;
-  const group = {
-    root: root || deps.uuid(),
-    service: process.env.SERVICE,
-    network: process.env.NETWORK,
-  };
-  // Read from the group, not from anyone's roles: the list changes in order
-  // with the group, so someone who has just stepped down or been put out is
-  // refused at once.
-  const admins = found?.state.admins || [];
-
-  // A principal's record as it is, and what it says is held.
-  const read = async ({ root, service, network }) => {
-    const slice = rootFor([
-      "group.principal",
-      group.network,
-      group.service,
-      group.root,
-      root,
-    ]);
-    const record =
-      found && (await aggregateFn(slice, { notFoundThrows: false }));
-    return {
-      principal: { root, service, network },
-      slice,
-      record,
-      held: record?.state.roles || [],
+  const change = async () => {
+    const found =
+      root || operation != "add"
+        ? await aggregateFn(root, {
+            notFoundThrows: !(operation == "set" && network),
+          })
+        : undefined;
+    const group = {
+      root: root || deps.uuid(),
+      service: process.env.SERVICE,
+      network: process.env.NETWORK,
     };
-  };
+    // Read from the group, not from anyone's roles: the list changes in order
+    // with the group, so someone who has just stepped down or been put out is
+    // refused at once.
+    const admins = found?.state.admins || [];
 
-  if (found && (operation == "add" || operation == "remove")) {
-    if (!(found.state.networks || []).includes(context.network)) refuse();
-    const admin = admins.includes(context.principal.root);
-    if (operation == "add" && !admin) refuse();
-    if (operation == "remove") {
-      const self = (principal) => same(principal, context.principal);
-      if (!admin && !(await read(context.principal)).held.length) refuse();
-      // A member can leave. Only an admin changes anyone else.
-      if (!admin && principals.some((principal) => !self(principal))) refuse();
-      // An admin can't leave or step down on their own, so the admin who
-      // acts is still one afterwards and the group is never left without.
-      if (admin && principals.some(self))
-        throw deps.forbiddenError.message(
-          "Another admin has to remove you from this group."
-        );
-    }
-  }
-
-  // Each principal's record with what it is to hold next.
-  let pairs;
-  if (operation == "move") {
-    const [source, destination] = same(from, to)
-      ? []
-      : await Promise.all([read(from), read(to)]);
-    pairs = source
-      ? [
-          { ...source, next: [] },
-          { ...destination, next: exact([...destination.held, ...source.held]) },
-        ]
-      : [];
-  } else {
-    let named = principals;
-    if (operation == "add" && !found) {
-      // A new group always starts with its creator as an admin, so it starts
-      // with one.
-      const own = principals.find((principal) =>
-        same(principal, context.principal)
-      );
-      named = [
-        { ...context.principal, roles: ["GroupAdmin", ...(own?.roles || [])] },
-        ...principals.filter((principal) => principal != own),
-      ];
-    }
-    pairs = await Promise.all(
-      named.map(async (principal) => {
-        const pair = await read(principal);
-        const { roles } = principal;
-        return {
-          ...pair,
-          next:
-            operation == "set"
-              ? exact(roles)
-              : operation == "add"
-              ? exact([...pair.held, "GroupMember", ...roles])
-              : !roles
-              ? []
-              : roles.includes("GroupAdmin")
-              ? pair.held.filter((id) => id != "GroupAdmin")
-              : pair.held,
-        };
-      })
-    );
-  }
-
-  // What a principal holds in the group as its own store has it.
-  const effective = async ({ root }) => {
-    const principal = await aggregateFn(root, {
-      domain: "principal",
-      notFoundThrows: false,
-    });
-    return (principal?.state.roles || [])
-      .filter(
-        ({ subject }) =>
-          subject.root == group.root &&
-          subject.domain == "group" &&
-          subject.service == group.service &&
-          subject.network == group.network
-      )
-      .map(({ id }) => id);
-  };
-
-  // A record that is to say something else is written. One that says it
-  // already and has not reached its principal is sent there again. One that
-  // has, while the principal holds something else, is written again at a
-  // new revision.
-  const writes = [];
-  const unfinished = [];
-  for (const pair of pairs) {
-    const { record, held, next, principal } = pair;
-    if (!agree(held, next)) writes.push(pair);
-    else if (record && record.state.applied !== record.state.revision)
-      unfinished.push({ slice: pair.slice, revision: record.state.revision });
-    else if (!agree(await effective(principal), next)) writes.push(pair);
-  }
-
-  const written = writes.map(({ principal, slice, record, next }) => {
-    const revision = record ? record.lastEventNumber + 1 : 0;
-    return {
-      slice,
-      revision,
-      event: {
-        action: "set-principal-roles",
-        root: slice,
-        correctNumber: revision,
-        payload: { group, principal, roles: next, revision },
-      },
+    // A principal's record as it is, and what it says is held.
+    const read = async ({ root, service, network }) => {
+      const slice = rootFor([
+        "group.principal",
+        group.network,
+        group.service,
+        group.root,
+        root,
+      ]);
+      const record =
+        found && (await aggregateFn(slice, { notFoundThrows: false }));
+      return {
+        principal: { root, service, network },
+        slice,
+        record,
+        held: record?.state.roles || [],
+      };
     };
-  });
 
-  if (written.length) {
-    const listed = new Set(admins);
-    for (const { principal, next } of writes)
-      if (next.includes("GroupAdmin")) listed.add(principal.root);
-      else listed.delete(principal.root);
-    await logEventsFn([
-      ...written.map(({ event }) => event),
-      // Written with every change, the same list too: the change then takes
-      // the group's next number, and one read before another change to the
-      // group was written is refused.
-      {
-        action: "set-admins",
-        root: group.root,
-        correctNumber: found ? found.lastEventNumber + 1 : 0,
-        payload: { admins: [...listed] },
-      },
-      // A new group lets in the network it was made from.
-      ...(found
+    if (found && (operation == "add" || operation == "remove")) {
+      if (!(found.state.networks || []).includes(context.network)) refuse();
+      const admin = admins.includes(context.principal.root);
+      if (operation == "add" && !admin) refuse();
+      if (operation == "remove") {
+        const self = (principal) => same(principal, context.principal);
+        if (!admin && !(await read(context.principal)).held.length) refuse();
+        // A member can leave. Only an admin changes anyone else.
+        if (!admin && principals.some((principal) => !self(principal))) refuse();
+        // An admin can't leave or step down on their own, so the admin who
+        // acts is still one afterwards and the group is never left without.
+        if (admin && principals.some(self))
+          throw deps.forbiddenError.message(
+            "Another admin has to remove you from this group."
+          );
+      }
+    }
+
+    // Each principal's record with what it is to hold next.
+    let pairs;
+    if (operation == "move") {
+      const [source, destination] = same(from, to)
         ? []
-        : [
-            {
-              action: "add-networks",
-              root: group.root,
-              payload: { networks: [network || context.network] },
-            },
-          ]),
-    ]);
-  }
+        : await Promise.all([read(from), read(to)]);
+      pairs = source
+        ? [
+            { ...source, next: [] },
+            { ...destination, next: exact([...destination.held, ...source.held]) },
+          ]
+        : [];
+    } else {
+      let named = principals;
+      if (operation == "add" && !found) {
+        // A new group always starts with its creator as an admin, so it starts
+        // with one.
+        const own = principals.find((principal) =>
+          same(principal, context.principal)
+        );
+        named = [
+          { ...context.principal, roles: ["GroupAdmin", ...(own?.roles || [])] },
+          ...principals.filter((principal) => principal != own),
+        ];
+      }
+      pairs = await Promise.all(
+        named.map(async (principal) => {
+          const pair = await read(principal);
+          const { roles } = principal;
+          return {
+            ...pair,
+            next:
+              operation == "set"
+                ? exact(roles)
+                : operation == "add"
+                ? exact([...pair.held, "GroupMember", ...roles])
+                : !roles
+                ? []
+                : roles.includes("GroupAdmin")
+                ? pair.held.filter((id) => id != "GroupAdmin")
+                : pair.held,
+          };
+        })
+      );
+    }
 
-  // Each record is written to its principal before this answers. The
-  // record's own notice does the same, so a request that stops here is
-  // finished without it, and asking again finds the record unfinished and
-  // sends it again.
-  await Promise.all(
-    [...written, ...unfinished].map(({ slice, revision }) =>
-      commandFn({
-        domain: "group",
-        name: "apply-principal",
-        options: { slice, revision },
-      })
-    )
-  );
+    // What a principal holds in the group as its own store has it.
+    const effective = async ({ root }) => {
+      const principal = await aggregateFn(root, {
+        domain: "principal",
+        notFoundThrows: false,
+      });
+      return (principal?.state.roles || [])
+        .filter(
+          ({ subject }) =>
+            subject.root == group.root &&
+            subject.domain == "group" &&
+            subject.service == group.service &&
+            subject.network == group.network
+        )
+        .map(({ id }) => id);
+    };
 
-  if (!written.length && !unfinished.length) return { statusCode: 204 };
-  return {
-    statusCode: 202,
-    ...(!found && { response: { receipt: { group } } }),
+    // A record that is to say something else is written. One that says it
+    // already and has not reached its principal is sent there again. One that
+    // has, while the principal holds something else, is written again at a
+    // new revision.
+    const writes = [];
+    const unfinished = [];
+    for (const pair of pairs) {
+      const { record, held, next, principal } = pair;
+      if (!agree(held, next)) writes.push(pair);
+      else if (record && record.state.applied !== record.state.revision)
+        unfinished.push({ slice: pair.slice, revision: record.state.revision });
+      else if (!agree(await effective(principal), next)) writes.push(pair);
+    }
+
+    const written = writes.map(({ principal, slice, record, next }) => {
+      const revision = record ? record.lastEventNumber + 1 : 0;
+      return {
+        slice,
+        revision,
+        event: {
+          action: "set-principal-roles",
+          root: slice,
+          correctNumber: revision,
+          payload: { group, principal, roles: next, revision },
+        },
+      };
+    });
+
+    if (written.length) {
+      const listed = new Set(admins);
+      for (const { principal, next } of writes)
+        if (next.includes("GroupAdmin")) listed.add(principal.root);
+        else listed.delete(principal.root);
+      try {
+        await logEventsFn([
+          ...written.map(({ event }) => event),
+          // Written with every change, the same list too: the change then takes
+          // the group's next number, and one read before another change to the
+          // group was written is refused.
+          {
+            action: "set-admins",
+            root: group.root,
+            correctNumber: found ? found.lastEventNumber + 1 : 0,
+            payload: { admins: [...listed] },
+          },
+          // A new group lets in the network it was made from.
+          ...(found
+            ? []
+            : [
+                {
+                  action: "add-networks",
+                  root: group.root,
+                  payload: { networks: [network || context.network] },
+                },
+              ]),
+        ]);
+      } catch (error) {
+        // `set` and `move` are asked for as a step of work that is run by a
+        // request and by a notice at one moment, and the two ask for the same
+        // thing: the one that loses its number reads again, and finds it done
+        // or does it. Each loss is another write that landed, so the tries
+        // end. `add` and `remove` are refused: who may was read with the
+        // number.
+        if (error.statusCode != 412 || !["set", "move"].includes(operation))
+          throw error;
+        return;
+      }
+    }
+
+    // Each record is written to its principal before this answers. The
+    // record's own notice does the same, so a request that stops here is
+    // finished without it, and asking again finds the record unfinished and
+    // sends it again.
+    await Promise.all(
+      [...written, ...unfinished].map(({ slice, revision }) =>
+        commandFn({
+          domain: "group",
+          name: "apply-principal",
+          options: { slice, revision },
+        })
+      )
+    );
+
+    if (!written.length && !unfinished.length) return { statusCode: 204 };
+    return {
+      statusCode: 202,
+      ...(!found && { response: { receipt: { group } } }),
+    };
   };
+
+  for (;;) {
+    const result = await change();
+    if (result) return result;
+  }
 };

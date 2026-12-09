@@ -68,6 +68,8 @@ const start = async () => {
       `${core}/session/commands/save`,
       `${core}/scene/commands/register`,
       `${core}/scene/commands/delete`,
+      `${core}/group/commands/change_principals`,
+      `${core}/group/commands/apply_principal`,
       `${core}/challenge/commands/issue`,
       `${core}/challenge/commands/issue-factor`,
       `${core}/challenge/commands/requests`,
@@ -86,6 +88,7 @@ const start = async () => {
       `${system}/node/commands/register`,
       `${system}/node/commands/verify`,
       `${system}/key/commands/create`,
+      `${system}/key/commands/revoke`,
     ],
   });
   await r.store("core.session").seed([{ root: session.root, action: "start" }]);
@@ -111,8 +114,19 @@ const inNode = {
   group: { root: "some-group-root", service: "core", network },
   principal: { root: "some-principal-root", service: "core", network },
 };
-const verifiedNode = (r) =>
-  r.store("system.node").seed([
+// The group of that scene, as the command that owns a group's principals
+// reads it.
+const sceneGroup = (r) =>
+  r.store("core.group").seed([
+    {
+      root: inNode.group.root,
+      action: "set-admins",
+      payload: { admins: [inNode.principal.root] },
+    },
+  ]);
+const verifiedNode = async (r) => {
+  await sceneGroup(r);
+  return r.store("system.node").seed([
     {
       root: node.root,
       action: "register",
@@ -125,6 +139,7 @@ const verifiedNode = (r) =>
     },
     { root: node.root, action: "verify", payload: { verified: "some-date" } },
   ]);
+};
 
 test("key.create: the request and the notice both set up the key's principal", async () => {
   const r = await start();
@@ -141,13 +156,20 @@ test("key.create: the request and the notice both set up the key's principal", a
   assert.equal(reply.statusCode, 202);
   assert.equal(reply.body.receipt.key.root, reply.body.root);
   assert.equal(typeof reply.body.secret, "string");
-  assert.deepEqual(statuses(notices), [204]);
+  // The key's own notice, and that of the group's record of the key.
+  assert.deepEqual(statuses(notices), [204, 204]);
   assert.deepEqual(actions(r, "system.key"), ["create", "complete"]);
-  assert.deepEqual(actions(r, "core.principal"), ["add-roles", "set-subject"]);
+  // The key's place in the scene's group is written whole, by the group.
+  assert.deepEqual(actions(r, "core.principal"), [
+    "add-roles",
+    "set-subject",
+    "set-group-roles",
+  ]);
 });
 
 test("key.create: two notices of one key both run its work for the first time", async () => {
   const r = await start();
+  await sceneGroup(r);
   const [create] = await r.store("system.key").seed([
     {
       root: "some-key-root",
@@ -168,9 +190,16 @@ test("key.create: two notices of one key both run its work for the first time", 
 
   const notices = await Promise.all([...r.notify(create), ...r.notify(create)]);
 
+  await r.settled();
+
   assert.deepEqual(statuses(notices), [204, 204]);
   assert.deepEqual(actions(r, "system.key"), ["create", "complete"]);
-  assert.deepEqual(actions(r, "core.principal"), ["add-roles", "set-subject"]);
+  // Both runs ask for the key's place in the group, and it is written once.
+  assert.deepEqual(actions(r, "core.principal"), [
+    "add-roles",
+    "set-subject",
+    "set-group-roles",
+  ]);
 });
 
 const principal = { root: "some-principal-root", service: "core", network };
@@ -455,10 +484,19 @@ const registerScene = (r, from = context) =>
     claims,
   });
 // One scene, founded once, for a session that had no principal.
+// What founding a scene's group writes to the group's store: the record of
+// its founder and its list of admins and network in one write, and then that
+// the record is written to the founder.
+const founded = [
+  "set-principal-roles",
+  "set-admins",
+  "add-networks",
+  "complete-principal-roles",
+];
 const oneScene = (r) => {
   assert.deepEqual(actions(r, "core.scene"), ["register", "complete"]);
-  assert.deepEqual(actions(r, "core.principal"), ["add-roles"]);
-  assert.deepEqual(actions(r, "core.group"), ["add-admins", "add-networks"]);
+  assert.deepEqual(actions(r, "core.principal"), ["set-group-roles"]);
+  assert.deepEqual(actions(r, "core.group"), founded);
   assert.deepEqual(actions(r, "core.session"), ["start", "upgrade"]);
   return r.store("core.scene").events()[1].payload;
 };
@@ -471,7 +509,8 @@ test("scene.register: the request and the notice both upgrade the session", asyn
   const notices = await r.settled();
 
   assert.equal(reply.statusCode, 202);
-  assert.deepEqual(statuses(notices), [204]);
+  // The scene's notice, and that of the group's record of its founder.
+  assert.deepEqual(statuses(notices), [204, 204]);
   const { scene, group, principal } = oneScene(r);
   assert.deepEqual(reply.body.receipt, { scene, group, principal });
   assert.deepEqual(reply.body.context, { ...context, principal });
@@ -511,7 +550,7 @@ test("scene.register: two requests from one session both find no scene, and both
   const notices = await r.settled();
 
   assert.deepEqual(statuses(replies), [202, 202]);
-  assert.deepEqual(statuses(notices), [204]);
+  assert.deepEqual(statuses(notices), [204, 204]);
   const { scene, group, principal } = oneScene(r);
   for (const reply of replies)
     assert.deepEqual(reply.body.receipt, { scene, group, principal });
@@ -558,8 +597,8 @@ test("node.register: the request and the notice both ask for the scene before ei
   );
   assert.deepEqual(actions(r, "system.node"), ["register", "complete"]);
   assert.deepEqual(actions(r, "core.scene"), ["register", "complete"]);
-  assert.deepEqual(actions(r, "core.principal"), ["add-roles"]);
-  assert.deepEqual(actions(r, "core.group"), ["add-admins", "add-networks"]);
+  assert.deepEqual(actions(r, "core.principal"), ["set-group-roles"]);
+  assert.deepEqual(actions(r, "core.group"), founded);
   assert.deepEqual(actions(r, "core.session"), ["start", "upgrade"]);
   const [, complete] = r.store("core.scene").events();
   const { scene, group, principal } = complete.payload;
@@ -584,7 +623,7 @@ test("node.register: two notices of one node both ask for the scene before eithe
   await Promise.all([...r.notify(register), ...r.notify(register)]);
   const notices = await r.settled();
 
-  assert.deepEqual(statuses(notices), [204, 204, 204]);
+  assert.deepEqual(statuses(notices), [204, 204, 204, 204]);
   assert.deepEqual(actions(r, "system.node"), ["register", "complete"]);
   oneScene(r);
 });
@@ -606,7 +645,7 @@ test("node.register: one value sent twice at one moment registers one node and a
 
   assert.deepEqual(statuses(replies), [202, 202]);
   assert.deepEqual(replies[0].body.receipt, replies[1].body.receipt);
-  assert.deepEqual(statuses(notices), [204, 204]);
+  assert.deepEqual(statuses(notices), [204, 204, 204]);
   assert.deepEqual(actions(r, "system.node"), ["register", "complete"]);
   assert.deepEqual(actions(r, "core.scene"), ["register", "complete"]);
 });
@@ -629,62 +668,42 @@ test("node.register: one value sent for two networks at one moment registers one
   assert.deepEqual(actions(r, "system.node"), ["register", "complete"]);
 });
 
-// The store reads a step by looking for each of its events on its own. A run
-// that looks while another run commits the step can find one event and not
-// the other. A step is committed whole, so the store looks again for what it
-// missed before deciding (`@blossm/event-store-commit-step` from 0.0.3).
-// Before that this run was refused with 409 as if the step had written
-// something else, which is what a healthy `node.register` was once answered.
-test(
-  "scene.register: a run reads the group's step while the other run is committing it",
-  async () => {
-    const r = await start();
-    const [register] = await r.store("core.scene").seed([
-      {
-        root: "some-scene-root",
-        action: "register",
-        payload: {
-          subject,
-          group: { root: "some-group-root", service: "core", network },
-          principal,
-          foundingNetwork: network,
-        },
-        context: { ...context, principal },
+// A scene's work is run by its request and by its notice at one moment, and
+// both ask the command that owns a group's principals for the same group.
+// Both read that there is none. One makes it. The other loses the group's
+// first number, reads again and finds the group as it asked for it, so
+// neither run fails and nothing is written twice.
+test("scene.register: two runs both find no group and ask for it at one moment: one makes it, and the other reads again and finds it made", async () => {
+  const r = await start();
+  const [register] = await r.store("core.scene").seed([
+    {
+      root: "some-scene-root",
+      action: "register",
+      payload: {
+        subject,
+        group: { root: "some-group-root", service: "core", network },
+        principal,
+        foundingNetwork: network,
       },
-    ]);
-    const groups = r.store("core.group");
-    const until = async (met) => {
-      while (!met()) await new Promise(setImmediate);
-    };
-    // Each run looks three times: for the step's two events and for a third
-    // that would make it another step. The first run's looks find nothing.
-    // The second run's first look comes before the first run's commit, and
-    // its other two after.
-    let looks = 0;
-    groups.before.find = async () => {
-      if (++looks > 4) await until(() => groups.events().length);
-    };
-    groups.before.transaction = () => until(() => looks >= 4);
+      context: { ...context, principal },
+    },
+  ]);
+  r.store("core.group").before.transaction = rendezvous(2);
 
-    const notices = await Promise.all([
-      ...r.notify(register),
-      ...r.notify(register),
-    ]);
+  const notices = await Promise.all([
+    ...r.notify(register),
+    ...r.notify(register),
+  ]);
+  await r.settled();
 
-    assert.deepEqual(statuses(notices), [204, 204]);
-    assert.deepEqual(actions(r, "core.group"), ["add-admins", "add-networks"]);
-  }
-);
+  assert.deepEqual(statuses(notices), [204, 204]);
+  assert.deepEqual(actions(r, "core.group"), founded);
+  assert.deepEqual(actions(r, "core.principal"), ["set-group-roles"]);
+});
 
 test("scene.delete: two deletes at one moment write one, and the other is answered as for a deleted scene", async () => {
   const r = await start();
-  await r.store("core.group").seed([
-    {
-      root: inNode.group.root,
-      action: "add-admins",
-      payload: { admins: [inNode.principal.root] },
-    },
-  ]);
+  await sceneGroup(r);
   await r.store("core.scene").seed([
     {
       root: inNode.scene.root,

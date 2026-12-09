@@ -1698,9 +1698,9 @@ the caller sees for such an error is unknown.
   `principals`, each with `root`, `service`, `network` and `roles`. For
   `move`, `from` and `to`, a principal each. For a `set` that makes a group,
   `network`.
-- Preconditions: for `add`, `remove` and `move` the group exists, or 404. An
-  `add` with no root makes a group with the caller as admin and the caller's
-  network let in. A `set` on a root with no group makes one there.
+- Preconditions: the group exists, or 404. An `add` with no root makes a
+  group with the caller as admin and the caller's network let in. A `set`
+  that names a `network` makes the group on its root when there is none.
 - Result: 202 once something was written and is written to each principal,
   or once a record that had not reached its principal has. With
   `receipt.group` when a group was made. 204 when every record, its
@@ -1730,7 +1730,10 @@ the caller sees for such an error is unknown.
   to one group read from the same state one is written and the other is
   answered 412 with nothing written, roles included. A change sent by
   someone put out between its read and its write loses its number the same
-  way. Changes to one principal each write a later revision, and the
+  way. A `set` or a `move` that loses its number is not refused: it reads
+  again and finds what it asked for done, or does it. They are steps of
+  work that a request and a notice run at one moment, asking for the same
+  thing, and they ask nobody. Changes to one principal each write a later revision, and the
   principal's store keeps the highest it is sent: roles that arrive late,
   twice or out of order end at the last record. Run under seeds, with the
   roles delivered in every order, in `tools/test/stress_invariants.test.mjs`.
@@ -1996,10 +1999,12 @@ the caller sees for such an error is unknown.
 - Events: `register` on the scene root, numbered 0, in core.scene, which adds
   the scene's group to the event. It holds the subject, the group, the
   founding principal, the network the group lets in, and a hash of the
-  session it came from. Then, as steps: `founder-roles`, principal
-  `add-roles` (GroupMember and GroupAdmin) in core.principal.
-  `group-foundation`, group `add-admins` and `add-networks` in core.group,
-  written together. `session-upgrade`, a call to `session.upgrade`, only when
+  session it came from. Then, as steps: `group-foundation`, a call to
+  `group.change-principals` with `operation: set`, the founder as
+  GroupMember and GroupAdmin and the founding network, which makes the
+  group, writes its record of the founder, its list of admins and its
+  network together in core.group, and writes the founder's roles in
+  core.principal. No role in a group is written here. `session-upgrade`, a call to `session.upgrade`, only when
   the caller had no principal. Last `complete` on the scene root, numbered
   1, with `source` (the hash of the `register` event), `scene`, `group` and
   `principal`.
@@ -2017,7 +2022,8 @@ the caller sees for such an error is unknown.
   it asked later: with that scene when it has the same founder or comes from
   the same session, which is what the request and the notice of one
   `node.register` are, and 409 otherwise. The request and the notice of one
-  scene write the same steps. Run both ways at one moment in
+  scene write the same steps, and both ask for the same group: one makes it
+  and the other finds it made. Run both ways at one moment in
   `tools/test/concurrent_runs.test.mjs`.
 - Failure: if `register` is not written, nothing is. If anything after it
   fails, the request fails with nothing answered; the notice is sent again
@@ -2236,9 +2242,11 @@ the caller sees for such an error is unknown.
   the very next request.
 - Events: `create` on a new key root in system.key, numbered 0, with the hash
   of the secret, the key's principal and the role ids asked for. Then, as the
-  step `principal-setup`, `add-roles` (the roles asked for over the node, and
-  GroupMember of the scene's group) and `set-subject` on that principal in
-  core.principal, written together. Then `complete` on the key root, numbered
+  step `principal-setup`, `add-roles` (the roles asked for over the node) and
+  `set-subject` on that principal in core.principal, written together. Then,
+  as the step `group-member`, a call to `group.change-principals` with
+  `operation: set` and the principal as GroupMember of the scene's group,
+  which writes the group's record of it and the role. Then `complete` on the key root, numbered
   1, with `source` (the hash of the `create` event), `key` and `principal`.
   The secret is in no event and no step.
 - Timing: `create` is written first. The command is then run for that stored
@@ -2248,9 +2256,11 @@ the caller sees for such an error is unknown.
   from the request's memory.
 - Idempotency: none for a request. Each call makes a new key, principal and
   secret, whatever idempotency value is sent. The work for one `create` event
-  is done once: its two steps are each kept once by their store.
+  is done once: its first step is kept once by its store, and its second
+  finds the key a member and writes nothing.
 - Concurrency: does not arise between requests, the roots are new. The
-  request and the notice of one key write the same steps. Run at one moment
+  request and the notice of one key write the same steps, and both ask for
+  the key's place in the group, which is written once. Run at one moment
   in `tools/test/concurrent_runs.test.mjs`.
 - Failure: if `create` is not written, nothing is and the request fails. If
   anything after it fails, the request fails without answering a secret, and
@@ -2277,16 +2287,22 @@ the caller sees for such an error is unknown.
 - Result: 202. From the next request the key authenticates nothing, and a
   connection token it opened is refused on strict routes.
 - Events: `revoke` on the key root, numbered, in system.key. Principal
-  `remove-roles` (NodeNetwork, GroupMember, GroupAdmin) in core.principal and
-  group `remove-admins` in core.group, neither numbered.
-- Timing: the revocation is written before the answer. The role and admin
-  removals are queued after it.
-- Idempotency: a repeat on a revoked key queues the two removals again and
-  answers 202.
+  `remove-roles` (NodeNetwork) in core.principal, not numbered. Once those
+  are written, a call to `group.change-principals` with `operation: set`
+  and the key's principal holding nothing in the scene's group, which
+  writes the group's record of it, takes it off the list of admins if it
+  was promoted, and takes its roles. No role in a group is written here.
+- Timing: the revocation is written before the answer, and so is what the
+  key held in the group. The NodeNetwork removal is queued.
+- Idempotency: a repeat on a revoked key queues the NodeNetwork removal
+  again, asks for the key's place in the group again, which writes nothing
+  when it holds none, and answers 202.
 - Concurrency: of two at once, one is answered 412.
-- Failure: if the revocation is refused nothing is queued. Removals lost
-  after it are sent again by repeating the command.
+- Failure: if the revocation is refused nothing else is written. When the
+  call for the key's place in the group fails the request does, with the
+  key revoked: repeating the command asks again.
 - Tests: `services/system/domains/key/commands/revoke/test/unit/main.js`,
+  `services/system/domains/key/commands/revoke/blossm.yaml`,
   `tools/e2e/scenarios/5_node.mjs`
 - Assumed: revoking a key that is the group's only listed admin. An updates
   stream the key's connection holds open.

@@ -30,11 +30,22 @@ testing:
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
   dependencies:
+    # The real command that owns who is in a group, called for the key's
+    # place in the scene's group.
+    - name: change-principals
+      domain: group
+      service: core
+      procedure: command
+    # The real command that one calls to write a principal its roles.
+    - name: apply-principal
+      domain: group
+      service: core
+      procedure: command
     # The principal store, where the key's principal loses its roles.
     - domain: principal
       service: core
       procedure: event-store
-    # A revoked key comes off its group's list of admins.
+    # The group store, which that command reads and writes.
     - domain: group
       service: core
       procedure: event-store
@@ -47,6 +58,14 @@ testing:
   steps:
     # 0. A node revokes one of its keys.
     - pre:
+        # The scene's group, which the command that owns its principals reads.
+        - domain: group
+          service: core
+          root: some-group-root
+          action: set-admins
+          payload:
+            admins:
+              - some-admin-root
         # A key of some-node-root, with a principal of its own.
         - domain: key
           service: system

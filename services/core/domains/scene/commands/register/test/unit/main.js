@@ -173,7 +173,6 @@ describe("Command handler unit tests", () => {
   // and by the event's notice alike.
   describe("run by the runtime", () => {
     const steps = [
-      "founder-roles",
       "group-foundation",
       "session-upgrade",
       "complete",
@@ -188,6 +187,7 @@ describe("Command handler unit tests", () => {
       const stores = new Map();
       const kept = new Map();
       const upgrades = new Map();
+      const foundations = new Map();
       const order = [];
       const signed = [];
       const fail = {};
@@ -253,6 +253,20 @@ describe("Command handler unit tests", () => {
         // The two session commands. The upgrade's store drops a second send
         // with the same idempotency value, which a step always sends.
         commandFn: (set) => async (command) => {
+          // The command that owns who is in a group. It finds a group that
+          // is as asked and writes nothing, so a second send changes nothing.
+          if (command.name == "change-principals") {
+            if (fail.step == "group-foundation") throw fail.error;
+            if (!foundations.has(set.idempotency)) {
+              foundations.set(set.idempotency, {
+                domain: command.domain,
+                root: command.root,
+                options: command.options,
+              });
+              order.push("group-foundation");
+            }
+            return { statusCode: 202 };
+          }
           if (command.name == "upgrade") {
             if (fail.step == "session-upgrade") throw fail.error;
             if (!upgrades.has(set.idempotency)) {
@@ -319,17 +333,20 @@ describe("Command handler unit tests", () => {
         Object.fromEntries([
           ...[...stores].map(([store, written]) => [store, written.length]),
           ["upgrades", upgrades.size],
+          ["foundations", foundations.size],
         ]);
       return {
         request,
         runEvent,
         options,
+        stores,
         order,
         signed,
         fail,
         events,
         kept,
         upgrades,
+        foundations,
         register,
         counts,
         pushed: () => pushed,
@@ -348,25 +365,20 @@ describe("Command handler unit tests", () => {
       expect(register.headers.number).to.equal(0);
       expect(register.groupsAdded).to.deep.equal([group]);
 
-      const [roles] = r.kept.get(`${register.hash} founder-roles`);
-      expect(roles.headers.root).to.equal(principal.root);
-      expect(roles.headers.domain).to.equal("principal");
-      expect(roles.headers.action).to.equal("add-roles");
-      expect(roles.payload).to.deep.equal({
-        roles: ["GroupMember", "GroupAdmin"].map((id) => ({
-          id,
-          subject: { ...group, domain: "group" },
-        })),
-      });
-      // The group's two first entries are one step, and so one transaction.
-      expect(
-        r.kept
-          .get(`${register.hash} group-foundation`)
-          .map((e) => [e.headers.root, e.headers.domain, e.headers.action, e.payload])
-      ).to.deep.equal([
-        [group.root, "group", "add-admins", { admins: [principal.root] }],
-        [group.root, "group", "add-networks", { networks: [network] }],
+      // The group, its first admin and its network are the owner's to
+      // write: one call, with exactly what the founder is to hold.
+      expect([...r.foundations.values()]).to.deep.equal([
+        {
+          domain: "group",
+          root: group.root,
+          options: {
+            operation: "set",
+            network,
+            principals: [{ ...principal, roles: ["GroupMember", "GroupAdmin"] }],
+          },
+        },
       ]);
+      expect([...r.stores.keys()]).to.deep.equal(["core.scene"]);
       expect([...r.upgrades.values()]).to.deep.equal([{ principal }]);
 
       const [complete] = r.kept.get(`${register.hash} complete`);
@@ -399,7 +411,6 @@ describe("Command handler unit tests", () => {
 
       expect(r.order).to.deep.equal([
         "register",
-        "founder-roles",
         "group-foundation",
         "complete",
         "answered",
@@ -489,7 +500,7 @@ describe("Command handler unit tests", () => {
     });
     it("finishes a pushed registration without signing, and the session then gets its token", async () => {
       const r = runtime();
-      r.fail.step = "founder-roles";
+      r.fail.step = "group-foundation";
       r.fail.error = new Error("the store was not reached");
       await thrownBy(() => r.request(context));
       r.fail.step = undefined;
@@ -576,7 +587,7 @@ describe("Command handler unit tests", () => {
     });
     it("writes the same steps when the work is run again", async () => {
       const r = runtime();
-      r.fail.step = "founder-roles";
+      r.fail.step = "group-foundation";
       r.fail.error = new Error("the store was not reached");
       await thrownBy(() => r.request(context));
       r.fail.step = undefined;
