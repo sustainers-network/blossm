@@ -103,10 +103,14 @@ timestamp on each call is not made idempotent by the header: each row says.
 
 **After an event is written.** Its store publishes it, at least once, and may
 publish it twice. A projection reads the whole aggregate again on each notice,
-so a notice played twice, late or out of order leaves the row a clean replay
-gives, as long as no two plays of one root are between their read and their
-write at once (`tools/test/projection_stress.test.mjs`). When two are, the
-row is the one written last, not the one read last: see `views/RISKS.md`.
+and sends each write and removal with a mark: the number of the root's last
+event, and the generation of the play, 0 for a notice's and a replay's own
+for a replayed root's. The view store takes a mutation only when its mark is
+later than the row has from that root, and remembers a removed row's mark.
+So a notice played twice, late or out of order, two plays of one root that
+overlap, and replays that overlap them and each other, leave the row a clean
+replay gives (`tools/test/projection_stress.test.mjs`). A lost row comes back
+by a replay, not by a notice sent again. Limits: `views/RISKS.md`.
 
 **A command that runs on an event.** A command that lists `events` in its
 `blossm.yaml`, as a projection does, is also run for each such event that is
@@ -2582,9 +2586,9 @@ the caller sees for such an error is unknown.
   `tools/e2e/scenarios/9_views.mjs`
 - Assumed: how Pub/Sub and the replay's queue order and repeat what they
   deliver, as for `P.session.sessions`. A group so large that listing and
-  pushing outlast the 60 seconds Pub/Sub waits. Not held: a play that read
-  the scene before it was deleted and writes after the deletion was played
-  leaves the deleted scene its row (`views/RISKS.md`).
+  pushing outlast the 60 seconds Pub/Sub waits. A play that read the scene
+  before it was deleted and writes after the deletion was played is refused
+  by the removed row's mark (`tools/test/projection_stress.test.mjs`).
 - Risks: `views/RISKS.md`
 
 ### V.scenes

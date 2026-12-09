@@ -28,6 +28,13 @@
 // - The view store's table: one row per id, a field set whole at its path.
 //   No schema, so no field is dropped or cast, and no lock: a write is one
 //   step here, as the lock on a row's id makes it one step in PostgreSQL.
+//   Beside the rows it keeps, as the stores do in `view_marks`, the greatest
+//   mark each id has taken from each root: the number of the root's last
+//   event, then the generation of the play, 0 for a notice's and a replay's
+//   own for a replayed root's. A mutation is taken only when its mark is
+//   greater, by the stores' own `accepts`, and none is taken without a
+//   mark. A removal leaves what is kept, and so does a row that is lost. A
+//   replay's generation is a count the table keeps, one higher each time.
 // - Pub/Sub: a notice for a view is kept in that view's `notices` until a
 //   test plays it. Nothing delivers, repeats or retries one by itself.
 // - Cloud Tasks: what a replay queues, each root to play and then each
@@ -51,7 +58,7 @@ import createEvent from "@blossm/create-event";
 import eventRules from "@blossm/merge-cli-template/src/event_rules.js";
 import play from "@blossm/projection-play";
 import replay from "@blossm/projection-replay";
-import { write, remove, plan } from "@blossm/view-store-mutations";
+import { write, remove, plan, accepts } from "@blossm/view-store-mutations";
 import { preconditionFailed, resourceNotFound } from "@blossm/errors";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
@@ -509,14 +516,26 @@ export default async ({
     const tasks = [];
     let rows = new Map();
 
-    // The table. `plan` is the stores' own reading of a write.
-    const table = (held) => ({
-      writeFn: async ({ query, data }) => {
+    // The table. `plan` is the stores' own reading of a write, and
+    // `accepts` their rule for a mark. A mark is taken with the mutation,
+    // whether or not the mutation then meets a row.
+    const table = (held, marks = new Map()) => {
+      let replays = 0;
+      const taken = (id, { key, number, generation }) => {
+        const kept = marks.get(id) || {};
+        if (!accepts(kept[key], { number, generation })) return false;
+        marks.set(id, { ...kept, [key]: { number, generation } });
+        return true;
+      };
+      return {
+      generationFn: async () => ++replays,
+      writeFn: async ({ query, data, mark }) => {
         const { update, upsert } = plan({ query, data });
         const { $set = {}, $setOnInsert = {}, ...others } = update;
         if (Object.keys(others).length || Object.keys(query).length != 1)
           throw new Error("This model of a view store only sets fields by id.");
         const id = query["headers.id"];
+        if (!taken(id, mark)) return null;
         const found = held.get(id);
         if (!found && !upsert) return null;
         const doc = structuredClone(found || { headers: { id } });
@@ -532,7 +551,8 @@ export default async ({
         held.set(id, doc);
         return structuredClone(doc);
       },
-      removeFn: async (query) => {
+      removeFn: async (query, { mark }) => {
+        if (!taken(query["headers.id"], mark)) return { deletedCount: 0 };
         let deletedCount = 0;
         for (const [id, doc] of held)
           if (
@@ -543,21 +563,23 @@ export default async ({
             deletedCount += held.delete(id);
         return { deletedCount };
       },
-    });
+      };
+    };
 
     // What the projection's main function does with a handler's answer.
     // `send` is how a write or a removal reaches the view store.
     const mainFn =
       (send) =>
-      async ({ aggregate, action, push }) => {
-        const { domain, service, root } = aggregate.headers;
+      async ({ aggregate, generation, push }) => {
+        const { domain, service, root, network, lastEventNumber } =
+          aggregate.headers;
         const handler = handlers[service]?.[domain];
         if (!handler) return;
         const { id, update, del, context, ...more } = await handler({
           state: aggregate.state,
           id: root,
+          // A handler is given the state and never the action played.
           readFactFn: async () => undefined,
-          ...(action && { action }),
         });
         if (Object.keys(more).length)
           throw new Error(
@@ -577,6 +599,17 @@ export default async ({
           root,
           del: !!del,
           push,
+          // What the template sends with each write and removal: the root
+          // that was played, the number of its last event and the
+          // generation of the play.
+          mark: {
+            network,
+            service,
+            domain,
+            root,
+            number: lastEventNumber,
+            generation,
+          },
           body: {
             update,
             ...(sent && { context: sent }),
@@ -588,15 +621,22 @@ export default async ({
         });
       };
 
-    // A write or a removal as the view store's handlers pass it on.
+    // A view store over a table: `mutate` is a write or a removal as the
+    // view store's handlers pass it on, and `generationFn` what it gives a
+    // replay.
     const apply = (held) => {
-      const { writeFn, removeFn } = table(held);
+      const { writeFn, removeFn, generationFn } = table(held);
       const put = write({ writeFn, formatFn: ({ body }) => body });
       const take = remove({ removeFn });
-      return ({ id, del, body }) =>
-        scope.run(env, () =>
-          del ? take({ id, context: body.context }) : put({ id, body })
-        );
+      return {
+        generationFn,
+        mutate: ({ id, del, mark, body }) =>
+          scope.run(env, () =>
+            del
+              ? take({ id, context: body.context, mark })
+              : put({ id, body: { ...body, mark } })
+          ),
+      };
     };
 
     // A root's state as its store holds it now, as the projection asks.
@@ -617,9 +657,13 @@ export default async ({
     const live = apply(rows);
     const send = async (work) => {
       if (!work.push)
-        return queue({ kind: "write", root: work.root, run: () => live(work) });
+        return queue({
+          kind: "write",
+          root: work.root,
+          run: () => live.mutate(work),
+        });
       await before.write?.(work);
-      await live(work);
+      await live.mutate(work);
     };
     const played = play({ mainFn: mainFn(send), aggregateFn: reads(true) });
     const answer = (req) =>
@@ -638,11 +682,13 @@ export default async ({
         );
         for (const root of roots) await fn({ root });
       },
-      playFn: ({ root, domain, service }) =>
+      // One for each replay, from the view store, before any root is read.
+      generationFn: live.generationFn,
+      playFn: ({ root, domain, service, generation }) =>
         queue({
           kind: "play",
           root,
-          run: () => answer({ body: { root, domain, service } }),
+          run: () => answer({ body: { root, domain, service, generation } }),
         }),
     });
 
@@ -688,17 +734,21 @@ export default async ({
       // write landing before the next root is read.
       rebuilt: async () => {
         const clean = new Map();
+        const empty = apply(clean);
         const once = play({
-          mainFn: mainFn(apply(clean)),
+          mainFn: mainFn(empty.mutate),
           aggregateFn: reads(false),
         });
+        const generation = await empty.generationFn();
         for (const { domain, service } of stores)
           for (const root of new Set(
             store({ domain, service })
               .events()
               .map(({ headers }) => headers.root)
           ))
-            await call(env, once, { body: { root, domain, service } });
+            await call(env, once, {
+              body: { root, domain, service, generation },
+            });
         return structuredClone([...clean.values()]);
       },
     };

@@ -44,14 +44,14 @@
     "@blossm/event-store-post": "0.0.162",
     "@blossm/gcp-token": "^0.0.89",
     "@blossm/phone-number": "^0.0.10",
-    "@blossm/projection-play": "0.0.14",
-    "@blossm/projection-replay": "0.0.8",
+    "@blossm/projection-play": "0.0.15",
+    "@blossm/projection-replay": "0.0.9",
     "@blossm/random-int-of-length": "^0.0.12",
     "@blossm/random-string-of-length": "^0.0.8",
     "@blossm/rpc-delivery-consts": "0.0.2",
     "@blossm/twilio-sms": "^0.0.10",
     "@blossm/validator": "^0.0.60",
-    "@blossm/view-store-mutations": "0.0.3",
+    "@blossm/view-store-mutations": "0.0.4",
     "@dagrejs/dagre": "3.1.4",
     "chai": "^5.2.0",
     "chai-datetime": "^1.8.1",
@@ -82,7 +82,7 @@
     ]
   },
   "dependencies": {
-    "@blossm/cli": "0.0.1993",
+    "@blossm/cli": "0.0.1994",
     "global": "^4.4.0"
   }
 }
