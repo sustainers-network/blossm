@@ -186,7 +186,7 @@ a.stage:hover, a.stage:focus, .domain:hover, .domain:focus { background: var(--p
 .aside p { position: sticky; left: 0; margin: 0; padding: 0.45rem 0.9rem; font-size: 0.9rem; font-weight: 650; max-width: 62rem; }
 .heads { border-top: 1px solid var(--line); background: var(--card); }
 .heads .words { border-right-color: transparent; }
-.lane { flex: none; width: 92px; display: flex; flex-direction: column; justify-content: center; margin: 0.45rem 4px; padding: 0.3rem 0.35rem; border: 1.5px solid var(--petal-deep); background: var(--petal); text-align: center; font-size: 0.74rem; line-height: 1.25; overflow-wrap: anywhere; }
+.lane { flex: none; width: 83px; display: flex; flex-direction: column; justify-content: center; margin: 0.45rem 4px; padding: 0.3rem 0.35rem; border: 1.5px solid var(--petal-deep); background: var(--petal); text-align: center; font-size: 0.74rem; line-height: 1.25; overflow-wrap: anywhere; }
 .lane small { color: var(--muted); font-size: 0.66rem; }
 .lane.outside { border-style: dashed; border-color: var(--ink); background: var(--card); }
 .lane.k-command-gateway { border-color: var(--rose); background: var(--card); }

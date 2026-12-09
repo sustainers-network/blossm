@@ -30,7 +30,9 @@
 # `yarn check-architecture` fails when a step is not exactly one step of its
 # scenario, a hop's edge is not in the model, a hop starts where no earlier
 # hop of its step arrived, what it waits for disagrees with how its edge is
-# delivered, or its focus is not once in the code. It cannot tell whether the
+# delivered, or its focus is not once in the code. `actions` may name an event
+# the edge does not list only when the store declares it and its action is
+# worked out as the code runs: the page then says it was not read from the code. It cannot tell whether the
 # order is the true one, or whether a sentence is: every journey is shown as
 # an authored trace, and is changed in the same pull request as the behaviour.
 # A trace follows the requests that succeed and leaves out most reads.
@@ -51,20 +53,29 @@ shared:
       waitsFor: response
       why: A username was sent, so the command that owns passwords does the whole sign-in and its answer is passed on as it is.
       focus: 'name: "password",'
-    - edge: writes:C.core.challenge.password>S.core.challenge
-      actions: [request]
+    - edge: calls:C.core.challenge.password>C.core.challenge.requests
+      waitsFor: response
+      why: The command that owns the counts is asked for a place on this caller's count for the username, before the account is read or any password compared. When that count is full the request is refused here.
+      focus: 'await count({ operation: "reserve", kind: "password", identity: accountRoot });'
+    - edge: writes:C.core.challenge.requests>S.core.challenge
+      actions: [reserve-request, request]
       waitsFor: commit
-      why: The try is counted for this caller and username before any password is compared, so a refused try costs no comparison.
-      focus: 'rootFor(["password-attempts", identity, callerHmac ?? ""])'
+      why: The place is written as held and not yet counted. A password is compared only while its request holds one. Written with it is one more on the count of everyone's tries at the username, which refuses nobody.
+      focus: '{ action: "reserve-request", payload },'
     - edge: reads:C.core.challenge.password>S.core.account
       waitsFor: response
       why: The account the username has is read, and the password is compared with the hash it keeps.
       focus: 'aggregateFn(accountRoot, { domain: "account", notFoundThrows: false }),'
-    - edge: writes:C.core.challenge.password>S.core.challenge
-      actions: [release-request]
+    - edge: calls:C.core.challenge.password>C.core.challenge.requests
+      waitsFor: response
       condition: the password is right
-      why: A right password takes its try back from the count, so only wrong ones use the limit up.
-      focus: 'action: "release-request",'
+      why: A right password gives its place back before the proof is written or anything is answered, so only wrong passwords use the limit up. A wrong one has its place counted here instead.
+      focus: 'await settle(is ? "release" : "commit");'
+    - edge: writes:C.core.challenge.requests>S.core.challenge
+      actions: [release-request]
+      waitsFor: commit
+      why: The place is taken back, written at the count's next number and tried again when that number is taken. The call answers only once it is written.
+      focus: 'action: `${operation}-request`,'
     - edge: writes:C.core.challenge.password>S.core.challenge
       actions: [authenticate]
       waitsFor: commit
@@ -84,11 +95,16 @@ shared:
       waitsFor: response
       why: With that stored, the request asks for the challenge of the second proof.
       focus: 'name: "issue-factor",'
-    - edge: writes:C.core.challenge.issue-factor>S.core.challenge
+    - edge: calls:C.core.challenge.issue-factor>C.core.challenge.requests
+      waitsFor: response
+      condition: the second challenge is not there yet
+      why: A second challenge is counted before it is made, for this caller together with the account, under the id of the challenge's own root. Asking again for the same proof finds that place and counts nothing more.
+      focus: 'operation: "reserve",'
+    - edge: writes:C.core.challenge.requests>S.core.challenge
       actions: [request]
       waitsFor: commit
-      why: A second challenge that is not there yet is counted before it is made, for this caller together with the account.
-      focus: 'rootFor(["factor-flows", account, callerHmac ?? ""])'
+      why: A second proof's place is counted at once. It stays counted unless the proof is answered right.
+      focus: '? [{ action: "request", payload }]'
 
   # What every request to recover a password does, whatever the username has.
   recovery-request: &recovery-request
@@ -232,11 +248,16 @@ journeys:
             waitsFor: response
             why: The command that owns app codes says whether the code is right, and what the account is to keep so that it is accepted once.
             focus: 'name: "verify-authenticator",'
-          - edge: writes:C.core.challenge.answer>S.core.challenge
-            actions: [release-request]
+          - edge: calls:C.core.challenge.answer>C.core.challenge.requests
+            waitsFor: response
             condition: the code is right
-            why: A second proof answered right takes back what was counted when its challenge was made.
-            focus: 'action: "release-request",'
+            why: A second proof answered right takes back what was counted when its challenge was made, by the id the challenge keeps, before the answer is written. If it cannot be taken back the request fails and nothing is answered.
+            focus: 'options: { operation: "release", reservation: state.factorFlow },'
+          - edge: writes:C.core.challenge.requests>S.core.challenge
+            actions: [release-request]
+            waitsFor: commit
+            why: The place is taken back, written at the count's next number and tried again when that number is taken. The call answers only once it is written.
+            focus: 'action: `${operation}-request`,'
           - edge: writes:C.core.challenge.answer>S.core.challenge
             actions: [answer]
             waitsFor: commit
@@ -321,11 +342,16 @@ journeys:
           - edge: routes:command-gateway.core.challenge>C.core.challenge.answer
             waitsFor: response
             why: The gateway checks the challenge token and passes the code on.
-          - edge: writes:C.core.challenge.answer>S.core.challenge
-            actions: [release-request]
+          - edge: calls:C.core.challenge.answer>C.core.challenge.requests
+            waitsFor: response
             condition: the code is right
-            why: A second proof answered right takes back what was counted when its challenge was made.
-            focus: 'action: "release-request",'
+            why: A second proof answered right takes back what was counted when its challenge was made, by the id the challenge keeps, before the answer is written. If it cannot be taken back the request fails and nothing is answered.
+            focus: 'options: { operation: "release", reservation: state.factorFlow },'
+          - edge: writes:C.core.challenge.requests>S.core.challenge
+            actions: [release-request]
+            waitsFor: commit
+            why: The place is taken back, written at the count's next number and tried again when that number is taken. The call answers only once it is written.
+            focus: 'action: `${operation}-request`,'
           - edge: writes:C.core.challenge.answer>S.core.challenge
             actions: [answer]
             waitsFor: commit

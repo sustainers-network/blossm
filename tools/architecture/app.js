@@ -505,7 +505,7 @@
   // The order is authored. Everything shown beside a hop is read from the
   // contracts, edges and code the rest of the page shows.
   const J = D.journeys ? D.journeys.list : [];
-  const LANE = 100;
+  const LANE = 91;
   const WAIT = {
     response: "waits for the answer",
     commit: "waits for the write",
