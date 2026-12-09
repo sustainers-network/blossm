@@ -157,12 +157,14 @@ the caller sees for such an error is unknown.
   (a session that a connection's start, or one after it, made). The
   `key.valid` fact is asked about it on every such start, with nothing
   remembered, and has to answer that it is valid, or 401 "This key isn't
-  valid.": for a key that is revoked, was never made or has no root, and for
-  a token of another network that names neither, all alike. A start with no
+  valid.": for a key that is revoked, was never made or has no root, for one
+  whose node's scene is deleted or whose principal is out of that scene's
+  group, and for a token of another network that names neither, all alike. A start with no
   token or with one of this network and no `key` is not checked. A key made,
   its connection opened, sessions started from the connection and from the
-  sessions it started, signed in or not, and the key revoked are run with
-  the real commands and facts in `tools/test/concurrent_runs.test.mjs`.
+  sessions it started, signed in or not, and the key revoked, its scene
+  deleted or its principal put out of the group are run with the real
+  commands and facts in `tools/test/concurrent_runs.test.mjs`.
 - Result: 202. Body: `context` (network, session, device, and for another
   network `origin`: the checked key's root and nothing else) and
   `receipt.session`. Every command that signs a token for the session
@@ -2358,14 +2360,20 @@ the caller sees for such an error is unknown.
 
 - Procedure: `services/system/domains/key/facts/state`
 - Caller: internal only, no gateway route. Gateways of this deployment ask it
-  to check a Basic key and to tell whether a key is revoked, and the `valid`
-  fact asks it for the same.
+  to check a Basic key and to tell whether a key is still good, and the
+  `valid` fact asks it for the same.
 - Input: the key's root.
 - Result: 200. The key's root, the hash of its secret, its scene, principal,
-  network and domain. 401 for a revoked key.
-- Failure: a key that does not exist is not found. A store failure is thrown,
-  and the gateway does not let the request through.
+  network and domain. 401 "This key isn't valid." for a revoked key, and the
+  same for a key whose stored scene is deleted, has no events, or has a
+  group the key's stored principal holds no role in: after the revoked
+  check the fact asks `scene.deleted` with the key's own scene and
+  principal, on every request, and answers only when that says `false`.
+- Failure: a key that does not exist is not found. A failure of the key
+  store, or of `scene.deleted` other than its 401 and 404, is thrown, and
+  the gateway does not let the request through.
 - Tests: `services/system/domains/key/facts/state/test/unit/main.js`,
+  `services/system/domains/key/facts/state/blossm.yaml`,
   `tools/e2e/scenarios/5_node.mjs`
 - Assumed: a gateway whose core network is another network. It cannot read
   this fact.
@@ -2381,7 +2389,8 @@ the caller sees for such an error is unknown.
 - Result: 200, `valid: true` or `valid: false` and nothing else. A key is
   valid when the `state` fact answers for its root, which is what a strict
   route's key check asks, so a key is refused here exactly when it is there:
-  `false` when `state` answers 401 (revoked) or 404 (no such key), and for a
+  `false` when `state` answers 401 (revoked, or its scene deleted or closed
+  to it) or 404 (no such key), and for a
   key with no root, an empty one or one that is not a string, without asking.
   Nothing is remembered between requests.
 - Failure: any other failure of `state` is thrown, and the caller does not

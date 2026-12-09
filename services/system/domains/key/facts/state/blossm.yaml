@@ -7,23 +7,59 @@ dependencies:
 
 # What the build runs against this fact before deploying it.
 testing:
-  # Procedures the build starts beside this fact: the real event stores it
-  # reads.
+  # Procedures the build starts beside this fact, each the real thing, and
+  # with each the procedures it lists itself.
   dependencies:
     # The key store, the fact's own domain: read for the key.
     - procedure: event-store
       domain: key
       service: system
+    # The fact that says whether the key's scene is deleted and whether the
+    # key's principal is still in its group. Through it come the scene and
+    # principal stores, which the steps below write to.
+    - name: deleted
+      domain: scene
+      service: core
+      procedure: fact
 
   # Requests the build sends to the running fact, in order. `pre` first writes
   # the listed events to their stores. `root` goes in the path and `query` and
   # `context` in the query string. `code` is the status expected, 200 when none
   # is stated. `response` expects a body holding at least what is listed.
   steps:
-    # A created key, asked for by its root: its state comes back with the root
-    # added.
+    # A created key in a scene that is there, asked for by its root: its state
+    # comes back with the root added.
     - pre:
-        # A created key.
+        # A registered scene in some-group-root.
+        - domain: scene
+          service: core
+          root: some-scene-root
+          action: register
+          payload:
+            group:
+              root: some-group-root
+              service: core
+              network: local.network
+        # The key's principal, a member of that group.
+        - domain: principal
+          service: core
+          root: some-principal-root
+          action: set-group-roles
+          payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: local.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
+            revision: 0
+        # A created key of that scene.
         - domain: key
           service: system
           root: some-key-root
@@ -31,26 +67,26 @@ testing:
           payload:
             principal:
               root: some-principal-root
-              service: some-principal-service
-              network: some-principal-network
+              service: core
+              network: local.network
             secret: some-secret
             scene:
               root: some-scene-root
-              service: some-scene-service
-              network: some-scene-network
+              service: core
+              network: local.network
             network: some-network
       root: some-key-root
       response:
         root: some-key-root
         principal:
           root: some-principal-root
-          service: some-principal-service
-          network: some-principal-network
+          service: core
+          network: local.network
         secret: some-secret
         scene:
           root: some-scene-root
-          service: some-scene-service
-          network: some-scene-network
+          service: core
+          network: local.network
         network: some-network
     # A key with no events: 404.
     - root: some-other-root
@@ -63,7 +99,15 @@ testing:
           root: some-revoked-key-root
           action: create
           payload:
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
             secret: some-secret
+            scene:
+              root: some-scene-root
+              service: core
+              network: local.network
             network: some-network
         # Its revocation.
         - domain: key
@@ -73,6 +117,83 @@ testing:
           payload:
             revoked: 2020-01-01T00:00:00.000Z
       root: some-revoked-key-root
+      code: 401
+    # Nor does a key whose scene is deleted.
+    - pre:
+        # A second scene in that group.
+        - domain: scene
+          service: core
+          root: some-deleted-scene-root
+          action: register
+          payload:
+            group:
+              root: some-group-root
+              service: core
+              network: local.network
+        # Its deletion.
+        - domain: scene
+          service: core
+          root: some-deleted-scene-root
+          action: delete
+          payload:
+            deleted: 2020-01-03T00:02:12.000Z
+        # A key of the deleted scene.
+        - domain: key
+          service: system
+          root: some-deleted-scene-key-root
+          action: create
+          payload:
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            secret: some-secret
+            scene:
+              root: some-deleted-scene-root
+              service: core
+              network: local.network
+            network: some-network
+      root: some-deleted-scene-key-root
+      code: 401
+    # Nor one whose principal is not in the scene's group.
+    - pre:
+        # A key whose principal holds nothing in the group.
+        - domain: key
+          service: system
+          root: some-removed-key-root
+          action: create
+          payload:
+            principal:
+              root: some-removed-principal-root
+              service: core
+              network: local.network
+            secret: some-secret
+            scene:
+              root: some-scene-root
+              service: core
+              network: local.network
+            network: some-network
+      root: some-removed-key-root
+      code: 401
+    # Nor one whose scene has no events.
+    - pre:
+        # A key of a scene that was never registered.
+        - domain: key
+          service: system
+          root: some-sceneless-key-root
+          action: create
+          payload:
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            secret: some-secret
+            scene:
+              root: some-missing-scene-root
+              service: core
+              network: local.network
+            network: some-network
+      root: some-sceneless-key-root
       code: 401
 
 #don't change

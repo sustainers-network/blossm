@@ -18,8 +18,9 @@
 // Facts, when `facts` names any. Real: each fact's main.js, reading
 // aggregates from the stores above and other facts by a call to their real
 // main.js. Modelled: the fact's server, which hands main.js the root, query
-// and context it was asked with. A fact that lists `contexts` is refused
-// here, since nothing checks them. A fact that is not named answers nothing.
+// and context it was asked with, and refuses a context without one of the
+// fact's `contexts` as the real one does. A fact that is not named answers
+// nothing.
 //
 // Views, when `views` names any. Real: each projection's handlers.js,
 // @blossm/projection-play for a notice and for a replayed root,
@@ -65,7 +66,7 @@ import eventRules from "@blossm/merge-cli-template/src/event_rules.js";
 import play from "@blossm/projection-play";
 import replay from "@blossm/projection-replay";
 import { write, remove, plan, accepts } from "@blossm/view-store-mutations";
-import { preconditionFailed, resourceNotFound } from "@blossm/errors";
+import { forbidden, preconditionFailed, resourceNotFound } from "@blossm/errors";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 
@@ -388,13 +389,13 @@ export default async ({
   for (const dir of facts) {
     const { config, module } = load(dir);
     const { name, domain, service } = config;
-    if (config.contexts)
-      throw new Error(`This model of a fact does not check the contexts of ${dir}.`);
     const mainFn = await module("main.js");
     factOf[`${name}.${domain}.${service}`] = (asked) =>
       call(
         { NAME: name, DOMAIN: domain, SERVICE: service, NETWORK: network },
         async ({ root, query = {}, context }, res) => {
+          if ((config.contexts || []).some((name) => !context?.[name]))
+            throw forbidden.message("This context is forbidden.");
           const { response } = await mainFn({
             query,
             ...(root && { root }),

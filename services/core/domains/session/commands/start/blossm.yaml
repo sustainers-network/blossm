@@ -57,8 +57,9 @@ testing:
   # started too, listed or not.
   dependencies:
     # The fact that says whether a key is still good, asked when the caller's
-    # context names a key or is of another network. Through it come the key's `state` fact and
-    # the key store, which the steps below write to.
+    # context names a key or is of another network. Through it come the key's
+    # `state` fact, the scene's `deleted` fact and the key, scene and
+    # principal stores, which the steps below write to.
     - name: valid
       domain: key
       service: system
@@ -170,13 +171,50 @@ testing:
     # A start from a node's connection, whose key is good: 202, for the
     # node's network, with the key's root as the new session's origin.
     - pre:
-        # A created key.
+        # A registered scene in some-group-root.
+        - domain: scene
+          service: core
+          root: some-scene-root
+          action: register
+          payload:
+            group:
+              root: some-group-root
+              service: core
+              network: local.network
+        # The key's principal, a member of that group.
+        - domain: principal
+          service: core
+          root: some-principal-root
+          action: set-group-roles
+          payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: local.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
+            revision: 0
+        # A created key of that scene.
         - domain: key
           service: system
           root: some-key-root
           action: create
           payload:
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
             secret: some-secret
+            scene:
+              root: some-scene-root
+              service: core
+              network: local.network
             network: some.network
       payload:
         device:
@@ -297,6 +335,87 @@ testing:
         key:
           service: system
           network: local.network
+      code: 401
+    # A second key, of a scene of its own: its connection starts a session.
+    - pre:
+        # A second scene in that group.
+        - domain: scene
+          service: core
+          root: some-other-scene-root
+          action: register
+          payload:
+            group:
+              root: some-group-root
+              service: core
+              network: local.network
+        # A key of that scene.
+        - domain: key
+          service: system
+          root: some-other-key-root
+          action: create
+          payload:
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            secret: some-secret
+            scene:
+              root: some-other-scene-root
+              service: core
+              network: local.network
+            network: some.network
+      payload:
+        device:
+          type: mobile
+          platform: ios
+          agent: some-agent
+      context:
+        network: some.network
+        key:
+          root: some-other-key-root
+          service: system
+          network: local.network
+      response:
+        context:
+          network: some.network
+          origin:
+            root: some-other-key-root
+      code: 202
+    # That scene once deleted: the key's connection is answered 401.
+    - pre:
+        # The scene's deletion.
+        - domain: scene
+          service: core
+          root: some-other-scene-root
+          action: delete
+          payload:
+            deleted: 2020-01-03T00:02:12.000Z
+      payload:
+        device:
+          type: mobile
+          platform: ios
+          agent: some-agent
+      context:
+        network: some.network
+        key:
+          root: some-other-key-root
+          service: system
+          network: local.network
+      code: 401
+    # And so is the session that names the key as its origin.
+    - payload:
+        device:
+          type: mobile
+          platform: ios
+          agent: some-agent
+      context:
+        network: some.network
+        session:
+          root: some-session-root
+          service: core
+          network: local.network
+        origin:
+          root: some-other-key-root
       code: 401
 
 #don't change

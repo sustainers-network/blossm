@@ -109,7 +109,11 @@ const start = async () => {
       `${system}/connection/commands/open`,
       `${core}/session/commands/start`,
     ],
-    facts: [`${system}/key/facts/state`, `${system}/key/facts/valid`],
+    facts: [
+      `${system}/key/facts/state`,
+      `${system}/key/facts/valid`,
+      `${core}/scene/facts/deleted`,
+    ],
   });
   await r.store("core.session").seed([{ root: session.root, action: "start" }]);
   return r;
@@ -142,6 +146,20 @@ const sceneGroup = (r) =>
       root: inNode.group.root,
       action: "set-admins",
       payload: { admins: [inNode.principal.root] },
+    },
+  ]);
+// The node's scene, registered and finished, in that group.
+const nodeScene = (r) =>
+  r.store("core.scene").seed([
+    {
+      root: inNode.scene.root,
+      action: "register",
+      payload: { group: inNode.group, principal: inNode.principal },
+    },
+    {
+      root: inNode.scene.root,
+      action: "complete",
+      payload: { source: "some-register-event-hash" },
     },
   ]);
 const verifiedNode = async (r) => {
@@ -1663,6 +1681,7 @@ test("key.create, then key.revoke twice: the key's place in the scene's group is
 test("session.start: a connection and the sessions that come from it start sessions for its network until its key is revoked", async () => {
   const r = await start();
   await verifiedNode(r);
+  await nodeScene(r);
   const created = await r.request("create.key.system", {
     payload: { name: "some-name", roles: ["some-role"] },
     context: inNode,
@@ -1781,6 +1800,66 @@ test("session.start: a connection and the sessions that come from it start sessi
   }
   assert.equal(sessions(), before + 5);
   await r.settled();
+});
+
+test("session.start: a key's connection and its sessions start nothing once the node's scene is deleted, or the key is put out of its group", async () => {
+  for (const end of [
+    // The scene's admin deletes it.
+    (r) =>
+      r.request("delete.scene.core", {
+        payload: { scene: inNode.scene },
+        context: inNode,
+      }),
+    // The scene's admin puts the key's principal out of the group.
+    (r, key) =>
+      r.request("change-principals.group.core", {
+        root: inNode.group.root,
+        options: { operation: "set", principals: [{ ...key.principal, roles: [] }] },
+        context: inNode,
+        claims,
+      }),
+  ]) {
+    const r = await start();
+    await verifiedNode(r);
+    await nodeScene(r);
+    const created = await r.request("create.key.system", {
+      payload: { name: "some-name", roles: ["some-role"] },
+      context: inNode,
+      claims,
+    });
+    await r.settled();
+    const [{ payload: key }] = r.store("system.key").events();
+    const asKey = { key: { root: created.body.root, service: "core", network } };
+    // What a gateway reads for a key's root and secret, and for a token that
+    // names a key.
+    const begin = () =>
+      r.request("start.session.core", {
+        payload: { device: { type: "desktop", platform: "browser", agent: "some-agent" } },
+        context: { network: key.network, ...asKey },
+      });
+    const started = await begin();
+    assert.equal(started.statusCode, 202);
+    const derived = started.body.context;
+
+    assert.equal((await end(r, key)).statusCode, 202);
+    await r.settled();
+
+    // At once, with the key never revoked: its connection and the session
+    // it started are refused as a revoked key's are.
+    assert.ok(!actions(r, "system.key").includes("revoke"));
+    for (const context of [{ network: key.network, ...asKey }, derived]) {
+      const refused = await r.request("start.session.core", {
+        payload: { device: { type: "desktop", platform: "browser", agent: "some-agent" } },
+        context,
+      });
+      assert.deepEqual(refused.error.toJSON(), {
+        statusCode: 401,
+        code: "InvalidCredentials",
+        message: "This key isn't valid.",
+        info: {},
+      });
+    }
+  }
 });
 
 // Emails. A session is saved to one, an account is given one, and a password

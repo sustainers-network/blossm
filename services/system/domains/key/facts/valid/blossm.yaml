@@ -7,8 +7,9 @@ testing:
   # Procedures the build starts beside this fact, each the real thing, and
   # with each the procedures it lists itself.
   dependencies:
-    # The fact that decides whether a key is good, which this one asks. Its
-    # own dependency is the key store, which the steps below write to.
+    # The fact that decides whether a key is good, which this one asks. Through
+    # it come the key store and the scene's `deleted` fact with the scene and
+    # principal stores, which the steps below write to.
     - name: state
       domain: key
       service: system
@@ -19,15 +20,52 @@ testing:
   # `code` is the status expected, 200 when none is stated. `response` expects
   # a body holding at least what is listed.
   steps:
-    # A created key, named by the context: valid.
+    # A created key in a scene that is there, named by the context: valid.
     - pre:
-        # A created key.
+        # A registered scene in some-group-root.
+        - domain: scene
+          service: core
+          root: some-scene-root
+          action: register
+          payload:
+            group:
+              root: some-group-root
+              service: core
+              network: local.network
+        # The key's principal, a member of that group.
+        - domain: principal
+          service: core
+          root: some-principal-root
+          action: set-group-roles
+          payload:
+            subject:
+              root: some-group-root
+              domain: group
+              service: core
+              network: local.network
+            roles:
+              - id: GroupMember
+                subject:
+                  root: some-group-root
+                  domain: group
+                  service: core
+                  network: local.network
+            revision: 0
+        # A created key of that scene.
         - domain: key
           service: system
           root: some-key-root
           action: create
           payload:
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
             secret: some-secret
+            scene:
+              root: some-scene-root
+              service: core
+              network: local.network
             network: some-network
       context:
         key:
@@ -44,7 +82,15 @@ testing:
           root: some-revoked-key-root
           action: create
           payload:
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
             secret: some-secret
+            scene:
+              root: some-scene-root
+              service: core
+              network: local.network
             network: some-network
         # Its revocation.
         - domain: key
@@ -56,6 +102,22 @@ testing:
       context:
         key:
           root: some-revoked-key-root
+          service: system
+          network: local.network
+      response:
+        valid: false
+    # The first key once its scene is deleted: not valid.
+    - pre:
+        # The scene's deletion.
+        - domain: scene
+          service: core
+          root: some-scene-root
+          action: delete
+          payload:
+            deleted: 2020-01-03T00:02:12.000Z
+      context:
+        key:
+          root: some-key-root
           service: system
           network: local.network
       response:

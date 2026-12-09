@@ -68,12 +68,34 @@ it is closed.
   session's own, with no hash, secret or principal. Every event keeps the
   context of the request that wrote it, so the root is in those too, and
   the node's own network can read it in its visitors' tokens.
-- **Each start for another network costs two internal reads.**
+- **Deleting a node's scene ends its keys, and nothing brings them back.**
+  `key.state` refuses a key whose stored scene is deleted, or whose
+  principal an admin has put out of the scene's group, as it refuses a
+  revoked one. So such a key opens no connection, its connection token is
+  refused on strict routes, and neither it nor a session that came from it
+  starts a session. Nothing is written to the key: it is not marked
+  revoked, and its principal keeps its `NodeNetwork` role over the node
+  until `key.revoke` is called. A scene cannot be restored, and no command
+  deletes a node, so the node stays registered and verified with no scene
+  to make a key in.
+- **Sessions that came from a key outlive it on strict routes.** Revoking
+  the key or deleting its node's scene stops new starts, as above. A
+  session already started through it carries the key's root as `origin`,
+  and the gateways' strict checks, read from `@blossm/cli` `0.0.1997`, look
+  at a token's `session`, `scene` and `key` and not at its `origin`. So such
+  a session goes on passing strict routes until its token expires, up to 90
+  days, unless it is terminated itself. Closing this is a Toolbox change:
+  the strict key check applied to `origin`. Until it ships, ending a node's
+  access does not end its visitors' sessions.
+- **Each start for another network costs three internal calls.**
   `session.start` asks `key.valid`, which asks `key.state`, which reads the
-  key's events. Nothing is remembered, so a revocation holds from the next
-  start. When either fact cannot be reached the start fails and no session
-  is made: a node's visitors get no session while a key fact is down, and
-  starts on this network go on.
+  key's events and asks `scene.deleted`, which reads the scene and the
+  key's principal. So does every strict request that carries a key, and
+  every Basic sign-in. Nothing is remembered, so a revocation or a deletion
+  holds from the next request. When any of them cannot be reached the
+  request fails and nothing is let through: a node's visitors get no
+  session while a key or scene fact is down, and starts on this network go
+  on.
 - **A key's state is read only from inside this deployment.** The
   `key.state` fact returns the stored hash of the secret, so it is on no
   gateway: a node sees its secret once, in the answer to `key.create`.
