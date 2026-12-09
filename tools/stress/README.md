@@ -24,13 +24,14 @@ yarn -s stress --attach <evidence.json> --report <directory>/<UTC date>-<run tag
   `<out>/<UTC date>-<run tag>/`. It has no default.
 - `--rate` is requests offered per second, 1 by default and 20 at most. Under
   2 in 3 seconds is refused: a write would be read back too late to prove.
-- `--total` is the most requests the whole run may send, 300 by default and
-  5,000 at most. The load is whole rounds of the mix, and what is left of
-  the total, never under 40 nor under a tenth, is kept for reading again
-  what did not show at first and for cleaning up. `--total 400` sends the
-  same load as 300 and keeps 100 more.
+- `--total` is the most requests the whole run may send, 400 by default and
+  5,000 at most. The load is whole rounds of the mix: 233 requests by
+  default. What is left of the total, 167 by default and never under 40 nor
+  under a tenth, is kept for reading again what did not show at first and
+  for cleaning up.
 - `--in-flight` is how many requests may wait for an answer at once, 10 by
-  default and 50 at most. A request waits until its body is read whole.
+  default and 50 at most. A request waits until its body is read whole, and
+  the limit holds for every request: a turn's, a read sent again, cleanup's.
 
 No flag raises a ceiling. One invocation ends inside 60 minutes: the load
 gets 52, cleaning up at most 5, and the wait for the queues is 2.
@@ -38,8 +39,9 @@ gets 52, cleaning up at most 5, and the wait for the queues is 2.
 A run needs no inbox, no credentials and no cloud access. It sends no mail:
 every request is checked against a short list in `canary.mjs` before it
 leaves, down to every nested key and the form of every value, and one that
-is not on it stops the run. It keeps nothing on disk but its report, and
-never reads `~/.blossm-e2e`.
+is not on it stops the run. A redirect is not followed, so no request goes
+on to a host that was not checked. It keeps nothing on disk but its report,
+and never reads `~/.blossm-e2e`.
 
 ## What it does
 
@@ -57,11 +59,12 @@ was due.
 Every write a view is filled from is read back: each session started, each
 scene registered and each scene deleted, and with them each change of a
 group's members and each admin role a registration gives. A write has 30
-seconds from when its answer came. A read in that time that does not show
-it is sent again when the write is twice as old, and last at the moment
-the 30 seconds are up: not shown then, it is a lost operation. A read that
-is first sent after the 30 seconds proves nothing either way and fails the
-run as not proven.
+seconds from when its answer came, and only a read that is answered inside
+them proves it showed in time. A read that does not show it is sent again
+when the write is twice as old, then just before the 30 seconds are up, and
+last at the moment they are up: not shown to that one, it is a lost
+operation. A read that shows the write but is answered after the 30
+seconds proves nothing of when it showed, and fails the run as not proven.
 
 It stops offering, waits for what is out, and cleans up, when: three answers
 were 5xx, three requests had no answer or no whole body, as many requests
@@ -140,9 +143,9 @@ two more accounts left behind, and an e2e run of `10_username` shares the
 two registrations that are left. Run after 15 minutes with no registration
 from the same address.
 
-Reading again costs requests. When most views take over 10 seconds to show
-a write, the 67 kept back are not enough, and the run fails as not proven
-rather than send over its total. `--total 400` gives it room.
+Reading again costs requests: there are 70 readbacks, and the 167 kept back
+give each two more reads. When they run out, the run fails as not proven
+rather than send over its total.
 
 Not run: a race for one username, the limits' boundaries, the authenticator
 factor, and keys, DNS and connections. Not measured: bytes, and anything the

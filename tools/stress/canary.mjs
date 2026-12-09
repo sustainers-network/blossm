@@ -159,7 +159,7 @@ export const route = (network, url, { method, body }) => {
 };
 
 // The settings of a run, or a refusal for one over a ceiling.
-export const caps = ({ total = 300, rate = 1, inFlight = 10 } = {}) => {
+export const caps = ({ total = 400, rate = 1, inFlight = 10 } = {}) => {
   for (const [name, value, most] of [
     ["total", total, HARD.total],
     ["rate", rate, HARD.rate],
@@ -203,12 +203,14 @@ const ref = (value, what) => {
   return made;
 };
 // A read of what a write did. The write named `key` has 30 seconds from when
-// its answer came to show. A read sent in that time that does not show it is
-// `pending`, and is asked again. One sent after it is a lost write when it
-// does not show it, and proves nothing when it does.
+// its answer came to show. A read that shows it proves that only if its own
+// answer was in by then: one answered later says nothing of when the write
+// showed, and is `unproven`. A read that does not show it is `pending` and
+// asked again when it was sent inside the 30 seconds, and a lost write when
+// it was sent after them.
 const shown = (w, key, condition, message) => {
   const deadline = w.written.get(key) + VISIBLE_WITHIN;
-  const sent = w.sent();
+  const { sent, answered } = w.read();
   if (!condition)
     fail(
       sent >= deadline ? "lost" : "pending",
@@ -217,10 +219,10 @@ const shown = (w, key, condition, message) => {
         : message,
       deadline
     );
-  if (sent > deadline)
+  if (answered > deadline)
     fail(
       "unproven",
-      `first read ${Math.round((sent - deadline + VISIBLE_WITHIN) / 1000)} seconds after its write`
+      `shown by a read answered ${((answered - deadline + VISIBLE_WITHIN) / 1000).toFixed(1)} seconds after its write`
     );
 };
 
@@ -678,6 +680,7 @@ export const run = async ({
   let flying = 0;
   let high = 0;
   let abort;
+  const full = () => `${flying} requests were waiting for an answer, the limit`;
   const t0 = now();
   const began = Date.now();
   const wall = (at) => new Date(began + at - t0).toISOString();
@@ -701,15 +704,19 @@ export const run = async ({
       actors: [],
       tail: Promise.resolve(),
     };
-    // Every request of the instance goes through here: it is checked against
-    // the list and the run's ceiling, counted, and timed on the step's
-    // sample. `fetch` answers when the headers are in, so the request stays
-    // counted as out until its body has been read whole, and a body that
-    // stops is a request with no answer.
+    // Every request of the instance goes through here, whatever sends it: a
+    // turn, a read sent again or cleaning up. It is checked against the
+    // list, the run's ceiling and how many requests are out, counted, and
+    // timed on the step's sample. `fetch` answers when the headers are in,
+    // so the request stays counted as out until its body has been read
+    // whole, and a body that stops is a request with no answer. A redirect
+    // is not followed: it would send the request on to a host nothing here
+    // checked.
     const guarded = async (url, init) => {
       const sample = instance.sample;
       sample.route = route(network, url, init);
       if (calls >= total) fail("refused", "the run's ceiling of requests is reached");
+      if (flying >= inFlight) fail("full", (abort ||= full()));
       calls++;
       high = Math.max(high, ++flying);
       const sent = now();
@@ -722,7 +729,7 @@ export const run = async ({
           : timed ? "timeout" : "no connection";
         throw error;
       };
-      const response = await fetchFn(url, init).catch(unanswered);
+      const response = await fetchFn(url, { ...init, redirect: "error" }).catch(unanswered);
       sample.status = response.status;
       sample.headers = Math.round(now() - sent);
       return {
@@ -743,9 +750,13 @@ export const run = async ({
       tag,
       made,
       written,
-      // When the request of the step now running was sent, and that a write
-      // was accepted just now: both on the run's clock.
-      sent: () => instance.sample.started,
+      // When the request of the step now running was sent and when its
+      // answer's headers were in, and that a write was accepted just now:
+      // all on the run's clock.
+      read: () => ({
+        sent: instance.sample.started,
+        answered: instance.sample.started + instance.sample.headers,
+      }),
       wrote: (key) => written.set(key, Math.round(now() - t0)),
       id: `${journey}${n}`,
       account: accounts[n % ACCOUNTS],
@@ -803,10 +814,13 @@ export const run = async ({
     );
 
   // The next step of an instance. A read that is pending is sent again when
-  // its write is twice as old as at the last read, and last at the moment
-  // the write's 30 seconds are up. A read that came too late to prove
-  // anything is counted and the journey goes on. Any other failure ends the
-  // instance: what follows builds on each step.
+  // its write is twice as old as at the last read. The last but one is sent
+  // as long before the write's 30 seconds are up as the read before it took
+  // to answer, so that a write that shows in time can still be proven. The
+  // last is sent the moment they are up, and tells a lost write from one
+  // that cannot be proven. A read that proved nothing is counted and the
+  // journey goes on. Any other failure ends the instance: what follows
+  // builds on each step.
   const turn = async (instance, due) => {
     // Once a run is stopped, a turn that waited behind its journey's last
     // answer is not taken.
@@ -814,9 +828,13 @@ export const run = async ({
     const step = instance.steps[instance.cursor];
     let kind = await exec(instance, step, "load", due);
     while (kind == "pending") {
-      const { started } = instance.sample;
+      const { started, headers } = instance.sample;
       const age = started - (instance.deadline - VISIBLE_WITHIN);
-      const next = Math.min(instance.deadline, started + Math.max(ASK_AGAIN_AFTER, age));
+      const inTime = instance.deadline - headers;
+      const next =
+        started >= inTime
+          ? instance.deadline
+          : Math.min(inTime, started + Math.max(ASK_AGAIN_AFTER, age));
       await sleep(Math.max(0, next - (now() - t0)));
       if (stopped()) return;
       if (polls + owed() >= reserve) {
@@ -851,7 +869,7 @@ export const run = async ({
     await sleep(Math.max(0, due - now()));
     if (stopped()) break;
     if (flying >= inFlight) {
-      abort = `${flying} requests were waiting for an answer, the limit`;
+      abort = full();
       break;
     }
     const instance = byPlan.get(entry);
@@ -1167,7 +1185,7 @@ const main = async () => {
   }
 
   const asked = {
-    total: Number(flag("total", 300)),
+    total: Number(flag("total", 400)),
     rate: Number(flag("rate", 1)),
     inFlight: Number(flag("in-flight", 10)),
   };

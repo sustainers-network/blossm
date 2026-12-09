@@ -284,7 +284,7 @@ const timedOut = () => {
 };
 
 test("a ceiling is refused whatever is asked, and so is a load over its share of the 60 minutes", async () => {
-  assert.deepEqual(caps(), { total: 300, rate: 1, inFlight: 10 });
+  assert.deepEqual(caps(), { total: 400, rate: 1, inFlight: 10 });
   assert.deepEqual(caps({ total: HARD.total, rate: HARD.rate, inFlight: HARD.inFlight }), {
     total: 5000,
     rate: 20,
@@ -311,10 +311,12 @@ test("a ceiling is refused whatever is asked, and so is a load over its share of
   assert.equal(sent, 0);
 });
 
-test("the default plan is the first run's: 233 offers a second apart, 67 kept back, 3 accounts, 9 nodes, 35 sessions", () => {
+test("the default plan is the first run's: 233 offers a second apart, 167 kept back, 3 accounts, 9 nodes, 35 sessions", () => {
   const planned = plan();
   assert.equal(planned.turns.length, 233);
-  assert.equal(planned.reserve, 67);
+  assert.equal(planned.reserve, 167);
+  // With 300 the load is the same, and 67 are kept back.
+  assert.deepEqual([plan({ total: 300 }).turns.length, plan({ total: 300 }).reserve], [233, 67]);
   const count = (name) => planned.instances.filter((i) => i.journey == name).length;
   assert.deepEqual(
     Object.keys(JOURNEYS).map((name) => [name, count(name), JOURNEYS[name].length]),
@@ -331,7 +333,7 @@ test("the default plan is the first run's: 233 offers a second apart, 67 kept ba
   const lines = describe(planned).split("\n");
   assert.deepEqual(lines.slice(0, 3), [
     "233 requests offered at 1 a second, over 233 seconds. At most 10 waiting at once.",
-    "67 more kept for reading again and cleaning up: 300 requests at most.",
+    "167 more kept for reading again and cleaning up: 400 requests at most.",
     "3 accounts, 9 nodes and 35 sessions are made.",
   ]);
   assert.equal(lines.at(-233), "    0.0s  prepare 0: start");
@@ -597,34 +599,59 @@ test("each session started and each scene registered or deleted is read back: an
     }
 });
 
-test("a write has 30 seconds from its answer to show, however late it is first read", async () => {
-  // Visible to a read sent exactly 30 seconds after the write's answer,
-  // which reaches the view a tenth of a second later: read then, shown.
-  // With 400 requests the load is the same and more is kept for reading again.
-  const inTime = await canary({ lag: { sessions: 30100, scenes: 0 } }, { total: 400 });
-  assert.equal(inTime.report.offered.requests, 233);
+test("a write has 30 seconds from its answer to show, and only a read answered by then proves it did", async () => {
+  // The first session: started at 0 and answered at 100, so its 30 seconds
+  // end at 30,100. Its row is read at its turn, 2.9 seconds after the
+  // write, then each time the write is twice as old, then a tenth of a
+  // second before the end, which is how long the read before took, and
+  // last at the end.
+  const firstReads = (samples) =>
+    samples.filter((s) => s.journey == "prepare" && s.instance == 0 && s.step == "sessions view");
+
+  // A row that shows 30 seconds after the write, to the read answered at
+  // that moment: proven.
+  const inTime = await canary({ lag: { sessions: 30000, scenes: 0 } });
   assert.deepEqual(failing(inTime.report), []);
-  // A millisecond more, and every session's row is late.
-  const { report, samples } = await canary({ lag: { sessions: 30101, scenes: 0 } }, { total: 400 });
-  assert.deepEqual(failing(report), ["lost accepted operations", "ran to its end"]);
-  assert.equal(gate(report, "lost accepted operations").count, 35 - 4);
-  // The first: started at 0 and answered at 100, so its 30 seconds end at
-  // 30,100. Read at its turn, 2.9 seconds after the write, then each time
-  // the write is twice as old, and last at that moment.
-  const reads = samples.filter((s) => s.journey == "prepare" && s.instance == 0 && s.step == "sessions view");
-  assert.deepEqual(reads.map((s) => s.started), [3000, 5900, 11700, 23300, 30100]);
-  assert.deepEqual(reads.map((s) => s.outcome), [...reads.slice(1).map(() => "pending"), "lost"]);
-  assert.match(reads.at(-1).detail, /^30 seconds after its write/);
+  assert.deepEqual(firstReads(inTime.samples).map((s) => s.started), [3000, 5900, 11700, 23300, 30000]);
+  assert.equal(firstReads(inTime.samples).at(-1).headers, 100);
+
+  // A millisecond later it is first shown by the read sent at the end,
+  // which is answered after it: that read cannot say the row was in time.
+  const after = await canary({ lag: { sessions: 30001, scenes: 0 } });
+  assert.deepEqual(failing(after.report), ["readbacks too late to prove their 30 seconds"]);
+  assert.equal(gate(after.report, "readbacks too late to prove their 30 seconds").count, 35);
+  const reads = firstReads(after.samples);
+  assert.deepEqual(reads.map((s) => s.started), [3000, 5900, 11700, 23300, 30000, 30100]);
+  assert.deepEqual(reads.map((s) => s.outcome), [...reads.slice(1).map(() => "pending"), "unproven"]);
+  assert.equal(reads.at(-1).detail, "shown by a read answered 30.1 seconds after its write");
+
+  // Not shown to the read sent at the end either: lost.
+  const late = await canary({ lag: { sessions: 30101, scenes: 0 } });
+  assert.deepEqual(failing(late.report), ["lost accepted operations", "ran to its end"]);
+  assert.equal(gate(late.report, "lost accepted operations").count, 35 - 4);
+  assert.equal(firstReads(late.samples).at(-1).outcome, "lost");
+  assert.match(firstReads(late.samples).at(-1).detail, /^30 seconds after its write/);
+});
+
+test("a read sent in time and answered late proves nothing, though the row was there", async () => {
+  // Every read of the sessions view takes 31 seconds to answer.
+  const { report, samples } = await canary(
+    { latency: ({ name }) => (name == "GET v.session/sessions" ? 31000 : 100) },
+    { inFlight: 50 }
+  );
+  assert.deepEqual(failing(report), ["readbacks too late to prove their 30 seconds"]);
+  assert.equal(gate(report, "readbacks too late to prove their 30 seconds").count, 35);
+  assert.ok(samples.filter((s) => s.outcome == "unproven").every((s) => s.status == 200));
 });
 
 test("a read that comes after its write's 30 seconds proves nothing, and is counted as that", async () => {
   // A scene shows at the last moment, so the read after it, of the role the
-  // same registration gave, is sent after the 30 seconds.
-  const { report, samples } = await canary({ lag: { sessions: 0, scenes: 30100 } }, { total: 400 });
+  // same registration gave, is answered after the 30 seconds.
+  const { report, samples } = await canary({ lag: { sessions: 0, scenes: 30000 } });
   assert.deepEqual(failing(report), ["readbacks too late to prove their 30 seconds"]);
   assert.equal(gate(report, "readbacks too late to prove their 30 seconds").count, 9);
   assert.ok(samples.filter((s) => s.outcome == "unproven").every((s) => /roles$/.test(s.step)));
-  assert.match(report.failures[0].detail, /^first read 3\d seconds after its write$/);
+  assert.match(report.failures[0].detail, /^shown by a read answered 3\d\.\d seconds after its write$/);
   assert.equal(report.clientPassed, false);
 });
 
@@ -672,6 +699,31 @@ test("a request is out until its body is read whole: slow bodies count as waitin
   assert.equal(full.report.abort, "2 requests were waiting for an answer, the limit");
   assert.deepEqual(full.samples.slice(0, 2).map((s) => s.status), [202, 202]);
   assert.equal(full.report.achieved.inFlightHigh, 2);
+});
+
+test("a read sent again is held to the same limit: it is not sent while as many bodies are out as may be", async () => {
+  // Room for two. The first session's row is not shown at 3 seconds, so it
+  // is read again at 5.9. The reads of the next two, sent at 4 and 5
+  // seconds, have bodies that take 5 seconds: both are out at 5.9.
+  const { report, samples, net } = await canary(
+    {
+      lag: { sessions: 20000, scenes: 0 },
+      body: ({ name, at }) =>
+        name == "GET v.session/sessions" && at >= 4000 && at <= 5000 ? 5000 : 0,
+    },
+    { inFlight: 2 }
+  );
+  assert.equal(report.abort, "2 requests were waiting for an answer, the limit");
+  assert.equal(report.achieved.inFlightHigh, 2);
+  const refused = samples.filter((s) => s.outcome == "full");
+  assert.deepEqual(
+    refused.map((s) => [s.phase, s.journey, s.instance, s.step, s.planned, s.started]),
+    [["poll", "prepare", 0, "sessions view", 5900, undefined]]
+  );
+  // It never left: the network saw the first read of each and no more.
+  assert.equal(net.seen.requests.filter(({ name }) => name == "GET v.session/sessions").length, 3);
+  assert.equal(report.clientPassed, false);
+  assert.equal(liveSessions(net), 0);
 });
 
 test("a body that never comes whole is a request with no answer, and three stop the run", async () => {
@@ -825,10 +877,10 @@ test("views that show a write late are read again, and the run still passes", as
     some.report.convergence.readAgain,
     some.samples.filter((s) => s.phase == "poll").length
   );
-  assert.ok(some.report.requests.total <= 300);
+  assert.ok(some.report.requests.total <= 400);
 
-  // Every view is slow. With 400 requests there is room to read each again.
-  const { report, net } = await canary({ lag: 12000 }, { total: 400 });
+  // Every view is slow. The 167 kept back are room to read each again.
+  const { report, net } = await canary({ lag: 12000 });
   assert.deepEqual(failing(report), []);
   // Each of the 70 readbacks at least once.
   assert.ok(report.convergence.readAgain >= 70);
@@ -837,9 +889,9 @@ test("views that show a write late are read again, and the run still passes", as
 });
 
 test("when reading again would use what is kept for cleaning up, the run says it could not prove, and sends nothing over its total", async () => {
-  // Every view is slow and the total is the default: 70 reads to send
-  // again, and 67 requests kept back.
-  const { report, samples, net } = await canary({ lag: 12000 });
+  // Every view is slow and the total is 300: 70 reads to send again, and
+  // 67 requests kept back.
+  const { report, samples, net } = await canary({ lag: 12000 }, { total: 300 });
   assert.deepEqual(failing(report), ["readbacks too late to prove their 30 seconds"]);
   assert.ok(
     samples
@@ -1021,11 +1073,57 @@ test("with the real fetch: headers that arrive do not end a request, and a stall
   });
 });
 
+test("with the real fetch: a redirect is not followed, so no request and no body reaches another host", async () => {
+  // Two servers on this machine. The first answers every request 307 or
+  // 308 to the second, which would be sent the same method and body.
+  const reached = [];
+  const other = http.createServer((request, response) => {
+    reached.push(`${request.method} ${request.url}`);
+    request.resume();
+    response.writeHead(202, { "content-type": "application/json" }).end("{}");
+  });
+  await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));
+  let asked = 0;
+  const first = http.createServer((request, response) => {
+    request.resume();
+    response
+      .writeHead(asked++ % 2 ? 308 : 307, {
+        location: `http://localhost:${other.address().port}${request.url}`,
+      })
+      .end();
+  });
+  await new Promise((resolve) => first.listen(0, "127.0.0.1", resolve));
+  try {
+    const { report, samples } = await run({
+      network,
+      tag: "abc123",
+      rate: 20,
+      // The request as the runner made it, sent to the first server.
+      testTransport: (url, init) =>
+        fetch(`http://127.0.0.1:${first.address().port}${new URL(url).pathname}`, init),
+    });
+    assert.equal(asked, 3);
+    assert.deepEqual(reached, []);
+    assert.equal(report.abort, "3 requests with no answer");
+    assert.deepEqual(
+      samples.map((s) => [s.status, s.outcome, s.detail]),
+      [1, 2, 3].map(() => [undefined, "timeout", "no connection"])
+    );
+  } finally {
+    for (const server of [first, other]) {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+});
+
 test("a run with no test transport goes to development only, and nothing is sent to any other network", async () => {
   const real = globalThis.fetch;
   let sent = 0;
-  globalThis.fetch = async () => {
+  const redirects = new Set();
+  globalThis.fetch = async (url, init) => {
     sent++;
+    redirects.add(init.redirect);
     throw new TypeError("no request leaves a test");
   };
   try {
@@ -1041,6 +1139,8 @@ test("a run with no test transport goes to development only, and nothing is sent
     assert.equal(report.target, DEVELOPMENT);
     assert.equal(sent, 3);
     assert.ok(samples.every((s) => s.route == "POST c.session.core/start"));
+    // And each is sent so that a redirect is an error, not followed.
+    assert.deepEqual([...redirects], ["error"]);
   } finally {
     globalThis.fetch = real;
   }
@@ -1070,7 +1170,7 @@ test("the command takes no other network: it has no flag for one, and a run is c
   assert.deepEqual(fs.readdirSync(out), []);
   const dry = cli("--dry");
   assert.equal(dry.status, 0);
-  assert.match(dry.stdout, /^233 requests offered at 1 a second, over 233 seconds\. At most 10 waiting at once\.\n67 more kept/);
+  assert.match(dry.stdout, /^233 requests offered at 1 a second, over 233 seconds\. At most 10 waiting at once\.\n167 more kept for reading again and cleaning up: 400 requests at most\./);
 });
 
 test("the command attaches the owner's evidence to a written report and exits by the verdict", async () => {
