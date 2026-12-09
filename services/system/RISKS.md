@@ -145,6 +145,23 @@ it is closed.
   `event-dead-letters`, where nothing alerts anyone. That key keeps a
   principal with no roles or no `complete`, and no secret was answered for
   it.
+- **A dead letter is found only when the owner looks.** `yarn dead-letters
+  check`, run by the owner after every deploy and once a day
+  (`docs/DEVELOPMENT_SETUP.md`, "Dead letters"), is all that finds one, for
+  every command of every service. A day missed is a day a notice sits
+  unseen, and after 31 days it is dropped. The check is one pull, and
+  Pub/Sub may give a pull nothing while something is there, so one check
+  that finds nothing does not show the dead letters to be empty: the
+  backlog that `yarn stress-evidence` reads does. An alert on that backlog
+  would close this.
+- **The dead-letter tool has not been run against the cloud.** How `gcloud`
+  prints a pull, the attribute a dead letter names its subscription in and
+  the command that gives one back are from Google's documentation. It
+  takes a dead letter off only after `gcloud` exits well from publishing
+  it, so a wrong reading should show as a refusal or a notice sent twice,
+  not as one lost. A notice sent again goes to every procedure on its
+  topic, and each has to be safe to run twice, as the build's event steps
+  check for commands.
 - **Sending `key.create` or `connection.open` again makes another.** Each call
   makes a new key or a new connection token, whatever idempotency value is
   sent. A caller who never got its answer and asks again leaves an unused key

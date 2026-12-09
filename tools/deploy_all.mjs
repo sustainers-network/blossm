@@ -21,6 +21,8 @@ import { parse } from "yaml";
 // The CLI's own rules, at the versions the pinned @blossm/cli deploys with.
 import directCallees from "@blossm/merge-cli-template/src/direct_callees.js";
 import operationHash from "@blossm/operation-hash";
+import eventRules from "@blossm/merge-cli-template/src/event_rules.js";
+import subscriptionName from "@blossm/merge-cli-template/src/write_build/steps/subscription_name.js";
 import operationShortName from "@blossm/operation-short-name";
 import { loadProcedures, SOURCE_FILES } from "./check_wiring.mjs";
 import { OUT_OF_SCOPE } from "./gate.mjs";
@@ -184,17 +186,38 @@ export const chosen = (procedures, { only, start }) =>
     ? procedures.filter((p) => only.includes(p.dir))
     : procedures.slice(start);
 
-// The Cloud Run service name, as the CLI's caller bindings compute it.
-export const serviceName = (config, region) => {
-  const parts = [
+// What a procedure's operation hash is made from.
+const operationParts = (config) =>
+  [
     config.name,
     config.domain,
     config.service,
     config.context,
     config.procedure,
   ].filter(Boolean);
+
+// The Cloud Run service name, as the CLI's caller bindings compute it.
+export const serviceName = (config, region) => {
+  const parts = operationParts(config);
   return `${region}-${operationShortName(parts)}-${operationHash(...parts)}`;
 };
+
+// The push subscriptions the deployments make, as the CLI's build names
+// them: one per event a procedure runs on, each on the topic its event store
+// publishes that action to.
+export const subscriptions = (procedures) =>
+  procedures.flatMap(({ config }) =>
+    eventRules(config.events).map(({ id: topic }) => ({
+      name: subscriptionName({
+        name: config.name,
+        context: config.context,
+        procedure: config.procedure,
+        operationHash: operationHash(...operationParts(config)),
+        topic,
+      }),
+      topic,
+    }))
+  );
 
 // Why a procedure cannot be deployed correctly yet. Call in deploy order: a
 // procedure is also blocked by a blocked callee.

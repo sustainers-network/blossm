@@ -60,6 +60,10 @@ and count what they find without failing on it.
 - **End-to-end checks** play the deployed network through its public
   gateways: see [tools/e2e/README.md](tools/e2e/README.md). Run them after
   every deploy.
+- **Dead letters** are the notices no command could finish. The owner runs
+  `yarn -s dead-letters check` after every deploy and once a day, and sends
+  one again with `yarn -s dead-letters redrive <an event's hash>`: see
+  [Dead letters](docs/DEVELOPMENT_SETUP.md#dead-letters).
 
 ## Deploying
 

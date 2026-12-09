@@ -644,9 +644,119 @@ another, on each `create` event of the key store, and so are
 command's deployment lets the identity call it, makes its subscription, and makes the project's one
 `event-dead-letters` topic and pull subscription if they are not there, with
 the grants Pub/Sub's own account needs to move a notice to them. How to look
-at a dead letter and send it again is under "Dead letters" in the
-[Toolbox README](https://github.com/blossm-network/toolbox#event-subscriptions).
-Not yet deployed or proven here.
+at a dead letter and send it again is under [Dead letters](#dead-letters)
+below.
+
+## Dead letters
+
+A notice that a command, or a projection once its subscription has a
+dead-letter policy, could not finish in about 20 tries is moved to the
+project's `event-dead-letters` subscription. It is kept there for 31 days
+and then dropped. Nothing alerts anyone that one has arrived, so the owner
+looks: **after every deploy, and once a day**, until an alert does it.
+
+```bash
+# Is anything there? Exits 0 when nothing was given, 1 when something was.
+yarn -s dead-letters check
+
+# What is there: one line per notice, with its event's hash, its topic and
+# the subscription it came from.
+yarn -s dead-letters list
+
+# Send one event's notice again, and take its dead letter off.
+yarn -s dead-letters redrive <an event's hash>
+```
+
+`tools/dead_letters.mjs` is for the owner to run and nobody else, an agent
+included: it runs `gcloud` as whoever is signed in. The project is read
+from `config.yaml`, has to be `blossm-network-development`, and no flag
+names another.
+
+- **`check`** pulls one dead letter and gives it back at once. It exits 1
+  when there was one, and 2 when it could not look.
+- **`list`** pulls up to 50, prints them and gives them all back. A notice
+  is printed as its event's hash, its topic and the subscription it came
+  from, and nothing else of it. A dead letter that is not one this tool
+  can send again is printed as that, with why.
+- **`redrive`** pulls up to 50 and gives back every one that is not of the
+  event named. It publishes that notice again to `<action>.<domain>.<service>`,
+  the topic it first went to, with the bytes it was first published with,
+  waits for `gcloud` to say the publish succeeded, and only then takes the
+  dead letter off. If the publish fails, the dead letter is given back and
+  stays. There is no command that takes a dead letter off without sending
+  it again: sending it again is how one is closed.
+
+Before sending one again, find why it failed in the logs of the command or
+projection it came from, where each failure is logged with the event's
+hash, and mend that. A notice sent again with its cause still there comes
+back to the dead letters after about another 20 tries. It goes to every
+procedure on that topic, which is safe: a command that has finished the
+work answers without doing it again, and a projection writes the same row.
+
+A dead letter is sent again only when all of this holds, and is otherwise
+given back and left:
+
+- it names the subscription it came from, in the attribute
+  `CloudPubSubDeadLetterSourceSubscription`, and that is one of the
+  subscriptions this repository's deployments make
+  (`subscriptions` in `tools/deploy_all.mjs`);
+- its data is an event's notice, and the topic the notice names is the
+  topic that subscription is on;
+- its data is of printable ASCII only, which is all an event store
+  publishes. It is given to `gcloud` as an argument, and other bytes are
+  not certain to arrive as they are.
+
+One it leaves is for the owner to look at by hand:
+`gcloud pubsub subscriptions pull event-dead-letters --project=blossm-network-development --limit=10 --format=json`.
+
+### The roles it takes
+
+The account signed in to `gcloud` needs `roles/pubsub.subscriber`, to pull
+dead letters, give them back and take one off, and for `redrive` also
+`roles/pubsub.publisher`, to publish a notice again. The operator's
+standing roles hold neither. `check` and `list` need the first only. Grant
+them for as long as the work takes, wait a minute or two, and take them
+away afterwards:
+
+```bash
+# Before: to look, and to send again.
+for ROLE in roles/pubsub.subscriber roles/pubsub.publisher; do
+  gcloud projects add-iam-policy-binding blossm-network-development \
+    --member="user:$OPERATOR" --role="$ROLE" --condition=None \
+    --account="$OPERATOR"
+done
+
+# Afterwards.
+for ROLE in roles/pubsub.subscriber roles/pubsub.publisher; do
+  gcloud projects remove-iam-policy-binding blossm-network-development \
+    --member="user:$OPERATOR" --role="$ROLE" --condition=None \
+    --account="$OPERATOR"
+done
+```
+
+These are grants on the project, as the operator's other temporary roles
+are: for that time the account can pull from any subscription and publish
+to any topic of the project. A grant on the one subscription and on each
+topic would be narrower, and setting one takes `roles/pubsub.admin`.
+
+When `gcloud` fails, the tool says which of four things it was and repeats
+nothing `gcloud` printed: permission denied, with the two roles; a login
+that has expired, with `gcloud auth login` to run; `gcloud` not installed;
+or anything else, with the command to run by hand to see why.
+
+### What it runs
+
+```bash
+gcloud pubsub subscriptions pull event-dead-letters --project=blossm-network-development --limit=<1 or 50> --format=json
+gcloud pubsub subscriptions modify-message-ack-deadline event-dead-letters --project=blossm-network-development --ack-deadline=0 --ack-ids=<ack ids>
+gcloud pubsub topics publish <action>.<domain>.<service> --project=blossm-network-development --message=<the notice>
+gcloud pubsub subscriptions ack event-dead-letters --project=blossm-network-development --ack-ids=<ack id>
+```
+
+The second gives dead letters back: a deadline of 0 makes Pub/Sub hand
+them to the next pull at once. Not yet run against the cloud: the
+commands, the attribute and what a pull prints are from Google's
+documentation.
 
 ## Signing keys
 
