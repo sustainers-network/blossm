@@ -34,7 +34,7 @@ const REPO = fileURLToPath(new URL("..", import.meta.url));
 // with ahead of every gateway, without repeating the CLI's list of them.
 // A view store whose rows belong to groups asks a fact which groups a caller
 // is in, so facts come before view stores.
-const KINDS = [
+export const KINDS = [
   "event-store",
   "fact",
   "view-store",
