@@ -644,6 +644,39 @@ test("a read sent in time and answered late proves nothing, though the row was t
   assert.ok(samples.filter((s) => s.outcome == "unproven").every((s) => s.status == 200));
 });
 
+test("a read whose headers are in time and whose body is not proves nothing: the row is in the body", async () => {
+  // Every read of the sessions view answers its headers in a tenth of a
+  // second and its body 31 seconds later.
+  const { report, samples } = await canary(
+    { body: ({ name }) => (name == "GET v.session/sessions" ? 31000 : 0) },
+    { inFlight: 50 }
+  );
+  assert.deepEqual(failing(report), ["readbacks too late to prove their 30 seconds"]);
+  assert.equal(gate(report, "readbacks too late to prove their 30 seconds").count, 35);
+  const unproven = samples.filter((s) => s.outcome == "unproven");
+  assert.ok(unproven.every((s) => s.status == 200 && s.headers == 100 && s.body == 31100));
+  // The first: written at 100, read at 3,000, its headers in at 3,100 and
+  // its body at 34,100, which is 34 seconds after the write.
+  assert.equal(unproven[0].detail, "shown by a read answered 34.0 seconds after its write");
+});
+
+test("the read before the last is sent as long before the end as the one before it took, body and all", async () => {
+  // A row that shows after 26 seconds, behind reads whose bodies take 4
+  // seconds more than their headers.
+  const { report, samples } = await canary({
+    lag: { sessions: 26000, scenes: 0 },
+    body: ({ name }) => (name == "GET v.session/sessions" ? 4000 : 0),
+  });
+  const reads = samples.filter((s) => s.journey == "prepare" && s.instance == 0 && s.step == "sessions view");
+  // Written at 100, so the end is 30,100. Each read takes 4.1 seconds: the
+  // second is sent when the first is read whole, the third when the write
+  // is twice as old, and the one that can still prove at 26,000, to be
+  // read whole at the end.
+  assert.deepEqual(reads.map((s) => s.started), [3000, 7100, 14100, 26000]);
+  assert.deepEqual([reads.at(-1).body, reads.at(-1).outcome], [4100, "ok"]);
+  assert.deepEqual(failing(report), []);
+});
+
 test("a read that comes after its write's 30 seconds proves nothing, and is counted as that", async () => {
   // A scene shows at the last moment, so the read after it, of the role the
   // same registration gave, is answered after the 30 seconds.

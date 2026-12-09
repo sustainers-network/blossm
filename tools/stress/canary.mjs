@@ -204,8 +204,8 @@ const ref = (value, what) => {
 };
 // A read of what a write did. The write named `key` has 30 seconds from when
 // its answer came to show. A read that shows it proves that only if its own
-// answer was in by then: one answered later says nothing of when the write
-// showed, and is `unproven`. A read that does not show it is `pending` and
+// answer was read whole by then, since what it shows is in its body: one
+// read later says nothing of when the write showed, and is `unproven`. A read that does not show it is `pending` and
 // asked again when it was sent inside the 30 seconds, and a lost write when
 // it was sent after them.
 const shown = (w, key, condition, message) => {
@@ -751,11 +751,11 @@ export const run = async ({
       made,
       written,
       // When the request of the step now running was sent and when its
-      // answer's headers were in, and that a write was accepted just now:
-      // all on the run's clock.
+      // answer's body was read whole, and that a write was accepted just
+      // now: all on the run's clock.
       read: () => ({
         sent: instance.sample.started,
-        answered: instance.sample.started + instance.sample.headers,
+        answered: instance.sample.started + instance.sample.body,
       }),
       wrote: (key) => written.set(key, Math.round(now() - t0)),
       id: `${journey}${n}`,
@@ -816,7 +816,8 @@ export const run = async ({
   // The next step of an instance. A read that is pending is sent again when
   // its write is twice as old as at the last read. The last but one is sent
   // as long before the write's 30 seconds are up as the read before it took
-  // to answer, so that a write that shows in time can still be proven. The
+  // from being sent to its body being read whole, so that a write that shows
+  // in time can still be proven. The
   // last is sent the moment they are up, and tells a lost write from one
   // that cannot be proven. A read that proved nothing is counted and the
   // journey goes on. Any other failure ends the instance: what follows
@@ -828,9 +829,9 @@ export const run = async ({
     const step = instance.steps[instance.cursor];
     let kind = await exec(instance, step, "load", due);
     while (kind == "pending") {
-      const { started, headers } = instance.sample;
+      const { started, body } = instance.sample;
       const age = started - (instance.deadline - VISIBLE_WITHIN);
-      const inTime = instance.deadline - headers;
+      const inTime = instance.deadline - body;
       const next =
         started >= inTime
           ? instance.deadline
