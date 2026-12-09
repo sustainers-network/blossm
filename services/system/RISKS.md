@@ -160,6 +160,29 @@ it is closed.
   answers a secret twice. The caller makes another key. Keeping a secret to
   hand out again would mean storing something as good as the credential,
   which this network does not do.
+- **`yarn register-node` can leave a key whose secret nobody holds.**
+  `key.create` answers a secret once. If the answer is lost, or the owner's
+  computer stops between this network storing the key and the secret
+  reaching the disk, the key is there and its secret is gone. The tool
+  never asks for a key twice, removes its empty file and says so, and the
+  owner runs again for another key. Closing it would need a key whose
+  secret can be asked for again by whoever made it, or one the caller
+  makes and sends. What else the tool leaves open:
+  - It has not been run against the network. Its requests and what it
+    takes for an answer are read from the commands' code and from
+    `tools/e2e/scenarios/5_node.mjs`, and tested against answers made up
+    from them.
+  - The secret is in a plain file, readable by the owner's account, until
+    the owner stores it and removes the file. Removing a file does not wipe
+    it from the disk.
+  - A run without `--scene` after a node was registered makes a second
+    node for the same domain. Nothing here lists or removes a node.
+  - With `--scene` the tool cannot tell which network a verified node was
+    registered for until the key's connection token names it. A scene of
+    another verified node gets a key before the proof fails, and that key
+    is the owner's to revoke.
+  - The mailed code is read from the terminal in raw mode. A terminal that
+    records its input, or a screen share, is outside the tool.
 - **A key nobody holds the secret of stays.** Nothing lists a node's keys or
   removes one, and revoking needs the key's root, which was in the lost
   answer. Such a key opens nothing without its secret.

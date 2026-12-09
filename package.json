@@ -32,6 +32,7 @@
     "stress": "node tools/stress/canary.mjs",
     "stress-evidence": "node tools/stress/evidence.mjs",
     "dead-letters": "node tools/dead_letters.mjs",
+    "register-node": "node tools/register_node.mjs",
     "test-tools": "node --test \"tools/test/*.test.mjs\""
   },
   "devDependencies": {

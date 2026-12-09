@@ -820,6 +820,88 @@ them to the next pull at once. Not yet run against the cloud: the
 commands, the attribute, what a pull prints and the fields of a request's
 log entry are from Google's documentation.
 
+## Registering another network's node
+
+Another network reaches this one through a node: registered here for that
+network's domain, proven through the domain's DNS, and holding a key whose
+secret that network's services sign in with. `tools/register_node.mjs` does
+all of it in one run. It calls the deployed network, so it is for the owner
+to run and nobody else, an agent included. No test runs it against anything
+real: `tools/test/register_node.test.mjs` answers its requests itself.
+
+```bash
+yarn -s register-node \
+  --core-network development.blossm.network \
+  --node-network <the other network's domain, lower case> \
+  --email <an address you can read> \
+  --out <an absolute path, outside every repository, of a file that is not there> \
+  --key-name '<a label for the key>'
+```
+
+`--core-network` is given every time and has to be
+`development.blossm.network`, the one network the tool may be pointed at.
+
+What it does, in order, each a request to this network's gateways:
+
+1. `session.start`, then `session.save` with the address, which mails a
+   code. It asks for the code at a prompt that does not show what is typed.
+   The code is never an argument. `challenge.answer` signs the session in.
+   The cookies are held in memory and are gone when the run ends.
+2. `node.register` for the network, with one idempotency value made for the
+   run and sent again unchanged if the request gets no answer, three times
+   at most. It prints the node's root and its scene's root.
+3. `session.change-scene` into the node's scene.
+4. `node.verify`. Until the domain's DNS names the node it prints the record
+   to publish, which is public by its nature:
+
+   ```text
+   _blossm.<the network>  TXT  "blossm-node=<the node's root>"
+   ```
+
+   Publish it, wait for it to be served, and press Enter to have it checked
+   again, as often as it takes. With `--no-wait` the run stops there, exit
+   code 3.
+5. It makes the output file, empty, readable and writable by you alone, and
+   refuses if anything is at that path. Only then `key.create`, once.
+6. It writes the secret to the file, its exact bytes with no newline, and
+   has the disk take it before it goes on.
+7. `connection.open` with the key's root and the secret. Only a 200 with a
+   token for the node's network counts. The token is dropped.
+
+It prints roots, the DNS record, the path and how far it got. It never
+prints the secret, the Basic value, a token, a cookie, the code, the address
+or the idempotency value, and a request that fails is named by its status
+and its error's name alone. It refuses a redirect, and gives a request 90
+seconds.
+
+Afterwards store the secret where the other network's deployment reads it,
+with `blossm secret create -f <the file>` in that network's repository, and
+then remove the file. The key's root goes in that network's configuration.
+
+**Carrying on after a run that stopped.** A sign-in is never carried over:
+each run signs in again with a new code.
+
+| Where it stopped | What is there | What to run |
+| --- | --- | --- |
+| Before "Registered the node" was printed | Nothing, or a node nobody knows the root of, which does nothing | The same command again |
+| After the node was registered, verified or not | The node and its scene | The same command with `--scene <the scene's root, as printed>`. It registers nothing, enters the scene and goes on from the DNS check |
+| "Making the key failed" | No file. Perhaps a key nobody holds the secret of, which opens nothing | The same command with `--scene`. It makes another key |
+| "did not open a connection", or the run died after "Made the key" | The file with the secret, and the key | Only the proof: `yarn -s register-node --core-network development.blossm.network --node-network <domain> --out <the file> --prove <the key's root>` |
+| "could not be written whole" | A file with part of a secret, and a key | Revoke that key (`key.revoke` with its root, from a session in the node's scene), remove the file, then the same command with `--scene` |
+
+The same command without `--scene` registers a second node for the same
+domain, with another root and so another DNS record: a node is known by the
+session that registered it, and every run is a new session. The same `--out`
+is refused while its file is there: nothing is written over.
+
+**What cannot be closed here.** `key.create` answers a secret once and keeps
+only its hash. Between the moment this network stores the key and the moment
+the secret is on your disk, a lost answer, a crash or a power cut leaves a
+key whose secret nobody holds. The tool never asks for the key twice, so
+that a second key is always your decision. Such a key opens nothing, and
+stays until it is revoked by its root, which is only known if the answer
+arrived. See `services/system/RISKS.md`, "Key and connection".
+
 ## Signing keys
 
 Every signing key is ML-DSA-65 (`pq-sign-ml-dsa-65`), the NIST post-quantum
