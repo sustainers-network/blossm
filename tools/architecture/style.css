@@ -148,6 +148,9 @@ a.stage:hover, a.stage:focus, .domain:hover, .domain:focus { background: var(--p
 .domains { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.7rem; }
 .domain { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.8rem 0.9rem; background: var(--card); border: 1px solid var(--petal-deep); color: var(--ink); text-decoration: none; font-size: 0.9rem; }
 .domain strong { font-size: 1.02rem; }
+/* What breaks a rule the first page states, on the page of what breaks it. */
+.exception { margin: 0.4rem 0 0; padding: 0.35rem 0.6rem; border: 1px solid var(--line); background: var(--paper, transparent); font-size: 0.9rem; max-width: 46rem; }
+.exception b { text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.72rem; color: var(--rose); margin-right: 0.3rem; }
 .domain.f-system { border-color: var(--rose); }
 .domain.f-comms { border-color: var(--plum-ink); }
 .domain.f-views { border-color: var(--leaf-ink); }

@@ -124,12 +124,22 @@
       next && h("p", { class: "next" }, h("span", { "aria-hidden": "true" }, "↓ "), next)
     );
   const arrow = () => h("span", { class: "to", "aria-hidden": "true" }, "→");
+  // What breaks a rule the first page states, as a line on the page of the
+  // thing that breaks it: a domain, a procedure, or a route of a gateway.
+  const exceptionsOn = (id) =>
+    G.exceptions
+      .filter((e) => e.on.split("#")[0] == id)
+      .map((e) => h("p", { class: "exception" }, h("b", {}, "Exception"), " ", e.text));
+  // The kind an exception is counted with: its procedure's, or the event
+  // store a domain goes without.
+  const exceptionsOf = (kind) =>
+    G.exceptions.filter((e) => (byId.get(e.on.split("#")[0])?.kind || (e.rule == "event-store" && "event-store")) == kind);
   const stage = ({ kind, text }) =>
     h(
       "a",
       { class: `stage k-${kind}`, href: toKind(kind) },
       h("strong", {}, KIND[kind]),
-      h("small", {}, `${D.components.filter((c) => c.kind == kind && inView(c)).length} here`),
+      h("small", {}, `${D.components.filter((c) => c.kind == kind && inView(c)).length} here`, exceptionsOf(kind).length > 0 && `, ${many(exceptionsOf(kind).length, "exception")}`),
       h("span", {}, text)
     );
   const start = () => {
@@ -148,7 +158,7 @@
         "The shape every request takes",
         "authored",
         G.next.shape,
-        h("p", {}, "Every domain is built from the same few kinds of procedure, met in the same order. Open a kind to list every procedure of it."),
+        h("p", {}, `Every domain is built from the same ${G.request.length + G.ways.flatMap((way) => way.steps).length} kinds of procedure, met in the same order. Open a kind to list every procedure of it and every exception to what is said of it.`),
         h(
           "div",
           { class: "strip" },
@@ -176,7 +186,7 @@
               "div",
               { class: "domains" },
               group.domains.map(({ id, text }) =>
-                h("a", { class: `domain f-${id.split("/")[0]}`, href: toGroup(id) }, h("strong", {}, groups.get(id).title), h("span", {}, text), h("small", {}, counts(id)))
+                h("a", { class: `domain f-${id.split("/")[0]}`, href: toGroup(id) }, h("strong", {}, groups.get(id).title), h("span", {}, text), exceptionsOn(id), h("small", {}, counts(id)))
               )
             )
           )
@@ -209,7 +219,8 @@
     const said = [...G.request, ...G.ways.flatMap((way) => way.steps)].find((s) => s.kind == kind);
     const all = D.components.filter((c) => c.kind == kind && inView(c));
     return [
-      h("section", { class: "lede" }, h("p", { class: "kind" }, "kind of procedure"), h("h1", {}, KIND[kind]), said && h("p", {}, said.text, " ", badge("authored")), h("p", { class: "muted" }, `${many(all.length, "procedure")} of this kind. `, badge("derived"))),
+      h("section", { class: "lede" }, h("p", { class: "kind" }, "kind of procedure"), h("h1", {}, KIND[kind]), said && h("p", {}, said.text, " ", badge("authored")), h("p", { class: "muted" }, `${many(all.length, "procedure")} of this kind. `, badge("derived")),
+        exceptionsOf(kind).length > 0 && h("p", {}, `${many(exceptionsOf(kind).length, "exception")}, each said on its own page: `, [...new Set(exceptionsOf(kind).map((e) => e.on.split("#")[0]))].map((id, i) => [i ? ", " : "", groups.has(id) ? link(toGroup(id), groups.get(id).title) : ref(id)]), ".")),
       h(
         "div",
         { class: "cards" },
@@ -329,6 +340,7 @@
           {},
           `${many(D.components.filter((c) => c.group == id).length, "procedure")}, in columns by kind, in the order a request meets them.${layout.others ? " Below the line, faint, are the procedures of other domains that these touch." : ""} Open a procedure for its contract, or a line for where it was read from.`
         ),
+        exceptionsOn(id),
         withGroup && groups.has(withGroup) && h("p", { class: "muted" }, `Lines to and from ${groups.get(withGroup).title} are picked out. `, link(toGroup(id), "Show all alike"))
       ),
       canvas(
@@ -416,7 +428,8 @@
         { class: `lede k-${c.kind}` },
         h("p", { class: "kind" }, KIND[c.kind], c.scope == "out" && " (out of scope: not checked, source not shown)"),
         h("h1", {}, title(c) || c.id),
-        h("p", { class: "muted" }, h("code", {}, c.id), " in ", h("code", {}, c.dir))
+        h("p", { class: "muted" }, h("code", {}, c.id), " in ", h("code", {}, c.dir)),
+        exceptionsOn(id)
       ),
       h(
         "div",

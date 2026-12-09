@@ -70,6 +70,10 @@ const guide = (change = (g) => g) =>
           ],
         },
       ],
+      exceptions: [
+        { on: "views/thing", rule: "event-store", text: "Keeps no events." },
+        { on: "command-gateway.a.thing#make", rule: "token", text: "The route make reads no token." },
+      ],
     })
   );
 
@@ -493,6 +497,47 @@ test("the first page's words name every kind and domain in scope once, and nothi
   );
 });
 
+test("what breaks a rule of the first page has one line that says so, and nothing else has", () => {
+  const findings = (change, files) =>
+    model(network({ [GUIDE]: guide((g) => ({ ...g, exceptions: change(g.exceptions) })), ...files })).findings;
+  const { data } = model(network());
+  assert.deepEqual(data.guide.exceptions[0], { on: "views/thing", rule: "event-store", text: "Keeps no events." });
+  // An exception that appears with no line, and a line whose exception went.
+  assert.deepEqual(findings((all) => all.slice(1)), [
+    `${GUIDE}: "views/thing" breaks the rule "event-store" and has no line in exceptions that says so`,
+  ]);
+  assert.deepEqual(findings((all) => [...all, all[0]]), [
+    `${GUIDE}: "views/thing" breaks the rule "event-store" and has more than one line in exceptions that says so`,
+  ]);
+  assert.deepEqual(findings((all) => [...all, { on: "a/thing", rule: "event-store", text: "Keeps none." }]), [
+    `${GUIDE}: the exception on "a/thing" is of the rule "event-store", which "a/thing" keeps`,
+  ]);
+  // A command whose code names no events writes none, and a fact that reads
+  // no store reads no events.
+  assert.deepEqual(
+    findings((all) => all, { [`${MAKE}/main.js`]: "export default async () => ({ response: {} });\n", [`${MAKE}/helper.js`]: null })
+      .filter((f) => f.startsWith(GUIDE)),
+    [`${GUIDE}: "C.a.thing.make" breaks the rule "writes-events" and has no line in exceptions that says so`]
+  );
+  // A line the model cannot check has no rule. It is still on a real thing,
+  // with words, and nothing else.
+  assert.deepEqual(findings((all) => [...all, { on: "C.a.thing.make", text: "Is slow." }]), []);
+  assert.deepEqual(
+    findings((all) => [
+      ...all,
+      { on: "C.a.thing.unmake", text: "No." },
+      { on: "C.a.thing.make", rule: "tidy", text: "No." },
+      { on: "C.a.thing.make", text: " ", because: "No." },
+    ]),
+    [
+      `${GUIDE}: has an exception on "C.a.thing.unmake", which is not there`,
+      `${GUIDE}: the exception on "C.a.thing.make" names the rule "tidy", which is not one of: event-store, token, writes-events, reads-events`,
+      `${GUIDE}: the exception on "C.a.thing.make" has no text`,
+      `${GUIDE}: the exception on "C.a.thing.make" has "because", which is not one of: on, rule, text`,
+    ]
+  );
+});
+
 test("the first page's words are held to the rule for everything outside source", () => {
   const { data, denied } = model(network({ [GUIDE]: guide((g) => ({ ...g, intro: "It is fixture-project-1234." })) }));
   assert.equal(data.guide.intro, "It is fixture-project-1234.");
@@ -592,7 +637,7 @@ test("the page is the same for the same source, runs only its own script, and ca
   );
   const [, json] = html.match(/id="architecture-data">([\s\S]*?)<\/script>/);
   assert.ok(!/[<>&]/.test(json));
-  assert.equal(JSON.parse(json).schemaVersion, 3);
+  assert.equal(JSON.parse(json).schemaVersion, 4);
 });
 
 test("a journey is its scenario's step and the model's edges, in the order written", () => {
