@@ -2586,9 +2586,9 @@ the caller sees for such an error is unknown.
   `tools/e2e/scenarios/9_views.mjs`
 - Assumed: how Pub/Sub and the replay's queue order and repeat what they
   deliver, as for `P.session.sessions`. A group so large that listing and
-  pushing outlast the 60 seconds Pub/Sub waits. Not held: a play that read
-  the scene before it was deleted and writes after the deletion was played
-  leaves the deleted scene its row (`views/RISKS.md`).
+  pushing outlast the 60 seconds Pub/Sub waits. A play that read the scene
+  before it was deleted and writes after the deletion was played is refused
+  by the removed row's mark (`tools/test/projection_stress.test.mjs`).
 - Risks: `views/RISKS.md`
 
 ### V.scenes
