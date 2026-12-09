@@ -16,18 +16,16 @@
 // reading that is not there is never written as zero. A count above zero is
 // a reading, and is written: `--attach` makes the verdict. See
 // tools/stress/README.md.
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
 import { DEVELOPMENT } from "./canary.mjs";
+import { LOGIN, Refusal, denied, placeOf, refuse, run, whyFailed as why } from "../gcloud.mjs";
 
-// What the configuration has to say. The evidence is of this project and
-// this location, as a run is of the development network.
-const PROJECT = "blossm-network-development";
-const LOCATION = "us-east1";
+export { placeOf };
+
 // A metric is sampled once a minute, and a sample can take four minutes to
 // show: readings are asked for again every 15 seconds until 6 minutes after
 // the drain.
@@ -54,17 +52,6 @@ const FORWARDS = {
   label: "subscription_id",
 };
 
-// A refusal: nothing is written. One that says `again` is of a reading that
-// may only not be there yet.
-class Refusal extends Error {
-  constructor(message, again = false) {
-    super(message);
-    this.again = again;
-  }
-}
-const refuse = (message) => {
-  throw new Refusal(message);
-};
 const notYet = (message) => {
   throw new Refusal(message, true);
 };
@@ -107,35 +94,13 @@ export const windowOf = (report) => {
   return { from, to };
 };
 
-// The project and location evidence is read from, or a refusal for a
-// configuration that names others.
-export const placeOf = (config) => {
-  const gcp = config?.vendors?.cloud?.gcp;
-  const target = `${config?.environmentPrefixes?.development}${config?.network}`;
-  const [project, location] = [gcp?.projects?.development, gcp?.defaults?.region];
-  if (target !== DEVELOPMENT) refuse(`config.yaml's development network is not ${DEVELOPMENT}`);
-  if (project !== PROJECT) refuse(`config.yaml's development project is not ${PROJECT}`);
-  if (location !== LOCATION) refuse(`config.yaml's region is not ${LOCATION}`);
-  return { project, location };
-};
-
 const ID = /^[\w.-]{1,200}$/;
 
-// Why a command or a request failed, as one of four kinds. What gcloud
-// printed and what Cloud Monitoring answered are looked at for the kind and
-// never repeated: either can hold the address of the account signed in.
-const ROLES = `the account signed in needs roles/pubsub.viewer, roles/cloudtasks.viewer and roles/monitoring.viewer on ${PROJECT}`;
-const DENIED = `permission denied: ${ROLES}`;
-const LOGIN = "the login has expired or is missing: run `gcloud auth login`";
-// `shown` is the command for the owner to run by hand. It holds no token.
-const whyFailed = (error, shown) => {
-  const stderr = typeof error?.stderr == "string" ? error.stderr : "";
-  if (error?.code === "ENOENT") return "gcloud is not installed, or is not on the PATH";
-  if (/PERMISSION_DENIED/.test(stderr)) return DENIED;
-  if (/reauthenticat|gcloud auth login|credentialed accounts|active account/i.test(stderr))
-    return LOGIN;
-  return `it failed for another reason: run \`${shown}\` to see why`;
-};
+// The roles reading the evidence takes, for a failure that is a refusal of
+// permission.
+const ROLES = "roles/pubsub.viewer, roles/cloudtasks.viewer and roles/monitoring.viewer";
+const DENIED = denied(ROLES);
+const whyFailed = (error, shown) => why(error, shown, ROLES);
 
 // Every subscription and queue there is, by id. A subscription is held with
 // the dead-letter policy it has, or null.
@@ -425,14 +390,7 @@ const main = async () => {
   const { file } = await collect({
     reportDir,
     configFile: fileURLToPath(new URL("../../config.yaml", import.meta.url)),
-    run: (command, commandArgs) =>
-      new Promise((resolve, reject) =>
-        // What the command printed as its error goes with the failure, to
-        // be told apart by and never printed.
-        execFile(command, commandArgs, { maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) =>
-          error ? reject(Object.assign(error, { stderr })) : resolve(stdout)
-        )
-      ),
+    run,
     request: fetch,
     now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

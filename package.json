@@ -31,6 +31,7 @@
     "e2e": "node tools/e2e/run.mjs",
     "stress": "node tools/stress/canary.mjs",
     "stress-evidence": "node tools/stress/evidence.mjs",
+    "dead-letters": "node tools/dead_letters.mjs",
     "test-tools": "node --test \"tools/test/*.test.mjs\""
   },
   "devDependencies": {
