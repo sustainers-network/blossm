@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { check } from "../check_wiring.mjs";
+import { check, emittedEvents } from "../check_wiring.mjs";
 import { OUT_OF_SCOPE, report } from "../gate.mjs";
 
 const fixture = fileURLToPath(new URL("fixtures/wiring", import.meta.url));
@@ -37,4 +37,21 @@ test("only findings that are neither known nor out of scope fail", () => {
     report({ name: "test", findings, known: { [known.key]: "reason" } });
   assert.equal(run([scoped, known]), 0);
   assert.equal(run([scoped, known, finding("services/core/new/")]), 1);
+});
+
+test("taking an event apart is not emitting one", () => {
+  const { events, skipped } = emittedEvents(
+    [
+      "const used = ({ action, payload }, state) => payload.id != state.id;",
+      "const { action, root } = event;",
+      'export default () => ({ events: [{ action: "make", root: "r" }, { action, payload }] });',
+    ].join("\n"),
+    { domain: "d", service: "s" }
+  );
+  assert.deepEqual(
+    events.map((e) => e.action),
+    ["make"]
+  );
+  // The one event whose action is a variable, and neither pattern above.
+  assert.equal(skipped, 1);
 });

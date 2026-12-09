@@ -149,6 +149,24 @@ const importedPackages = (src) => {
   return names;
 };
 
+// Whether the braces from `open` to `close` take a value apart instead of
+// making one: `const { action } = event`, or a parameter of an arrow function
+// such as `({ action, payload }, state) => ...`. Neither is an event.
+const isPattern = (src, open, close) => {
+  if (/^\s*=(?![=>])/.test(src.slice(close))) return true;
+  let depth = 0;
+  let at = open - 1;
+  for (; at >= 0; at--) {
+    if ("}])".includes(src[at])) depth++;
+    else if ("{[(".includes(src[at]) && depth-- === 0) break;
+  }
+  return (
+    at >= 0 &&
+    src[at] === "(" &&
+    /^\s*=>/.test(src.slice(at + balanced(src, at).length))
+  );
+};
+
 // The events a command's main.js emits, as far as they can be read without
 // running it: each with its action, the service and domain of the store it is
 // sent to, and the fields of its payload when that is written out. `skipped`
@@ -172,6 +190,7 @@ export const emittedEvents = (src, config) => {
     }
     if (open < 0 || src[open] !== "{") continue;
     const event = balanced(src, open);
+    if (isPattern(src, open, open + event.length)) continue;
     const flat = shallow(event);
     // An emitted event always carries a root or a payload.
     if (!/(?:^|,)\s*(?:root|payload)\b/.test(flat)) continue;
