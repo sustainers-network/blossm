@@ -467,7 +467,7 @@ journeys:
             from: command-gateway.core.challenge
             why: The person is answered 202 with the signed-in context. The access token is set as a cookie and the challenge cookie is cleared.
 
-      - label: asks to recover the password of an account with no email, is answered as for any username, and no code answers it
+      - label: asks to recover the password of an account with no email, is answered as for any username, and a wrong guess is refused
         branch: unavailable
         hops:
           - *recovery-request
