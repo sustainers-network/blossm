@@ -58,7 +58,6 @@ const DEPLOYMENT_KEYS = [
   "secretsBuckets",
   "rolesBuckets",
   "buildServiceAccounts",
-  "runtimeServiceAccounts",
 ];
 
 // By code unit, so every computer puts things in the same order.

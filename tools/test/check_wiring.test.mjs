@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { check, emittedEvents } from "../check_wiring.mjs";
@@ -37,6 +40,37 @@ test("only findings that are neither known nor out of scope fail", () => {
     report({ name: "test", findings, known: { [known.key]: "reason" } });
   assert.equal(run([scoped, known]), 0);
   assert.equal(run([scoped, known, finding("services/core/new/")]), 1);
+  assert.equal(run([{ ...scoped, everywhere: true }]), 1);
+});
+
+test("a runtime identity is checked out of scope too", () => {
+  const marked = check(fixture)
+    .findings.filter((f) => f.everywhere)
+    .map((f) => f.key.split(" ")[0]);
+  assert.deepEqual(marked.sort(), [
+    "no-runtime-identity",
+    "runtime-identity-too-long",
+    "shared-runtime-identity",
+  ]);
+});
+
+test("config.yaml names no runtime identity for every procedure", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "wiring-"));
+  const keys = (gcp) => {
+    fs.writeFileSync(
+      path.join(root, "config.yaml"),
+      JSON.stringify({ vendors: { cloud: { gcp } } })
+    );
+    return check(root).findings.map((f) => f.key);
+  };
+  try {
+    assert.deepEqual(keys({ projects: { development: "p" } }), []);
+    assert.deepEqual(keys({ runtimeServiceAccounts: null }), [
+      "shared-runtime-identity config.yaml",
+    ]);
+  } finally {
+    fs.rmSync(root, { recursive: true });
+  }
 });
 
 test("taking an event apart is not emitting one", () => {

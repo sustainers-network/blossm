@@ -72,4 +72,8 @@ testing:
               network: some.other-principal-network
 
 #don't change
-procedure: event-store 
+procedure: event-store
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-eth-address@blossm-network-development.iam.gserviceaccount.com
