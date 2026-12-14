@@ -44,7 +44,29 @@ re-checked since.
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1998` | Verified locally on 2026-12-09; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1999` | Verified locally on 2026-12-14; run the install in your checkout too |
+
+### Checking the project
+
+From `@blossm/cli` `0.0.1999` the CLI reads most of this table itself, for
+a procedure and every procedure its deployment calls. It changes nothing
+and reads no secret. The operator runs it, from the repository's root:
+
+```bash
+npx --no-install blossm project check -e development \
+  --for services/core/domains/session/event_store \
+  --account "<OPERATOR_ACCOUNT>"
+```
+
+It prints one row per thing the deployments rely on, `READY`, `MISSING`,
+`DRIFT`, `UNKNOWN` or `EXTERNAL`, and exits 0 only when every row is
+`READY`. It needs the `gcloud beta` commands installed and the Cloud Quotas
+API, `cloudquotas.googleapis.com`, enabled on the project. A row whose read
+was refused names the read-only role that would let it be read, and the
+last line lists them all. `--project <id>` names the project, which must
+be the one `config.yaml` has for the environment. The build identity's
+Cloud Tasks role it expects is `roles/cloudtasks.queueAdmin`. It has not
+been run against this project.
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
@@ -61,11 +83,20 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.1998`, from Toolbox source
-`bf92db043a3e0575a1a58a5e1434663e8031e10f`.
+since is `@blossm/cli` `0.0.1999`, from Toolbox source
+`a4e778d7d285547aaa6b8de8bfeffbeb905eee90`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.1998` on
-2026-12-09. It is the first whose strict routes check the key a session
+`package.json` pins `@blossm/cli` to an exact version: `0.0.1999` on
+2026-12-14. It adds `blossm project check`, see
+[Checking the project](#checking-the-project), and changes one thing for a
+gateway of another network: a route it only passes on to its core, kept by
+a key other than `access` and with protection `none` or `context`, such as
+`challenge.answer`, has its token sent on as it came instead of checked
+against a key that network does not have, which could fail the request
+with a 500. That is fixed in `0.0.1999` and has been run against no real
+second network. Nothing changes for this network, the core, and the builds
+the CLI generates for it are the same as with `0.0.1998`.
+`0.0.1998` is the first whose strict routes check the key a session
 comes from, whose routes that ask for no token fail when a token cannot be
 checked, whose projection subscriptions have the dead-letter policy and
 whose queues all have one retry and logging policy: each holds for a
@@ -333,7 +364,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1998` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1999` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 

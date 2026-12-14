@@ -48,19 +48,21 @@
     find-up "^7.0.0"
     yaml "^2.9.1"
 
-"@blossm/cli@0.0.1998":
-  version "0.0.1998"
-  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.1998.tgz#d20ac24bd2915d482a1a5298c5bb8457fe497c67"
-  integrity sha512-owhO8/hIwhi4FoVNkbZGD0kpUospZ2vhbQTVUV/8LZwOI7dfuwST3uvri5G/uDjG41KIKuf2fjzTW0+kZpVe0A==
+"@blossm/cli@0.0.1999":
+  version "0.0.1999"
+  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.1999.tgz#a55ed22395d6bbf85ec01bf7e8723508eac33583"
+  integrity sha512-FRXADn8/Gjzt3DnKp7U7oFh3raNE2W6/RwjQrNQRwWapl/Ybkp8Sz8SGxrWpXNPeezkVQ4dIz8Ai0Py8TgJsVg==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
-    "@blossm/deploy-cli-template" "^0.0.714"
+    "@blossm/deploy-cli-template" "^0.0.715"
     "@blossm/execute-cli-template" "^0.0.82"
+    "@blossm/gcp-project-contract" "^0.0.2"
     "@blossm/gcp-queue" "^0.0.40"
     "@blossm/gcp-secret" "^0.0.67"
     "@blossm/gcp-storage" "^0.0.17"
     "@blossm/hmac" "^0.0.3"
     "@blossm/init-cli-template" "^0.0.41"
+    "@blossm/merge-cli-template" "^0.0.678"
     "@blossm/normalize-cli" "^0.0.23"
     "@blossm/operation-hash" "^0.0.18"
     "@blossm/operation-short-name" "^0.0.2"
@@ -145,13 +147,14 @@
     moment "^2.31.0"
     moment-timezone "^0.6.5"
 
-"@blossm/deploy-cli-template@^0.0.714":
-  version "0.0.714"
-  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.714.tgz#59201a902555e3791056680a0e00d7de220fd145"
-  integrity sha512-eWonUbR1JuaOM5TXpGRjIw80OaLnLgAseTvMEpsm73Yk3x7bd+tQEUtTdpluu0ySBcmqs96Y+Gv2l4vN78h6ow==
+"@blossm/deploy-cli-template@^0.0.715":
+  version "0.0.715"
+  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.715.tgz#15ead0aebdb5e394278d84646de367394751fe55"
+  integrity sha512-aUtoTDMrEJCy7NqRz5Thn8jjBlBsaSvf8hnPyQpeiDTJ5ZIQ5/BDfSQUXRTSmWmTaQ4zHqwVpAHU6AcIfBXj0Q==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
-    "@blossm/merge-cli-template" "^0.0.677"
+    "@blossm/gcp-project-contract" "^0.0.2"
+    "@blossm/merge-cli-template" "^0.0.678"
     "@blossm/normalize-cli" "^0.0.23"
     "@blossm/robo-say" "^0.0.12"
     "@blossm/test-cli-template" "^0.0.24"
@@ -273,6 +276,11 @@
     dotenv "^16.6.1"
     winston "^3.19.0"
 
+"@blossm/gcp-project-contract@^0.0.2":
+  version "0.0.2"
+  resolved "https://registry.yarnpkg.com/@blossm/gcp-project-contract/-/gcp-project-contract-0.0.2.tgz#4678a4e6f980187b61d8e6188d0d6ca46df0b2ba"
+  integrity sha512-Iorxihmtf6TjmrddngmkBh0EBBaQtJbuqqV/8xoFbQLSJjryVyPilgSZukbork8/N67yRfeiAxKOWan6rCeWQw==
+
 "@blossm/gcp-queue@^0.0.40":
   version "0.0.40"
   resolved "https://registry.yarnpkg.com/@blossm/gcp-queue/-/gcp-queue-0.0.40.tgz#05d4d10020922e4c2d80f9e32cf92bc40940ec4a"
@@ -353,13 +361,14 @@
   dependencies:
     "@blossm/gcp-log-transports" "^0.0.8"
 
-"@blossm/merge-cli-template@^0.0.677":
-  version "0.0.677"
-  resolved "https://registry.yarnpkg.com/@blossm/merge-cli-template/-/merge-cli-template-0.0.677.tgz#a384c427d65f10eb08b409837a29317297ce0fe9"
-  integrity sha512-0yLnjdkXeCsxfqeS3DDjBn8HAeXopvksTixOiDfjRCAKzHISQ+Om1BUTiMTf1RaNZQbtso48Khxtf0IW2ia/cA==
+"@blossm/merge-cli-template@^0.0.678":
+  version "0.0.678"
+  resolved "https://registry.yarnpkg.com/@blossm/merge-cli-template/-/merge-cli-template-0.0.678.tgz#5a278715261c7051710d5ac24e7e80a0251b2d52"
+  integrity sha512-zv/6YCzcwErrM/azO5P38+yYHSFt0U9TMor2nPHojJmk9Abs/vUdOUe7WyP1b6IrEX5OhSZuLyZ8Ff7m48UPVg==
   dependencies:
     "@blossm/caller-hmac" "^0.0.1"
     "@blossm/cli-root-dir" "^0.0.17"
+    "@blossm/gcp-project-contract" "^0.0.2"
     "@blossm/node-external-token" "^0.0.212"
     "@blossm/operation-hash" "^0.0.18"
     "@blossm/operation-short-name" "^0.0.2"

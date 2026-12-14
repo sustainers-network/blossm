@@ -337,6 +337,14 @@ it is closed.
   moment between that reading and the answer being written: a second proof
   turned on in it is not asked for. A sign-in that was finished before
   stays signed in.
+- **Answering a challenge from a second network is proven against no such
+  network.** A gateway of another network passes `challenge.answer` on to
+  this one. Built with a CLI before `@blossm/cli` `0.0.1999` it first tried
+  the challenge token against a `jwt/challenge` key of its own, which it
+  does not have, and could fail the request with a 500. From `0.0.1999` it
+  sends the token on as it came and this network's gateway checks it. That
+  is proven by Toolbox's own tests: there is no second network to answer a
+  challenge from.
 
 ## Account
 
