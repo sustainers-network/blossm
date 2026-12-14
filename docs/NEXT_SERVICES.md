@@ -71,12 +71,11 @@ them. The build identity holds `roles/storage.admin` on those two buckets to do
 so, given once on 2026-12-04. It can therefore replace or delete their
 objects, see `services/core/RISKS.md`.
 
-Open question for the owner: moving `blossm-session` out of the `config.yaml`
-default and into the session event store's own `blossm.yaml` would make a
-forgotten override fall back to the project's default compute account, as in
-the inherited README, instead of to the store's identity. That changes the
-configuration of a live service, so it needs a rendered-build comparison
-before and after.
+`config.yaml` names no identity for procedures to share, and `blossm-session`
+is the session event store's own, named in its `blossm.yaml`. Removing the
+shared one changed no deployment: under `@blossm/cli` `0.0.1999` it was read
+only for a procedure that named none, and every deployed procedure named its
+own. A procedure that names none is failed by `yarn check-wiring`.
 
 ## 2. Secrets
 

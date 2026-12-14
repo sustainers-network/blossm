@@ -122,7 +122,9 @@ From the render evidence. The event store name matches the live service.
 Minimum version: `@blossm/cli` `0.0.1964`, with
 `@blossm/deploy-cli-template` `0.0.687` and `@blossm/merge-cli-template`
 `0.0.651` (Toolbox PR 174, release source `1941b149e`). The four services
-below were deployed with it. The repository now pins `0.0.1981`. What each release added:
+below were deployed with it. The repository's current pin is in
+`package.json`, and `docs/DEVELOPMENT_SETUP.md` ("Toolbox release") says what
+it changes. What each release up to this deployment added:
 
 | CLI | Adds |
 | --- | --- |
@@ -146,8 +148,10 @@ below were deployed with it. The repository now pins `0.0.1981`. What each relea
 | `0.0.1980` | The view gateway's build test expects a 403, not a 401, from a view with no permissions, in line with the gateways. |
 | `0.0.1981` | The check-in job a deploy creates for each service runs every five minutes, not hourly, so one instance of each stays started. It takes effect on a service's next deploy. |
 
-The commands below use the operator's global `blossm`, and only that one.
-`npx --no-install blossm` would run this repository's older pinned copy.
+When these services were first deployed, the commands below were run with
+the operator's global `blossm` at `0.0.1981`, because the repository then
+pinned an older copy. A deployment today runs the repository's pinned copy
+through `tools/deploy_all.mjs`, and needs no global install.
 
 ```bash
 npm install -g @blossm/cli@0.0.1981
@@ -155,7 +159,7 @@ npm ls -g @blossm/cli
 command -v blossm
 ```
 
-Pin the same version in `package.json` in a follow-up so the two do not drift.
+`package.json` has since pinned the CLI, so the two cannot drift.
 
 ## IAM model
 
