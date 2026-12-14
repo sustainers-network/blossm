@@ -515,9 +515,8 @@ Only after step 5 confirmed `$RING`. Key rings and keys cannot be deleted, and
 key versions are billed.
 
 The generator creates these during a real deployment if they are absent. Creating
-them first lets the build identity hold read access only, instead of KMS
-administration over every key in the project, and lets the runtime bindings in
-step 8 exist before the service starts. The flags mirror the generator's.
+them first lets the runtime bindings in step 8 exist before the service starts.
+The flags mirror the generator's.
 
 ```bash
 gcloud kms keyrings create "$RING" --location=global \
@@ -545,10 +544,6 @@ gcloud artifacts repositories add-iam-policy-binding blossm --location=us-east1 
   --member="serviceAccount:$BUILD" --role=roles/artifactregistry.writer \
   --project=blossm-network-development --account="$OPERATOR"
 
-gcloud kms keyrings add-iam-policy-binding "$RING" --location=global \
-  --member="serviceAccount:$BUILD" --role=roles/cloudkms.viewer \
-  --project=blossm-network-development --account="$OPERATOR"
-
 gcloud iam service-accounts add-iam-policy-binding "$RUNTIME" \
   --member="serviceAccount:$BUILD" --role=roles/iam.serviceAccountUser \
   --project=blossm-network-development --account="$OPERATOR"
@@ -557,8 +552,8 @@ gcloud iam service-accounts add-iam-policy-binding "$EXECUTER" \
   --member="serviceAccount:$BUILD" --role=roles/iam.serviceAccountUser \
   --project=blossm-network-development --account="$OPERATOR"
 
-for ROLE in roles/run.developer roles/cloudtasks.queueAdmin roles/pubsub.admin \
-  roles/cloudscheduler.admin; do
+for ROLE in roles/run.admin roles/cloudtasks.queueAdmin roles/pubsub.admin \
+  roles/cloudscheduler.admin roles/cloudkms.admin; do
   gcloud projects add-iam-policy-binding blossm-network-development \
     --member="serviceAccount:$BUILD" --role="$ROLE" --condition=None \
     --account="$OPERATOR"
@@ -570,17 +565,31 @@ What each grant is for, from the generated build steps:
 | Grant | Generated step |
 | --- | --- |
 | `artifactregistry.writer` on `blossm` | `docker push` |
-| `cloudkms.viewer` on the ring | Describe the ring and keys, find them present and skip creation |
-| `run.developer`, `serviceAccountUser` on `blossm-session` | `gcloud run deploy --service-account` |
+| `cloudkms.admin` | Describe the ring and keys, find them present and skip creation. Create a ring or key that is absent, and set who may use a key |
+| `run.admin`, `serviceAccountUser` on `blossm-session` | `gcloud run deploy --service-account`, and set who may call a service, which `run.developer` cannot do |
 | `cloudtasks.queueAdmin` | Describe, create and update both queues, and set the retry and logging policy on each at every deploy |
 | `pubsub.admin` | Describe and create the five topics. For a command that runs on events, and for a projection: make its subscription, set its delivery again when it is already there, and make the project's `event-dead-letters` topic and subscription, and set who may publish to and read from them, which `pubsub.editor` cannot do |
 | `cloudscheduler.admin`, `serviceAccountUser` on `executer` | Describe, create and update both jobs with an `executer` OIDC token |
 
-The four roles in the loop are project-wide because the build creates the
-resources they act on. Everything else is bound on one resource. The
-project's policy, as seen on 2026-12-07, has the build identity holding
-`roles/pubsub.admin`, as the read in
-[SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md) also found.
+The five roles in the loop are project-wide because the build creates the
+resources they act on. Everything else is bound on one resource. With
+`logging.logWriter` from step 3 they are the build identity's six project
+roles. The one home of that list is `grants.build.project` in
+`@blossm/gcp-project-contract`, the Blossm CLI's project contract.
+
+On `blossm-network-development` the owner read the project's policy on
+2026-12-14. The build identity held those six, and also `roles/run.developer`,
+`roles/pubsub.editor`, `roles/cloudtasks.admin`, and
+`roles/resourcemanager.projectIamAdmin` under the condition titled
+`grant-cloudsql-client-only`. The owner removed `run.developer`,
+`pubsub.editor` and `cloudtasks.admin` that day: `run.admin` and
+`pubsub.admin` contain the first two, and the third is broader than the
+`cloudtasks.queueAdmin` the build needs. The build identity now holds the six
+and the conditional `projectIamAdmin` on the project, and no other project
+role. No deploy has run since the removal: the first one proves
+`cloudtasks.queueAdmin` is enough. The read of 2026-11-20 in
+[SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md) shows the earlier
+state.
 
 ### 8. Runtime identity, before deployment
 
@@ -1288,10 +1297,6 @@ has been run.
 - That the Cloud Run socket connects with connector enforcement `REQUIRED` and
   SSL mode `ENCRYPTED_ONLY`. The socket is a Cloud SQL connector and is
   documented as satisfying both. The first deployment proves it.
-- That `roles/run.developer` is enough for `gcloud run deploy
-  --no-allow-unauthenticated`. gcloud may print a non-fatal warning that it
-  could not set the IAM policy. A new service has no public binding by default,
-  and step 11 checks that. `roles/run.admin` is the fallback, not the default.
 - That gcloud accepts the pre-created staging bucket with bucket-level bindings
   only. Its ownership check may need `storage.buckets.list` on the project.
 - That `gcloud builds submit` streams logs and reports the result correctly when
