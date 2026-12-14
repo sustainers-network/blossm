@@ -1329,8 +1329,9 @@ gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global 
   `blossm.yaml` and its deployment grants its own access, including
   `run.invoker` on the stores it calls.
 - **Buckets.** The secrets and roles buckets, and the `secrets-bucket` KMS ring,
-  are read by gateways and by services using encrypted secrets, not by this one.
-  `secretsBuckets` and `rolesBuckets` are empty on purpose.
+  are read by gateways and by services using encrypted secrets, not by this
+  event store. `config.yaml` names both buckets for `development`; this event
+  store does not read either.
 - **JWT keys and DNS.** The global `jwt` ring, domain mapping and DNS records
   belong with the gateways, see
   [SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md).
