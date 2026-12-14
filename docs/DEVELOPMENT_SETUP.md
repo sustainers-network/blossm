@@ -312,7 +312,7 @@ Four identities, each with one job. None receives Owner or Editor.
 | Identity | Job | Must not have |
 | --- | --- | --- |
 | Operator, a human account | Runs this guide and submits builds | Standing Owner or Editor |
-| `blossm-build` | Runs the build: tests, pushes the image, deploys, reconciles queues, topics and jobs | The database password, key use, Cloud SQL access |
+| `blossm-build` | Runs the build: tests, pushes the image, deploys, reconciles queues, topics and jobs | The database password, Cloud SQL access, use of any key but `jwt/access`. Its build tests sign with that one: see [the session deployment](SESSION_START_DEPLOYMENT.md) |
 | `blossm-session` | Runs the service: connects to PostgreSQL, publishes events, signs and encrypts blocks, enqueues block continuation | Any deploy or resource-admin role |
 | `executer` | The OIDC identity Cloud Tasks and Cloud Scheduler present when calling the service. The name is fixed in the generator. | Anything except invoking the service |
 
