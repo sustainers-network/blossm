@@ -65,8 +65,17 @@ API, `cloudquotas.googleapis.com`, enabled on the project. A row whose read
 was refused names the read-only role that would let it be read, and the
 last line lists them all. `--project <id>` names the project, which must
 be the one `config.yaml` has for the environment. The build identity's
-Cloud Tasks role it expects is `roles/cloudtasks.queueAdmin`. It has not
-been run against this project.
+Cloud Tasks role it expects is `roles/cloudtasks.queueAdmin`.
+
+The owner ran it against this project on 2026-12-09, from the Toolbox
+source before its release, for `services/core/domains/session/event_store`
+and for `services/core/domains/session/command_gateway`, which reaches 28
+procedures. Both ended `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`, exit
+3, with no row `MISSING`, `DRIFT` or `UNKNOWN`. That is the best result
+these procedures can have: the billing account, the database login, the
+room left in the CPU quota, the DNS delegation and the build identity's
+ownership of the verified domain cannot be proved by reading, so their
+rows stay `EXTERNAL` for the owner to confirm.
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
