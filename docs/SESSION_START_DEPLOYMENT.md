@@ -349,6 +349,11 @@ Results, operator output of 2026-11-20:
 | 6 | First failed for the same reason. With `run.admin`: the operator has verified `blossm.network`. The build identity is not yet an owner. |
 | 7 | **Enforced**, allowed value `C024zallt` only. `allUsers` bindings are rejected in this project, so a gateway deployed as generated would stay private. See [Public access](#public-access). |
 
+The build row is the state of 2026-11-20. On 2026-12-14 the owner removed
+`run.developer`, `pubsub.editor` and `cloudtasks.admin` from the build
+identity: see step 7 of [DEVELOPMENT_SETUP.md](DEVELOPMENT_SETUP.md) for what
+it holds now.
+
 ### 1. One-time project grants for the build identity
 
 These are per project, not per service. The build's DNS grant is bound on the
