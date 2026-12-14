@@ -29,7 +29,7 @@ name the procedure has. The check works the id out from the procedure.
 
 ## Rules every row shares
 
-Read from the Toolbox packages that `@blossm/cli` 0.0.1998 builds with. None of
+Read from the Toolbox packages that `@blossm/cli` 0.0.1999 builds with. None of
 this is tested in this repository except where an end-to-end scenario is named.
 A rule holds for a service once it is deployed with that CLI: what is
 deployed is not recorded here.
@@ -71,6 +71,13 @@ with no context.
   issued to a node. That token must hold a connection and a key and name a
   network, and the user's token the same network, or 403.
 - `none`: no token is read.
+- A route a gateway of another network only passes on to this one, kept by
+  a key other than `access` and with `none` or `context`, is not checked by
+  that gateway: it has no such key, so it sends the token on as it came,
+  with no context or claims read, and this network's gateway checks it. The
+  stock case is another network's `challenge.answer`. No gateway here
+  passes a route on, so every row below is checked as it says. Proven by
+  Toolbox's own tests and against no second network.
 - `privileges` other than `none`: the caller's roles are looked up and weighed
   against the role files, and a caller without the privilege is answered 403.
   The lookup is remembered for five minutes per principal and group. With
