@@ -44,7 +44,7 @@ re-checked since.
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2002` | Verified locally on 2026-12-14; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2003` | Verified locally on 2026-12-14; run the install in your checkout too |
 
 ### Checking the project
 
@@ -124,10 +124,54 @@ from shell variables as above, and plans unless told otherwise. With
 `--apply --adopt <project>` it enables the 16 baseline APIs, creates the
 Artifact Registry repository `blossm` and writes the project's number to
 `config.yaml`, for a project that exists and has billing. It makes no
-project, links no account and grants no role. It has been run only against
-a stand-in for `gcloud`, never against a real project, and so not against
-this one. No new project is being made for this network now, and the check
-of 2026-12-09 found this project's APIs, repository and number in place.
+project, links no account and, as `0.0.2002` has it, grants no role. The
+check of 2026-12-09 found this project's APIs, repository and number in
+place.
+
+From `0.0.2003` setup goes on from there. It makes the build identity
+`blossm-build`, the push identity `cloud-run-pubsub-invoker`, the
+source, secrets and roles buckets and the key ring `secrets-bucket`, each
+only where it is missing. It then gives the build identity and the
+operator the roles each holds on those and on the project. A role is only
+added, with no condition, for one of those two members: no policy is set
+whole and nothing is taken from one. A thing that is there and conflicts
+is `DRIFT`. Setup does not mend it, and changes nothing while any row it
+cannot make `READY` is not `READY`. It still makes no project and links
+no account, and it gives the operator none of the roles setup itself is
+run with: those are the project administrator's to grant and to take
+away.
+
+The rows, what each calls a conflict, each role given and the roles the
+operator holds while setup runs have one home: `standing` in
+`@blossm/gcp-project-contract` `0.0.6`, read from
+`node_modules/@blossm/gcp-project-contract/README.md` after the install.
+They are not repeated here.
+
+Setup refuses, with exit 64 and nothing read, a `config.yaml` whose
+`registries`, `buildServiceAccounts`, `secretsBuckets` or `rolesBuckets`
+for the environment name anything but what setup makes. Worked out from
+the installed packages with no read of the project, `config.yaml` here
+names all four as setup would for `development`.
+
+Setup has been run only against a stand-in for `gcloud`, never against a
+real project, and so not against this one. No new project is being made
+for this network now.
+
+From `0.0.2003` the check reads those same rows by the same rules. It has
+rows for the two identities, the three buckets, the key ring and what the
+build identity and the operator hold on each and on the project, and what
+holds setup back is `DRIFT` in the check too. Three things follow for
+this project:
+
+- The operator's project roles the check looks for now include
+  `roles/storage.bucketViewer`. The list's home is `grants.operator` in
+  the contract.
+- The build identity's project row is `DRIFT` for a project role that is
+  not its own. Its own are the six in `grants.build.project`, and
+  `roles/resourcemanager.projectIamAdmin` while that binding carries the
+  contract's one condition.
+- Where the first read shows the IAM, Cloud Storage or Cloud KMS API off,
+  nothing of that API is read and its rows are `MISSING`.
 
 The owner ran the check against this project on 2026-12-09, as `0.0.1999`
 has it, from the Toolbox source before its release, for
@@ -140,19 +184,28 @@ database login, the room left in the CPU quota, the DNS delegation and the
 build identity's ownership of the verified domain were not proved by
 reading, so their rows stayed `EXTERNAL` for the owner to confirm.
 
-`0.0.2002`'s check has not been run against this project. What follows is
-worked out from its source and from the functions that decide its rows,
-with no read made. If the project is as it was on 2026-12-09, the check
-with neither flag ends the same way for both procedures,
-`PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`, exit 3, with one more
-`EXTERNAL` row than then: the parent, with
-`confirm what it is under, or give --parent to have it compared`. The
-billing account's row is still `EXTERNAL`, now with
+Neither `0.0.2002`'s check nor `0.0.2003`'s has been run against this
+project, so no result of either is recorded here. What follows for the
+rows of the project itself is worked out from the functions that decide
+them, the same in both versions, with no read made. With neither flag the
+parent's row is `EXTERNAL`, with
+`confirm what it is under, or give --parent to have it compared`, and the
+billing account's is `EXTERNAL`, with
 `confirm which account pays, or give --billing-account to have it compared`.
 The project's row is `READY` while the project's number is
-`computeUrlIds.development`. Every other row is decided as it was. With
-both flags, and the values the project really has, those two rows are
-`READY` and the rest stay `EXTERNAL`, so the exit is still 3.
+`computeUrlIds.development`. With both flags, and the values the project
+really has, the parent's and the billing account's rows are `READY`.
+
+For the rows `0.0.2003` adds, nothing is worked out and no result is
+claimed. Two things are known of this project that bear on them:
+
+- On 2026-12-14 the owner's read-only probes of this project matched what
+  the check assumes `gcloud` prints: a bucket read with `--raw`, a
+  service account, a key ring and a policy. The contract's README lists
+  those shapes as assumptions. The probes are not a run of the check.
+- The build identity holds exactly the contract's six project roles and
+  the conditional `projectIamAdmin`, as the owner read it on 2026-12-14,
+  see [step 7](#7-build-identity-for-deployment).
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
@@ -169,22 +222,31 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.2002`, from Toolbox source
-`963d5be96a4f718c80d643aff38e1b4207e10f52`.
+since is `@blossm/cli` `0.0.2003`, from Toolbox source
+`f9934a9164952fa1aff1fe232f87011f76cdd76b`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.2002` on
-2026-12-14, after `0.0.2000` earlier that day. `0.0.2001`, which read a
-project's parent and billing account from `config.yaml`, was superseded
-the day it was published and was never pinned here. `0.0.2002` adds
-`blossm project setup` and changes what `blossm project check` says of
-the project itself, see [Checking the project](#checking-the-project). It
-changes nothing a deployment generates: generated on a workstation with
-`0.0.2000` and with `0.0.2002`, the build of every procedure here, the
-82 that `deploy-all` deploys and the 14 it leaves out, is the same file
-for file, so nothing needs deploying again because of the pin. That is
-all that is proven: `0.0.2002` has built no procedure of this repository
-in the cloud, its check has not been run against this project, and
+`package.json` pins `@blossm/cli` to an exact version: `0.0.2003` on
+2026-12-14, after `0.0.2000` and `0.0.2002` earlier that day. `0.0.2003`
+has `blossm project setup` also make a project's identities, buckets and
+secrets key ring and give their standing roles, and has
+`blossm project check` read the same rows by the same rules, see
+[Checking the project](#checking-the-project). It changes nothing a
+deployment generates: generated on a workstation with `0.0.2002` and with
+`0.0.2003`, the build of every procedure here, the 82 that `deploy-all`
+deploys and the 14 it leaves out, is the same file for file, 2290 files
+in each, so nothing needs deploying again because of the pin. That is all
+that is proven: `0.0.2003` has built no procedure of this repository in
+the cloud, its check has not been run against this project, and
 `blossm project setup` has been run against no real project.
+
+`0.0.2002` added `blossm project setup` and changed what
+`blossm project check` says of the project itself. `0.0.2001`, which read
+a project's parent and billing account from `config.yaml`, was superseded
+the day it was published and was never pinned here. Generated on a
+workstation with `0.0.2000` and with `0.0.2002`, the build of every
+procedure here was the same file for file. `0.0.2002` built no procedure
+of this repository in the cloud, and its check was never run against this
+project.
 
 `0.0.2000` has one deployment profile and no default to stand in for a
 part left out. The generator refuses a deployment when `config.yaml` has no
@@ -485,7 +547,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2002` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2003` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
@@ -1267,8 +1329,9 @@ gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global 
   `blossm.yaml` and its deployment grants its own access, including
   `run.invoker` on the stores it calls.
 - **Buckets.** The secrets and roles buckets, and the `secrets-bucket` KMS ring,
-  are read by gateways and by services using encrypted secrets, not by this one.
-  `secretsBuckets` and `rolesBuckets` are empty on purpose.
+  are read by gateways and by services using encrypted secrets, not by this
+  event store. `config.yaml` names both buckets for `development`; this event
+  store does not read either.
 - **JWT keys and DNS.** The global `jwt` ring, domain mapping and DNS records
   belong with the gateways, see
   [SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md).
