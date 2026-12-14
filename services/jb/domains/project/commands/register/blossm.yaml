@@ -115,3 +115,7 @@ testing:
 
 #don't change
 procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-project-deploy@blossm-network-development.iam.gserviceaccount.com

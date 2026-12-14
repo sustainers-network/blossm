@@ -86,3 +86,8 @@ testing:
 
 #don't change
 procedure: command
+
+# Runtime identity of this service only. Its name is cut short: Google allows
+# an identity's name 30 characters, and the command's own takes one more.
+runtimeServiceAccounts:
+  development: blossm-eth-transaction-reg@blossm-network-development.iam.gserviceaccount.com

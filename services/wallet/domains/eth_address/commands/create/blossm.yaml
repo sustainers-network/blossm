@@ -61,4 +61,8 @@ testing:
             network:
 
 #don't change
-procedure: command 
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-eth-address-create@blossm-network-development.iam.gserviceaccount.com
