@@ -44,7 +44,7 @@ re-checked since.
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2000` | Verified locally on 2026-12-14; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2002` | Verified locally on 2026-12-14; run the install in your checkout too |
 
 ### Checking the project
 
@@ -73,15 +73,86 @@ profile is one a deployment would refuse, see
 A procedure that is called but is not in the workspace gets a `MISSING`
 row. That version of the check has not been run against this project.
 
-The owner ran it against this project on 2026-12-09, from the Toolbox
-source before its release, for `services/core/domains/session/event_store`
-and for `services/core/domains/session/command_gateway`, which reaches 28
+From `0.0.2002` the rows for the project itself change. A row for what
+the project is under, its parent, is new. That row and the billing
+account's are compared only with what the operator gives on the command
+line: `--parent` as `organizations/<id>` or `folders/<id>`, and
+`--billing-account` as the account's id. Nothing else is a source for
+either value: not `config.yaml`, not the environment and not a file.
+Neither is handed to `gcloud` or printed. With its flag a row is `READY`,
+as `under the parent given` or `linked to the account given`, or `DRIFT`,
+as `under a different parent` or `linked to a different account`, and
+never says which parent or account either is. Without its flag the row is
+`EXTERNAL`, the owner's to confirm. A project with no account linked is
+`MISSING` with or without the flag. A flag given twice, empty or not in
+its form is refused with exit 64 before anything is read, and so is a
+`parent` or a `billingAccount` written under
+`vendors.cloud.gcp.projectSetup.<env>` in `config.yaml`.
+
+`config.yaml` here has no `projectSetup` block and needs none: neither
+the check nor `blossm project setup` asks for one. This repository is
+public, so neither value is written anywhere in it. To have both compared,
+give them from shell variables, so that neither is typed into the command
+or kept in the shell's history. Each `read` waits for one value and shows
+nothing:
+
+```bash
+IFS= read -rs PROJECT_PARENT
+IFS= read -rs BILLING_ACCOUNT
+npx --no-install blossm project check -e development \
+  --for services/core/domains/session/event_store \
+  --account "<OPERATOR_ACCOUNT>" \
+  --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
+unset PROJECT_PARENT BILLING_ACCOUNT
+```
+
+The project's row compares its number with `computeUrlIds.development`,
+which is written here: a number that is not written is `MISSING`, where
+before it was `DRIFT`, and one that is another project's is `DRIFT`. The
+check makes its first four reads one at a time: the enabled APIs, then the
+project, its billing and its policy. The reads of the project and of its
+policy are charged to the project only when the first read shows the
+Service Usage and Cloud Resource Manager APIs both on, and then take
+`roles/serviceusage.serviceUsageConsumer` as they did before. Otherwise
+they are charged to the project `gcloud` shares among everyone, as the
+other two always are, and one of the four refused there for asking too
+often is made once more after a minute.
+
+`0.0.2002` also adds `blossm project setup`. It takes `--project`,
+`--account`, `--parent` and `--billing-account` every time, the last two
+from shell variables as above, and plans unless told otherwise. With
+`--apply --adopt <project>` it enables the 16 baseline APIs, creates the
+Artifact Registry repository `blossm` and writes the project's number to
+`config.yaml`, for a project that exists and has billing. It makes no
+project, links no account and grants no role. It has been run only against
+a stand-in for `gcloud`, never against a real project, and so not against
+this one. No new project is being made for this network now, and the check
+of 2026-12-09 found this project's APIs, repository and number in place.
+
+The owner ran the check against this project on 2026-12-09, as `0.0.1999`
+has it, from the Toolbox source before its release, for
+`services/core/domains/session/event_store` and for
+`services/core/domains/session/command_gateway`, which reaches 28
 procedures. Both ended `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`, exit
 3, with no row `MISSING`, `DRIFT` or `UNKNOWN`. That is the best result
-these procedures can have: the billing account, the database login, the
-room left in the CPU quota, the DNS delegation and the build identity's
-ownership of the verified domain cannot be proved by reading, so their
-rows stay `EXTERNAL` for the owner to confirm.
+these procedures can have without the two flags: the billing account, the
+database login, the room left in the CPU quota, the DNS delegation and the
+build identity's ownership of the verified domain were not proved by
+reading, so their rows stayed `EXTERNAL` for the owner to confirm.
+
+`0.0.2002`'s check has not been run against this project. What follows is
+worked out from its source and from the functions that decide its rows,
+with no read made. If the project is as it was on 2026-12-09, the check
+with neither flag ends the same way for both procedures,
+`PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`, exit 3, with one more
+`EXTERNAL` row than then: the parent, with
+`confirm what it is under, or give --parent to have it compared`. The
+billing account's row is still `EXTERNAL`, now with
+`confirm which account pays, or give --billing-account to have it compared`.
+The project's row is `READY` while the project's number is
+`computeUrlIds.development`. Every other row is decided as it was. With
+both flags, and the values the project really has, those two rows are
+`READY` and the rest stay `EXTERNAL`, so the exit is still 3.
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
@@ -98,11 +169,24 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.2000`, from Toolbox source
-`1f2ea15d037c5d34ce1e9f0e2a460ad80ad7223e`.
+since is `@blossm/cli` `0.0.2002`, from Toolbox source
+`963d5be96a4f718c80d643aff38e1b4207e10f52`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.2000` on
-2026-12-14. It has one deployment profile and no default to stand in for a
+`package.json` pins `@blossm/cli` to an exact version: `0.0.2002` on
+2026-12-14, after `0.0.2000` earlier that day. `0.0.2001`, which read a
+project's parent and billing account from `config.yaml`, was superseded
+the day it was published and was never pinned here. `0.0.2002` adds
+`blossm project setup` and changes what `blossm project check` says of
+the project itself, see [Checking the project](#checking-the-project). It
+changes nothing a deployment generates: generated on a workstation with
+`0.0.2000` and with `0.0.2002`, the build of every procedure here, the
+82 that `deploy-all` deploys and the 14 it leaves out, is the same file
+for file, so nothing needs deploying again because of the pin. That is
+all that is proven: `0.0.2002` has built no procedure of this repository
+in the cloud, its check has not been run against this project, and
+`blossm project setup` has been run against no real project.
+
+`0.0.2000` has one deployment profile and no default to stand in for a
 part left out. The generator refuses a deployment when `config.yaml` has no
 Artifact Registry path in `registries.<env>`, no `buildServiceAccounts.<env>`
 or no `vpcConnectors.<env>`, where `null` says there is none, and when the
@@ -117,14 +201,12 @@ runtime identity of its own, and `blossm init <folder>` writes this
 profile for a new network, a core or a satellite, in place of the old
 template.
 
-This repository already met those rules, so nothing changes for it.
+This repository already met those rules, so nothing changed for it.
 Generated on a workstation with `0.0.1999` and with `0.0.2000`, the build
-of every procedure here, the 82 that `deploy-all` deploys and the 14 it
-leaves out, is the same file for file, so nothing needs deploying again
-because of the pin. That is all that is proven: `0.0.2000` has built no
-procedure of this repository in the cloud, `blossm init` has been run only
-on a workstation with stand-in names, and nothing it writes has been
-deployed to a real project.
+of every procedure here was the same file for file. That is all that was
+proven: `0.0.2000` built no procedure of this repository in the cloud,
+`blossm init` has been run only on a workstation with stand-in names, and
+nothing it writes has been deployed to a real project.
 
 `0.0.1999` adds `blossm project check`, see
 [Checking the project](#checking-the-project), and changes one thing for a
@@ -403,7 +485,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2000` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2002` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
