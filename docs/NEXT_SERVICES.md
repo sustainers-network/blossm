@@ -75,7 +75,9 @@ objects, see `services/core/RISKS.md`.
 is the session event store's own, named in its `blossm.yaml`. Removing the
 shared one changed no deployment: under `@blossm/cli` `0.0.1999` it was read
 only for a procedure that named none, and every deployed procedure named its
-own. A procedure that names none is failed by `yarn check-wiring`.
+own. A procedure that names none is failed by `yarn check-wiring`, and from
+`@blossm/cli` `0.0.2000` the CLI refuses to deploy one, and refuses a
+`config.yaml` that names an identity to share.
 
 ## 2. Secrets
 

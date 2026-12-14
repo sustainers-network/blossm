@@ -44,7 +44,7 @@ re-checked since.
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.1999` | Verified locally on 2026-12-14; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2000` | Verified locally on 2026-12-14; run the install in your checkout too |
 
 ### Checking the project
 
@@ -66,6 +66,12 @@ was refused names the read-only role that would let it be read, and the
 last line lists them all. `--project <id>` names the project, which must
 be the one `config.yaml` has for the environment. The build identity's
 Cloud Tasks role it expects is `roles/cloudtasks.queueAdmin`.
+
+From `0.0.2000` it asks nothing of the project, and exits 64, when the
+profile is one a deployment would refuse, see
+[Toolbox release](#toolbox-release), and it names the procedure at fault.
+A procedure that is called but is not in the workspace gets a `MISSING`
+row. That version of the check has not been run against this project.
 
 The owner ran it against this project on 2026-12-09, from the Toolbox
 source before its release, for `services/core/domains/session/event_store`
@@ -92,19 +98,43 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.1999`, from Toolbox source
-`a4e778d7d285547aaa6b8de8bfeffbeb905eee90`.
+since is `@blossm/cli` `0.0.2000`, from Toolbox source
+`1f2ea15d037c5d34ce1e9f0e2a460ad80ad7223e`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.1999` on
-2026-12-14. It adds `blossm project check`, see
+`package.json` pins `@blossm/cli` to an exact version: `0.0.2000` on
+2026-12-14. It has one deployment profile and no default to stand in for a
+part left out. The generator refuses a deployment when `config.yaml` has no
+Artifact Registry path in `registries.<env>`, no `buildServiceAccounts.<env>`
+or no `vpcConnectors.<env>`, where `null` says there is none, and when the
+procedure's own `blossm.yaml` has no `runtimeServiceAccounts.<env>`. It
+refuses a `vendors.cloud.gcp.runtimeServiceAccounts` in `config.yaml`. A
+runtime identity is a service account that was made,
+`<name>@<project>.iam.gserviceaccount.com` with a name of 6 to 30
+characters that starts with a letter: a project's default accounts are
+refused. `blossm <procedure> execute` and `blossm project check` follow
+the same rules. `blossm <procedure> init` writes the new procedure a
+runtime identity of its own, and `blossm init <folder>` writes this
+profile for a new network, a core or a satellite, in place of the old
+template.
+
+This repository already met those rules, so nothing changes for it.
+Generated on a workstation with `0.0.1999` and with `0.0.2000`, the build
+of every procedure here, the 82 that `deploy-all` deploys and the 14 it
+leaves out, is the same file for file, so nothing needs deploying again
+because of the pin. That is all that is proven: `0.0.2000` has built no
+procedure of this repository in the cloud, `blossm init` has been run only
+on a workstation with stand-in names, and nothing it writes has been
+deployed to a real project.
+
+`0.0.1999` adds `blossm project check`, see
 [Checking the project](#checking-the-project), and changes one thing for a
 gateway of another network: a route it only passes on to its core, kept by
 a key other than `access` and with protection `none` or `context`, such as
 `challenge.answer`, has its token sent on as it came instead of checked
 against a key that network does not have, which could fail the request
 with a 500. That is fixed in `0.0.1999` and has been run against no real
-second network. Nothing changes for this network, the core, and the builds
-the CLI generates for it are the same as with `0.0.1998`.
+second network. Nothing changed for this network, the core, and the builds
+`0.0.1999` generates for it are the same as with `0.0.1998`.
 `0.0.1998` is the first whose strict routes check the key a session
 comes from, whose routes that ask for no token fail when a token cannot be
 checked, whose projection subscriptions have the dead-letter policy and
@@ -373,7 +403,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.1999` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2000` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
