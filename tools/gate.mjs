@@ -2,10 +2,11 @@
 //
 // A finding is { key, path, message }. `key` is stable (no line numbers) so it
 // can be listed as a known failure. `path` is relative to the repository root.
+// One marked `everywhere` fails the gate out of scope too.
 
 // Out of scope for these gates today. The checks still scan these trees, but
-// their findings are counted instead of failing the gate. Remove a prefix to
-// start enforcing the gate on that service.
+// their findings are counted instead of failing the gate, but for those marked
+// `everywhere`. Remove a prefix to start enforcing the gate on that service.
 export const OUT_OF_SCOPE = [
   "services/wallet/",
   "services/jb/",
@@ -28,7 +29,10 @@ export const report = ({
   const warned = [];
   const failed = [];
   for (const f of findings) {
-    if (OUT_OF_SCOPE.some((prefix) => f.path.startsWith(prefix)))
+    if (
+      !f.everywhere &&
+      OUT_OF_SCOPE.some((prefix) => f.path.startsWith(prefix))
+    )
       outOfScope.push(f);
     else if (f.key in known) warned.push(f);
     else failed.push(f);

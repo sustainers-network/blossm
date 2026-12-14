@@ -280,10 +280,15 @@ export const check = (
   { cliSrc = path.join(REPO, "node_modules/@blossm/cli/src") } = {}
 ) => {
   const findings = [];
-  const add = (code, dir, detail, message) => {
+  const add = (code, dir, detail, message, everywhere) => {
     const key = `${code} ${dir} ${detail}`;
     if (!findings.some((f) => f.key === key))
-      findings.push({ key, path: `${dir}/`, message: `${dir}: ${message}` });
+      findings.push({
+        key,
+        path: `${dir}/`,
+        message: `${dir}: ${message}`,
+        ...(everywhere && { everywhere }),
+      });
   };
   const procedures = loadProcedures(root);
   const kind = (k) => procedures.filter((p) => p.config.procedure === k);
@@ -319,9 +324,22 @@ export const check = (
         );
   }
 
-  // Every procedure runs as an identity of its own. Without one it deploys as
-  // config.yaml's default, and a shared one holds every sharer's access.
-  // Google caps the part before the @ at 30 characters.
+  // Every procedure runs as an identity of its own, and config.yaml names
+  // none for all of them: the CLI refuses a deployment without its own, and
+  // a shared one holds every sharer's access. Google caps the part before the
+  // @ at 30 characters. Enforced out of scope too: a name is taken there as
+  // much as anywhere.
+  const configFile = path.join(root, "config.yaml");
+  const app = fs.existsSync(configFile)
+    ? parse(fs.readFileSync(configFile, "utf8"))
+    : null;
+  if (Object.hasOwn(app?.vendors?.cloud?.gcp ?? {}, "runtimeServiceAccounts"))
+    findings.push({
+      key: "shared-runtime-identity config.yaml",
+      path: "config.yaml",
+      message:
+        "config.yaml: names `vendors.cloud.gcp.runtimeServiceAccounts`, an identity for every procedure that names none",
+    });
   const identities = new Map();
   for (const p of procedures) {
     if (p.error || !p.config.procedure) continue;
@@ -331,7 +349,8 @@ export const check = (
         "no-runtime-identity",
         p.dir,
         "blossm.yaml",
-        "blossm.yaml names no `runtimeServiceAccounts`"
+        "blossm.yaml names no `runtimeServiceAccounts`",
+        true
       );
     for (const [env, account] of accounts) {
       const id = String(account).split("@")[0];
@@ -341,7 +360,8 @@ export const check = (
           "shared-runtime-identity",
           p.dir,
           `${env}:${id}`,
-          `runs as ${id} in ${env}, and so does ${sharer}`
+          `runs as ${id} in ${env}, and so does ${sharer}`,
+          true
         );
       else identities.set(`${env} ${account}`, p.dir);
       if (id.length > 30)
@@ -349,7 +369,8 @@ export const check = (
           "runtime-identity-too-long",
           p.dir,
           `${env}:${id}`,
-          `${id} is longer than the 30 characters Google allows`
+          `${id} is longer than the 30 characters Google allows`,
+          true
         );
     }
   }

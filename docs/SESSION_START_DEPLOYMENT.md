@@ -29,9 +29,8 @@ all of the following exist**, or its build fails or it routes to services that
 are not there:
 
 - The `save`, `terminate` and `change-scene` commands, each with a runtime
-  identity of its own (`runtimeServiceAccounts` in its `blossm.yaml`). Without
-  one a command deploys as the environment default, the event store's
-  identity. `change-scene` signs tokens and needs the access key's signer role.
+  identity of its own (`runtimeServiceAccounts` in its `blossm.yaml`).
+  `change-scene` signs tokens and needs the access key's signer role.
 - `roles/run.invoker` for `blossm-session-gateway` on each of those three
   services, as it has on `start`.
 - #56 merged and in the deployed `change-scene`. Without it a session can
@@ -59,8 +58,8 @@ are not there:
 
 `tasks/session-start/render-evidence.json` records the gateway as deployed,
 with one route. It does not describe this source.
-`config.yaml` keeps `blossm-session` as the environment default, and it stays
-the event store's identity.
+`blossm-session` stays the event store's identity, named in the store's
+`blossm.yaml`. `config.yaml` names no runtime identity.
 
 How they depend on each other, from the source:
 

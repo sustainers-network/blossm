@@ -26,15 +26,6 @@ vendors:
         development: us-east1-docker.pkg.dev/blossm-network-development/blossm
       buildServiceAccounts:
         development: blossm-build@blossm-network-development.iam.gserviceaccount.com
-      # The default runtime identity of every procedure in this environment.
-      # It is the session event store's identity and holds its database and
-      # block key access, so no other procedure may run as it. Every procedure
-      # names its own identity with runtimeServiceAccounts in its blossm.yaml,
-      # which wins over this default; `yarn check-wiring` fails one that does
-      # not. CLIs up to 0.0.1961 ignore the override and would deploy every
-      # procedure as this account.
-      runtimeServiceAccounts:
-        development: blossm-session@blossm-network-development.iam.gserviceaccount.com
       # No VPC connector. Internal services still require an authenticated invoker.
       vpcConnectors:
         development: null

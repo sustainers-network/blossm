@@ -32,7 +32,9 @@ deployment nor the run leaves a record in this repository.
 
 `services/wallet`, `services/jb` and `services/shop` are outside the checks
 that are enforced and outside what `deploy-all` deploys: the checks read them
-and count what they find without failing on it.
+and count what they find without failing on it. One rule is enforced there
+too: each procedure names a runtime identity of its own. Those identities are
+only names: no deployment has created them or granted them anything.
 
 - **How it behaves.** [docs/CORE_AUTH_BEHAVIOUR.md](docs/CORE_AUTH_BEHAVIOUR.md)
   has a row for every command, fact, store, projection and view. Each names

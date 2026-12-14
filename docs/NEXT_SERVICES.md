@@ -28,13 +28,12 @@ and for a gateway an answer on `/_check-in`. `--from <directory>` resumes.
 
 ## 1. Runtime identity
 
-`config.yaml` sets a default `runtimeServiceAccounts.development`. It is the
-session event store's own identity, `blossm-session`, which can read the
-database password and use the store's block keys. **A procedure deployed
-without its own identity runs with that access.** So every procedure names
-its own in its `blossm.yaml`, and the keys it uses, and `yarn check-wiring`
-fails one that names none, shares one, or names one longer than Google's 30
-characters:
+`config.yaml` names no runtime identity: there is no default for a procedure
+to fall back on, and so none that would lend one service's access to another.
+Every procedure names its own in its `blossm.yaml`, and the keys it uses.
+`yarn check-wiring` fails one that names none, shares one, or names one longer
+than Google's 30 characters, in every service tree, and fails a
+`runtimeServiceAccounts` under `vendors.cloud.gcp` in `config.yaml`:
 
 ```yaml
 runtimeServiceAccounts:
