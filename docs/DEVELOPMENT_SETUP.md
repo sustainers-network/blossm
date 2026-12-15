@@ -45,7 +45,7 @@ it live; later operator checks are dated in their rows or under
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2005` | Verified locally on 2026-12-14; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2006` | Verified locally on 2026-12-15; run the install in your checkout too |
 
 ### Checking the project
 
@@ -144,7 +144,7 @@ away.
 
 The rows, what each calls a conflict, each role given and the roles the
 operator holds while setup runs have one home: `standing` in
-`@blossm/gcp-project-contract` `0.0.8`, read from
+`@blossm/gcp-project-contract` `0.0.9`, read from
 `node_modules/@blossm/gcp-project-contract/README.md` after the install.
 They are not repeated here.
 
@@ -201,6 +201,43 @@ things follow for this project:
   password. A person who has confirmed that its version 1 is its login's
   password labels it `paired-v1`.
 
+From `0.0.2006` the check and setup read three more kinds of row by one
+set of rules: the public DNS zone the gateways are served from, the build
+identity's `roles/dns.admin` on that zone, and each key ring and key a
+procedure signs or verifies with. They are read for the procedure named
+and every procedure its deployment calls: the zone and the role where one
+of those is a gateway, a ring and a key where one of those lists the key
+under `keys` in its `blossm.yaml` with the use `sign` or `verify`.
+Setup makes a zone, a ring or a signing key that is missing and gives the
+build identity that one role on the zone. The rules' home is `dnsAndKeys`
+in the contract, and they are not repeated here. What setup does with
+them is under "A zone and the keys procedures sign with" in the
+[Toolbox documentation](https://github.com/blossm-network/toolbox). Five
+things follow for this project:
+
+- `config.yaml` names the zone, `blossm-development`, as
+  `vendors.cloud.gcp.dnsZone`. The keys signed or verified with here are
+  `access`, `challenge` and `updates`, all in the ring `jwt` in
+  `global`. Both are read from the workspace on 2026-12-15, with no read
+  of the project.
+- A key ring and a key can never be deleted. Setup prints each one it is
+  asked for, on every plan and every apply, before it reads anything.
+- The zone's policy is the one policy setup sets whole: as it was just
+  read, with the build identity added. Every other role setup gives is
+  still only added.
+- Setup publishes no record and delegates nothing. The rows
+  `DNS delegation` and `domain verification` stay the owner's to
+  confirm.
+- A key a procedure encrypts or decrypts with, a key in the ring
+  `secrets-bucket` and an event store's own ring and keys stay a
+  deployment's to make. Setup makes none of them.
+
+The check and setup refuse, before anything is read, a zone name or a
+`keys` entry that is not in the form the contract holds it to, and a
+generated build refuses the same `keys` entry. Generated on a workstation
+with `0.0.2006` on 2026-12-15, the build of no procedure here was
+refused.
+
 The owner ran the check against this project on 2026-12-09, as `0.0.1999`
 has it, from the Toolbox source before its release, for
 `services/core/domains/session/event_store` and for
@@ -214,7 +251,7 @@ reading, so their rows stayed `EXTERNAL` for the owner to confirm.
 
 `0.0.2002`'s check was never run against this project. What follows for
 the rows of the project itself is worked out from the functions that
-decide them, unchanged from `0.0.2002` through `0.0.2005`, with no read made.
+decide them, unchanged from `0.0.2002` through `0.0.2006`, with no read made.
 With neither flag the
 parent's row is `EXTERNAL`, with
 `confirm what it is under, or give --parent to have it compared`, and the
@@ -283,7 +320,31 @@ The operator now holds `roles/compute.networkViewer` as a standing
 read-only role, so that the check can read the subnet of a procedure that
 declares `vpcEgress`.
 
-No check has been run from the package installed here at `0.0.2005`.
+The owner ran the check from the package installed here at `0.0.2005` on
+2026-12-15, with `--account`, for `views/stores/sessions/projection`. It
+ended `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. The rows that stayed
+`EXTERNAL` were the parent, the billing account, both database logins and
+the Cloud Run CPU quota.
+
+The same day, before `0.0.2006` was released, the owner ran the check
+under its rules, from the Toolbox branch at commit `664c3a997` and not
+from a package installed here, for
+`services/core/domains/session/command_gateway` and for
+`facts/public_key`. That commit and the release commit `6d147ea78`
+differ only in the version numbers the six released packages carry in
+their `package.json` files. Both checks ended
+`PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`, with no row `MISSING`,
+`DRIFT` or `UNKNOWN`. The rows for the zone, the build identity's role on
+it, the key ring and the key read `READY`. The rows that stayed
+`EXTERNAL` were, for the gateway, the parent, the billing account, DNS
+delegation, domain verification, the database login and the Cloud Run CPU
+quota, and for the fact, the parent, the billing account and the Cloud
+Run CPU quota.
+
+No check has been run from the package installed here at `0.0.2006`.
+Setup has not been run against this project. Its commands
+that make a zone, a key ring and a signing key, and the one that sets the
+zone's policy, have been run only against the stand-in for `gcloud`.
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
@@ -300,22 +361,33 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.2005`, from Toolbox source
-`e4b6331713cf1d15e83cc0cf1acb1469ba8fc950`.
+since is `@blossm/cli` `0.0.2006`, from Toolbox source
+`6d147ea789c6dabfad29ccfbec0b345e6c8927a8`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.2005` on
-2026-12-14, after `0.0.2000`, `0.0.2002`, `0.0.2003` and `0.0.2004`
-earlier that day. `0.0.2005` has `blossm project setup` make what a
-store kept in PostgreSQL needs, and has `blossm project check` read the
-same rows by the same rules, see
+`package.json` pins `@blossm/cli` to an exact version: `0.0.2006` on
+2026-12-15, after `0.0.2000`, `0.0.2002`, `0.0.2003`, `0.0.2004` and
+`0.0.2005` on 2026-12-14. `0.0.2006` has `blossm project setup` make
+the DNS zone the gateways are served from and the key rings and keys
+procedures sign with, and give the build identity its role on the zone,
+and has `blossm project check` read the same rows by the same rules, see
 [Checking the project](#checking-the-project). It changes nothing a
-deployment generates: generated on a workstation with `0.0.2004` and with
-`0.0.2005`, the build of every procedure here, the 82 that `deploy-all`
-deploys and the 14 it leaves out, is the same file for file, 2290 files
-in each, so nothing needs deploying again because of the pin. That is all
-that is proven: `0.0.2005` has built no procedure of this repository in
-the cloud, no check has been run from the package installed here, and
+deployment generates: generated on a workstation on 2026-12-15 with
+`0.0.2005` and with `0.0.2006`, the build of every procedure here, the
+82 that `deploy-all` deploys and the 14 it leaves out, is the same file
+for file, 2290 files in each, so nothing needs deploying again because of
+the pin, and nothing was deployed for it. That is all that is proven:
+`0.0.2006` has built no procedure of this repository in the cloud, no
+check has been run from the package installed here at `0.0.2006`, and
 `blossm project setup` has been run against no real project.
+
+`0.0.2005` had `blossm project setup` make what a store kept in
+PostgreSQL needs, and had `blossm project check` read the same rows by
+the same rules. Generated on a workstation with `0.0.2004` and with
+`0.0.2005`, the build of every procedure here was the same file for
+file. `0.0.2005` built no procedure of this repository in the cloud. Its
+check was run against this project from its release source and once from
+the package installed here, with the results under
+[Checking the project](#checking-the-project).
 
 `0.0.2004` had `blossm project check` and `blossm project setup` let
 stand the read of the secrets and roles buckets that a deployment gives
@@ -657,7 +729,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2005` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2006` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
@@ -1335,6 +1407,10 @@ gcloud kms keys versions list --key=access --keyring=jwt --location=global \
 
 The three token keys are created by the operator, once, in ring `jwt`. The
 deployment of each procedure that declares one grants its own access.
+From `0.0.2006` `blossm project setup` makes the ring and a signing key
+that is missing, with the same purpose and algorithm, see
+[Checking the project](#checking-the-project). It has not been run
+against this project.
 
 ```bash
 gcloud kms keyrings create jwt --location=global \
