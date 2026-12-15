@@ -413,9 +413,21 @@ each `build.yaml`: all 96 drop `--clear-vpc-connector`, the 19 stores
 bind their database password with `--update-secrets` instead of
 `--set-secrets`, and `services/system/domains/updates/commands/push`,
 the one procedure with a network of its own, gains
-`--clear-network-tags`. No build here sets a connector or a network tag,
-and each store binds the same one secret, so none of this changes what a
-service runs with. That is all that is proven: `0.0.2009` has built no
+`--clear-network-tags`. This compares the flags the builds emit, not the
+services running now. At its next deploy with `0.0.2009`:
+
+- each of the 19 stores updates its database password binding and keeps
+  any other secret bound to it, but a binding an earlier deploy removed
+  is not restored;
+- every service but the updates push procedure, the stores included,
+  still clears Direct VPC settings but no longer clears a connector, so a connector still attached stays attached, and
+  one already removed is harmless;
+- the updates push procedure keeps its configured network, but its
+  existing network tags are cleared, which can change what a firewall
+  rule on tags lets it reach, and a connector still attached there has
+  to be moved off by hand.
+
+That is all that is proven: `0.0.2009` has built no
 procedure of this repository in the cloud, no check has been run from
 the package installed here at `0.0.2009`, `blossm project setup` has
 been run against no real project, and nothing was deployed for the pin.
@@ -571,17 +583,10 @@ generated with `0.0.2009` on 2026-12-15 names a `REDIS_` variable, the
 `blossm-services` network or the `blossm-redis` tag. Nothing here has
 been run against a real Redis.
 
-Redis is optional and off by default. It is turned on with
-`vendors.cloud.gcp.projectSetup.<env>.serviceNetworking.redis: true`,
-then `blossm project setup`, then a deployment again of every procedure
-of those six kinds. It costs money for as long as it exists. With it on,
-a deployment must name `--account`, which `yarn deploy-all` does not
-pass. The Toolbox README owns the procedure, including turning it off:
-"The cache, and the network services reach it over" in the
-[Toolbox documentation](https://github.com/blossm-network/toolbox). The
-CLI refuses `vendors.cloud.gcp.vpcConnectors` and `vendors.cache` in
-`config.yaml`, and the cache's variables under a procedure's `env` or
-`devEnv`.
+Redis is optional, off here, and costs money for as long as it exists.
+How to turn it on and off is the Toolbox README's section
+["The cache, and the network services reach it over"](https://github.com/blossm-network/toolbox/blob/a1fdb2647fa60783849ac0531d4631ab859f2fdb/README.md#the-cache-and-the-network-services-reach-it-over),
+at the source `0.0.2009` was released from.
 
 Which version of the cache client and the packages around it a procedure
 runs is decided when it is built, not by the CLI pin. A generated `package.json` asks for
