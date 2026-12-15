@@ -26,9 +26,6 @@ vendors:
         development: us-east1-docker.pkg.dev/blossm-network-development/blossm
       buildServiceAccounts:
         development: blossm-build@blossm-network-development.iam.gserviceaccount.com
-      # No VPC connector. Internal services still require an authenticated invoker.
-      vpcConnectors:
-        development: null
       ingress:
         development: all
       maxInstances:
@@ -78,7 +75,8 @@ vendors:
           passwordSecret:
             name: blossm-views-postgres-password
             version: "1"
-# No cache is configured: the previous Redis address is removed.
+# No shared cache: there is no projectSetup.<env>.serviceNetworking block, so
+# each instance keeps its own in memory (docs/DEVELOPMENT_SETUP.md, "The cache").
 defaults:
   eventStore: postgres
   viewStore: postgres
