@@ -20,9 +20,10 @@ and handlers are unchanged. Everything else is listed under
 
 ## Confirmed and outstanding
 
-Confirmed means shown in the operator's own inventory output or screenshots of
-2026-11-19. Agents have not checked any of it live, and nothing here has been
-re-checked since.
+Unless a row says otherwise, Confirmed means shown in the operator's own
+inventory output or screenshots of 2026-11-19. Agents have not checked any of
+it live; later operator checks are dated in their rows or under
+[Checking the project](#checking-the-project).
 
 | Item | State |
 | --- | --- |
@@ -38,7 +39,7 @@ re-checked since.
 | Cloud SQL Admin API, needed by the Cloud Run socket | Confirmed. The operator's `gcloud sql` commands succeeded, which requires it. |
 | Google-managed Cloud Tasks, Cloud Scheduler and Cloud Run service agents with their default roles | Confirmed, IAM screenshot taken after the APIs were enabled |
 | Service accounts `blossm-build`, `blossm-session`, `executer` | Outstanding, step 1 |
-| Secret `blossm-postgres-password`, version 1 | Outstanding, step 2 |
+| Secret `blossm-postgres-password`, version 1, labelled `blossm-password-state=paired-v1` | Confirmed by the owner on 2026-12-14; see [Checking the project](#checking-the-project) |
 | Dry-run bindings for the build identity and the operator | Outstanding, steps 3 and 4 |
 | Dry run passed, generated names confirmed | Outstanding, step 5 |
 | Per-store KMS ring and keys | Outstanding, step 6 |
@@ -213,7 +214,7 @@ reading, so their rows stayed `EXTERNAL` for the owner to confirm.
 
 `0.0.2002`'s check was never run against this project. What follows for
 the rows of the project itself is worked out from the functions that
-decide them, the same from `0.0.2002` to `0.0.2004`, with no read made.
+decide them, unchanged from `0.0.2002` through `0.0.2005`, with no read made.
 With neither flag the
 parent's row is `EXTERNAL`, with
 `confirm what it is under, or give --parent to have it compared`, and the
@@ -261,8 +262,28 @@ deletion protection on, connector enforcement required, encrypted
 connections only and no authorized networks. The new row
 `operator reads the database and its secrets` was `READY`.
 
-No check has been run from the installed `0.0.2005`, so no result of one
-is recorded here.
+On 2026-12-15 the check was run from the released `0.0.2005` source, a
+checkout of the Toolbox at the release commit and not the package installed
+here, with `--account`, for one procedure of each kind that reads something
+the event store's check does not:
+
+| Procedure | Result |
+| --- | --- |
+| `services/core/domains/session/command_gateway` | `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. `EXTERNAL`: parent, billing account, DNS delegation, domain verification, database login `blossm_runtime`, Cloud Run CPU quota |
+| `services/comms/domains/email/commands/send-auth-code` | `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN` |
+| `facts/public_key` | `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN` |
+| `views/stores/sessions/view_store` | First `NOT READY` with one `DRIFT`, on `password secret blossm-views-postgres-password, version 1`: made by hand, it had no label. After the label, `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN` |
+| `views/stores/sessions/projection` | First `NOT READY` with the same `DRIFT` and one `UNKNOWN`, `subnet updates-push`, which the operator could not read. After the label and the role below, `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN` |
+
+The views secret was labelled `blossm-password-state=paired-v1` by hand that
+day, the pairing shown by the deployed view stores, which connect with
+version 1. As before, the label needed a temporary
+`roles/secretmanager.admin` on the operator, removed straight afterwards.
+The operator now holds `roles/compute.networkViewer` as a standing
+read-only role, so that the check can read the subnet of a procedure that
+declares `vpcEgress`.
+
+No check has been run from the package installed here at `0.0.2005`.
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
@@ -293,7 +314,7 @@ deployment generates: generated on a workstation with `0.0.2004` and with
 deploys and the 14 it leaves out, is the same file for file, 2290 files
 in each, so nothing needs deploying again because of the pin. That is all
 that is proven: `0.0.2005` has built no procedure of this repository in
-the cloud, no check has been run from the installed `0.0.2005`, and
+the cloud, no check has been run from the package installed here, and
 `blossm project setup` has been run against no real project.
 
 `0.0.2004` had `blossm project check` and `blossm project setup` let
@@ -917,8 +938,8 @@ operator roles, both removed afterwards: `roles/secretmanager.admin` (steps 1,
    Then the label, by the rule in [step 2](#2-password-secret) of the
    setup commands: give it only once you have confirmed that version 1 is
    the password `blossm_views_runtime` has. This step is new with
-   `0.0.2005`. Whether this project's views secret carries the label is
-   not recorded here.
+   `0.0.2005`. This project's views secret was given the label on
+   2026-12-15, see [Checking the project](#checking-the-project).
 
    ```bash
    gcloud secrets update blossm-views-postgres-password \
