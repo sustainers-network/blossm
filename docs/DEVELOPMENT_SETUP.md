@@ -262,10 +262,10 @@ deletion protection on, connector enforcement required, encrypted
 connections only and no authorized networks. The new row
 `operator reads the database and its secrets` was `READY`.
 
-On 2026-12-15 the check was run from the released `0.0.2005` source, a
-checkout of the Toolbox at the release commit and not the package installed
-here, with `--account`, for one procedure of each kind that reads something
-the event store's check does not:
+On 2026-12-15 the check was run with `--account` from the Toolbox checkout
+at release commit `e4b633171` for `0.0.2005`, not from the package installed
+here, for one procedure of each kind that reads something the event store's
+check does not:
 
 | Procedure | Result |
 | --- | --- |
@@ -273,7 +273,7 @@ the event store's check does not:
 | `services/comms/domains/email/commands/send-auth-code` | `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN` |
 | `facts/public_key` | `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN` |
 | `views/stores/sessions/view_store` | First `NOT READY` with one `DRIFT`, on `password secret blossm-views-postgres-password, version 1`: made by hand, it had no label. After the label, `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN` |
-| `views/stores/sessions/projection` | First `NOT READY` with the same `DRIFT` and one `UNKNOWN`, `subnet updates-push`, which the operator could not read. After the label and the role below, `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN` |
+| `views/stores/sessions/projection` | First `NOT READY` with the same `DRIFT` and one `UNKNOWN`, `subnet updates-push`, which the operator could not read. After the label and the role below, `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. `EXTERNAL`: parent, billing account, database logins `blossm_runtime` and `blossm_views_runtime`, Cloud Run CPU quota |
 
 The views secret was labelled `blossm-password-state=paired-v1` by hand that
 day, the pairing shown by the deployed view stores, which connect with
