@@ -44,7 +44,7 @@ re-checked since.
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2004` | Verified locally on 2026-12-14; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2005` | Verified locally on 2026-12-14; run the install in your checkout too |
 
 ### Checking the project
 
@@ -143,7 +143,7 @@ away.
 
 The rows, what each calls a conflict, each role given and the roles the
 operator holds while setup runs have one home: `standing` in
-`@blossm/gcp-project-contract` `0.0.7`, read from
+`@blossm/gcp-project-contract` `0.0.8`, read from
 `node_modules/@blossm/gcp-project-contract/README.md` after the install.
 They are not repeated here.
 
@@ -178,6 +178,27 @@ build identity read, `roles/storage.objectViewer`, of the secrets and
 roles buckets. `0.0.2003`'s check called that `DRIFT`. `0.0.2004` allows
 the role there and never requires it, and setup never gives or removes
 it. Its home is `grants.deploy.bucketRead` in the contract.
+
+From `0.0.2005` the check and setup read what a store kept in PostgreSQL
+needs by one set of rules: the instance, each store's database, its
+password secret and that secret's one version, and the two roles the
+operator reads them with. Setup makes what is missing of those. The
+rules' home is `postgres` and `passwordState` in the contract, and they
+are not repeated here. What setup does with them is under "A store kept
+in PostgreSQL" in the
+[Toolbox documentation](https://github.com/blossm-network/toolbox). Three
+things follow for this project:
+
+- An instance that is already there is adopted as it is. It is held to
+  the settings that keep it safe, where a difference is `DRIFT`. Its
+  profile is compared only with what `config.yaml` chooses, and
+  `config.yaml` here chooses nothing.
+- Setup makes no database login. A person makes it in SQL and confirms
+  it, so the check's row for a login is `EXTERNAL`.
+- A password secret carries the label `blossm-password-state`. One
+  without it is `DRIFT`, and setup never labels it or gives it a
+  password. A person who has confirmed that its version 1 is its login's
+  password labels it `paired-v1`.
 
 The owner ran the check against this project on 2026-12-09, as `0.0.1999`
 has it, from the Toolbox source before its release, for
@@ -217,7 +238,30 @@ the operator's five among them, except four that stayed `EXTERNAL`: the
 parent, the billing account, the database login `blossm_runtime` and the
 Cloud Run CPU quota.
 
-No check has been run from the installed `0.0.2004`, so no result of one
+The owner ran the check from the installed `0.0.2004` on 2026-12-14,
+with `--account`, for `services/core/domains/session/event_store`. It
+ended `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. Every row was
+`READY` except four that stayed `EXTERNAL`: the parent, the billing
+account, the database login `blossm_runtime` and the Cloud Run CPU quota.
+
+The same day the check was run under `0.0.2005`'s rules, from the branch
+of the Toolbox source that holds them, before its release. It first ended
+`NOT READY` with exactly one `DRIFT`, on
+`password secret blossm-postgres-password, version 1`: the secret was
+made by hand and had no `blossm-password-state` label. The secret was
+then labelled `blossm-password-state=paired-v1` by hand. The pairing was
+shown by the deployed services, which connect with version 1. The label
+needed a temporary `roles/secretmanager.admin` on the operator, removed
+straight afterwards.
+
+The check then ended `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. The
+instance `blossm-pg` was `READY` as it is: PostgreSQL 17, Enterprise,
+`db-f1-micro`, zonal, 10 GB SSD, backups and point-in-time recovery on,
+deletion protection on, connector enforcement required, encrypted
+connections only and no authorized networks. The new row
+`operator reads the database and its secrets` was `READY`.
+
+No check has been run from the installed `0.0.2005`, so no result of one
 is recorded here.
 
 Existing resources that this service does **not** use, and that must not be
@@ -235,22 +279,30 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.2004`, from Toolbox source
-`24e8188df0a66e6c5a2936229e4dec901d2c7887`.
+since is `@blossm/cli` `0.0.2005`, from Toolbox source
+`e4b6331713cf1d15e83cc0cf1acb1469ba8fc950`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.2004` on
-2026-12-14, after `0.0.2000`, `0.0.2002` and `0.0.2003` earlier that
-day. `0.0.2004` has `blossm project check` and `blossm project setup`
-let stand the read of the secrets and roles buckets that a deployment
-gives the build identity, see
+`package.json` pins `@blossm/cli` to an exact version: `0.0.2005` on
+2026-12-14, after `0.0.2000`, `0.0.2002`, `0.0.2003` and `0.0.2004`
+earlier that day. `0.0.2005` has `blossm project setup` make what a
+store kept in PostgreSQL needs, and has `blossm project check` read the
+same rows by the same rules, see
 [Checking the project](#checking-the-project). It changes nothing a
-deployment generates: generated on a workstation with `0.0.2003` and with
-`0.0.2004`, the build of every procedure here, the 82 that `deploy-all`
+deployment generates: generated on a workstation with `0.0.2004` and with
+`0.0.2005`, the build of every procedure here, the 82 that `deploy-all`
 deploys and the 14 it leaves out, is the same file for file, 2290 files
 in each, so nothing needs deploying again because of the pin. That is all
-that is proven: `0.0.2004` has built no procedure of this repository in
-the cloud, no check has been run from the installed `0.0.2004`, and
+that is proven: `0.0.2005` has built no procedure of this repository in
+the cloud, no check has been run from the installed `0.0.2005`, and
 `blossm project setup` has been run against no real project.
+
+`0.0.2004` had `blossm project check` and `blossm project setup` let
+stand the read of the secrets and roles buckets that a deployment gives
+the build identity. Generated on a workstation with `0.0.2003` and with
+`0.0.2004`, the build of every procedure here was the same file for
+file. `0.0.2004` built no procedure of this repository in the cloud. Its
+check was run against this project once, with the result under
+[Checking the project](#checking-the-project).
 
 `0.0.2003` had `blossm project setup` also make a project's identities,
 buckets and secrets key ring and give their standing roles, and had
@@ -517,6 +569,21 @@ printf '%s' "$BLOSSM_PG_PASSWORD" | gcloud secrets versions add blossm-postgres-
 unset BLOSSM_PG_PASSWORD
 ```
 
+Then label the secret. From `0.0.2005` the check reads a password secret
+with no `blossm-password-state` label as `DRIFT`, and one labelled
+`paired-v1` that holds version 1 alone, enabled, as `READY`. The label
+is your word that version 1 is the password `blossm_runtime` has:
+nothing reads what the secret holds. Give it only once you have
+confirmed that. The rule's home is `passwordState` in
+`@blossm/gcp-project-contract`. This project's secret was labelled on
+2026-12-14, see [Checking the project](#checking-the-project).
+
+```bash
+gcloud secrets update blossm-postgres-password \
+  --update-labels=blossm-password-state=paired-v1 \
+  --project=blossm-network-development --account="$OPERATOR"
+```
+
 `config.yaml` pins version `"1"`. Rotating the password means changing it in
 SQL, adding a secret version, updating that pin and redeploying.
 
@@ -569,7 +636,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2004` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2005` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
@@ -845,6 +912,18 @@ operator roles, both removed afterwards: `roles/secretmanager.admin` (steps 1,
    printf '%s' "$BLOSSM_VIEWS_PG_PASSWORD" | gcloud secrets versions add blossm-views-postgres-password \
      --data-file=- --project=blossm-network-development --account="$OPERATOR"
    unset BLOSSM_VIEWS_PG_PASSWORD
+   ```
+
+   Then the label, by the rule in [step 2](#2-password-secret) of the
+   setup commands: give it only once you have confirmed that version 1 is
+   the password `blossm_views_runtime` has. This step is new with
+   `0.0.2005`. Whether this project's views secret carries the label is
+   not recorded here.
+
+   ```bash
+   gcloud secrets update blossm-views-postgres-password \
+     --update-labels=blossm-password-state=paired-v1 \
+     --project=blossm-network-development --account="$OPERATOR"
    ```
 
 5. The build identity's right to grant on that secret, as step 1 showed it
