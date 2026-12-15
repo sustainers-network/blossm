@@ -44,7 +44,7 @@ re-checked since.
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2003` | Verified locally on 2026-12-14; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2004` | Verified locally on 2026-12-14; run the install in your checkout too |
 
 ### Checking the project
 
@@ -143,7 +143,7 @@ away.
 
 The rows, what each calls a conflict, each role given and the roles the
 operator holds while setup runs have one home: `standing` in
-`@blossm/gcp-project-contract` `0.0.6`, read from
+`@blossm/gcp-project-contract` `0.0.7`, read from
 `node_modules/@blossm/gcp-project-contract/README.md` after the install.
 They are not repeated here.
 
@@ -173,6 +173,12 @@ this project:
 - Where the first read shows the IAM, Cloud Storage or Cloud KMS API off,
   nothing of that API is read and its rows are `MISSING`.
 
+From `0.0.2004` one thing changes in those rows. A deployment gives the
+build identity read, `roles/storage.objectViewer`, of the secrets and
+roles buckets. `0.0.2003`'s check called that `DRIFT`. `0.0.2004` allows
+the role there and never requires it, and setup never gives or removes
+it. Its home is `grants.deploy.bucketRead` in the contract.
+
 The owner ran the check against this project on 2026-12-09, as `0.0.1999`
 has it, from the Toolbox source before its release, for
 `services/core/domains/session/event_store` and for
@@ -184,10 +190,10 @@ database login, the room left in the CPU quota, the DNS delegation and the
 build identity's ownership of the verified domain were not proved by
 reading, so their rows stayed `EXTERNAL` for the owner to confirm.
 
-Neither `0.0.2002`'s check nor `0.0.2003`'s has been run against this
-project, so no result of either is recorded here. What follows for the
-rows of the project itself is worked out from the functions that decide
-them, the same in both versions, with no read made. With neither flag the
+`0.0.2002`'s check was never run against this project. What follows for
+the rows of the project itself is worked out from the functions that
+decide them, the same from `0.0.2002` to `0.0.2004`, with no read made.
+With neither flag the
 parent's row is `EXTERNAL`, with
 `confirm what it is under, or give --parent to have it compared`, and the
 billing account's is `EXTERNAL`, with
@@ -196,16 +202,23 @@ The project's row is `READY` while the project's number is
 `computeUrlIds.development`. With both flags, and the values the project
 really has, the parent's and the billing account's rows are `READY`.
 
-For the rows `0.0.2003` adds, nothing is worked out and no result is
-claimed. Two things are known of this project that bear on them:
+The owner ran `0.0.2003`'s check against this project on 2026-12-14, for
+`services/core/domains/session/event_store`. It ended `NOT READY`, with
+`DRIFT` on `build identity on the secrets bucket` and on
+`build identity on the roles bucket`: the read a deployment had given
+it. It was run with no `--account`, so `operator's roles` was
+`UNKNOWN`. The operator's rows need `--account`.
 
-- On 2026-12-14 the owner's read-only probes of this project matched what
-  the check assumes `gcloud` prints: a bucket read with `--raw`, a
-  service account, a key ring and a policy. The contract's README lists
-  those shapes as assumptions. The probes are not a run of the check.
-- The build identity holds exactly the contract's six project roles and
-  the conditional `projectIamAdmin`, as the owner read it on 2026-12-14,
-  see [step 7](#7-build-identity-for-deployment).
+The same day the check was run with `--account`, for the same procedure,
+from the branch of the Toolbox source that holds the fix, before its
+release as `0.0.2004`. It ended
+`PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. Every row was `READY`,
+the operator's five among them, except four that stayed `EXTERNAL`: the
+parent, the billing account, the database login `blossm_runtime` and the
+Cloud Run CPU quota.
+
+No check has been run from the installed `0.0.2004`, so no result of one
+is recorded here.
 
 Existing resources that this service does **not** use, and that must not be
 repurposed for it:
@@ -222,22 +235,31 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.2003`, from Toolbox source
-`f9934a9164952fa1aff1fe232f87011f76cdd76b`.
+since is `@blossm/cli` `0.0.2004`, from Toolbox source
+`24e8188df0a66e6c5a2936229e4dec901d2c7887`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.2003` on
-2026-12-14, after `0.0.2000` and `0.0.2002` earlier that day. `0.0.2003`
-has `blossm project setup` also make a project's identities, buckets and
-secrets key ring and give their standing roles, and has
-`blossm project check` read the same rows by the same rules, see
+`package.json` pins `@blossm/cli` to an exact version: `0.0.2004` on
+2026-12-14, after `0.0.2000`, `0.0.2002` and `0.0.2003` earlier that
+day. `0.0.2004` has `blossm project check` and `blossm project setup`
+let stand the read of the secrets and roles buckets that a deployment
+gives the build identity, see
 [Checking the project](#checking-the-project). It changes nothing a
-deployment generates: generated on a workstation with `0.0.2002` and with
-`0.0.2003`, the build of every procedure here, the 82 that `deploy-all`
+deployment generates: generated on a workstation with `0.0.2003` and with
+`0.0.2004`, the build of every procedure here, the 82 that `deploy-all`
 deploys and the 14 it leaves out, is the same file for file, 2290 files
 in each, so nothing needs deploying again because of the pin. That is all
-that is proven: `0.0.2003` has built no procedure of this repository in
-the cloud, its check has not been run against this project, and
+that is proven: `0.0.2004` has built no procedure of this repository in
+the cloud, no check has been run from the installed `0.0.2004`, and
 `blossm project setup` has been run against no real project.
+
+`0.0.2003` had `blossm project setup` also make a project's identities,
+buckets and secrets key ring and give their standing roles, and had
+`blossm project check` read the same rows by the same rules. Generated on
+a workstation with `0.0.2002` and with `0.0.2003`, the build of every
+procedure here was the same file for file. `0.0.2003` built no procedure
+of this repository in the cloud. Its check was run against this project
+once, with the result under
+[Checking the project](#checking-the-project).
 
 `0.0.2002` added `blossm project setup` and changed what
 `blossm project check` says of the project itself. `0.0.2001`, which read
@@ -547,7 +569,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2003` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2004` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
