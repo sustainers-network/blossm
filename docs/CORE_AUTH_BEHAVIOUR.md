@@ -29,10 +29,14 @@ name the procedure has. The check works the id out from the procedure.
 
 ## Rules every row shares
 
-Read from the Toolbox packages that `@blossm/cli` 0.0.2008 builds with. None of
-this is tested in this repository except where an end-to-end scenario is named.
-A rule holds for a service once it is deployed with that CLI: what is
-deployed is not recorded here.
+Read from the Toolbox packages as they are at Toolbox source
+`6e0a899d050e988f68b2e95a35eab8cc8391f82e`, the release `@blossm/cli`
+0.0.2008 came from. None of this is tested in this repository except where an
+end-to-end scenario is named. The CLI pinned here does not fix which versions
+of those packages a service runs: a generated build asks for them with no
+lockfile and takes what the registry holds when it is built. A rule holds for
+a service only once it has been built again and deployed with the packages of
+that source. What is deployed, and with which versions, is not recorded here.
 
 **Addresses.** A command route is `POST https://c.<domain>.<service>.<network>/<name>`
 with a JSON body of `payload`, `headers.issued`, and optionally

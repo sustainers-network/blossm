@@ -587,9 +587,12 @@ this with `yarn install`, which was not what was run.
 77 of the 96 generated `package.json` files ask for
 `@blossm/node-external-token`: every command, fact, projection and
 gateway, and no event store or view store. 69 of the 77 are among the 82
-that `deploy-all` deploys. Each of them takes the new client the next
-time it is built. None has been redeployed for this, so a deployed
-procedure runs the client it was last built with.
+that `deploy-all` deploys. From the resolutions above, each of them is
+expected to take the new client the next time it is built. That is not
+verified: no build has been run, and what `yarn install` resolves in one
+has not been seen. None has been built again or redeployed, so every
+deployed procedure that uses the client still runs the one it was last
+built with, not the new one.
 
 ## Database role
 
