@@ -29,7 +29,7 @@ it live; later operator checks are dated in their rows or under
 | --- | --- |
 | Project `blossm-network-development`, number `514604832519`, billing on | Confirmed |
 | Cloud SQL `blossm-pg`, PostgreSQL 17, `us-east1`, RUNNABLE | Confirmed |
-| `blossm-pg` public IP `35.231.133.244`, so no VPC connector is needed | Confirmed, screenshot |
+| `blossm-pg` public IP `35.231.133.244`, so it is reached with no private network | Confirmed, screenshot |
 | `blossm-pg` connector enforcement `REQUIRED`, SSL mode `ENCRYPTED_ONLY` | Confirmed, screenshot |
 | Database `blossm` | Confirmed, screenshot |
 | Role `blossm_runtime`: `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, no role memberships, `CONNECT` and `CREATE` on `blossm` | Confirmed, screenshot. See [Database role](#database-role). |
@@ -45,7 +45,7 @@ it live; later operator checks are dated in their rows or under
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
 | Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
-| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2008` | Verified locally on 2026-12-15; run the install in your checkout too |
+| Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2009` | Verified locally on 2026-12-15; run the install in your checkout too |
 
 ### Checking the project
 
@@ -371,7 +371,7 @@ that the check of the same gateway under `0.0.2006`'s rules did not
 have, and with the same six rows `EXTERNAL`.
 
 No check has been run from the package installed here at `0.0.2006`,
-`0.0.2007` or `0.0.2008`. Setup has not been run against this project. Its commands
+`0.0.2007`, `0.0.2008` or `0.0.2009`. Setup has not been run against this project. Its commands
 that make a zone, a key ring and a signing key, and the one that sets the
 zone's policy, have been run only against the stand-in for `gcloud`.
 
@@ -390,28 +390,43 @@ The Toolbox release this profile depends on is published. Toolbox PRs 157 to
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.2008`, from Toolbox source
-`6e0a899d050e988f68b2e95a35eab8cc8391f82e`.
+since is `@blossm/cli` `0.0.2009`, from Toolbox source
+`a1fdb2647fa60783849ac0531d4631ab859f2fdb`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.2008` on
-2026-12-15, after `0.0.2006` and `0.0.2007` earlier that day and
-`0.0.2000`, `0.0.2002`, `0.0.2003`, `0.0.2004` and `0.0.2005` on
-2026-12-14. `0.0.2008` leaves `blossm project check` and
-`blossm project setup` as `0.0.2007` has them. It was released with
-new versions of four packages that services run with:
-`@blossm/redis` `0.0.18`, `@blossm/connection-token` `0.0.247`,
-`@blossm/node-external-token` `0.0.213` and
-`@blossm/permissions-lookup` `0.0.189`. What changed in them is under
-[The cache client](#the-cache-client).
+`package.json` pins `@blossm/cli` to an exact version: `0.0.2009` on
+2026-12-15, after `0.0.2006`, `0.0.2007` and `0.0.2008` earlier that day
+and `0.0.2000`, `0.0.2002`, `0.0.2003`, `0.0.2004` and `0.0.2005` on
+2026-12-14. `0.0.2009` adds an optional shared cache in Redis, off here,
+see [The cache](#the-cache). It refuses `vendors.cloud.gcp.vpcConnectors`
+in `config.yaml`, so the entry that said there is none is removed, it
+refuses two procedures that name the same runtime identity, and
+`blossm deploy` gains `--account`. It was released with new versions of
+the packages services run with, among them `@blossm/redis` `0.0.19`,
+`@blossm/connection-token` `0.0.248`, `@blossm/node-external-token`
+`0.0.214` and `@blossm/permissions-lookup` `0.0.190`.
 
-The pin changes nothing a deployment generates: generated on a
-workstation on 2026-12-15 with `0.0.2007` and with `0.0.2008`, the
-build of every procedure here, the 82 that `deploy-all` deploys and the
-14 it leaves out, is the same file for file, 2290 files in each. That is
-all that is proven: `0.0.2008` has built no procedure of this repository
-in the cloud, no check has been run from the package installed here at
-`0.0.2008`, `blossm project setup` has been run against no real
-project, and nothing was deployed for the pin.
+Generated on a workstation on 2026-12-15, with `0.0.2008` from this
+repository before the pin and with `0.0.2009` from it after, the builds
+of every procedure here, the 82 that `deploy-all` deploys and the 14 it
+leaves out, hold 2290 files each and differ only in the deploy step of
+each `build.yaml`: all 96 drop `--clear-vpc-connector`, the 19 stores
+bind their database password with `--update-secrets` instead of
+`--set-secrets`, and `services/system/domains/updates/commands/push`,
+the one procedure with a network of its own, gains
+`--clear-network-tags`. No build here sets a connector or a network tag,
+and each store binds the same one secret, so none of this changes what a
+service runs with. That is all that is proven: `0.0.2009` has built no
+procedure of this repository in the cloud, no check has been run from
+the package installed here at `0.0.2009`, `blossm project setup` has
+been run against no real project, and nothing was deployed for the pin.
+
+`0.0.2008` left `blossm project check` and `blossm project setup` as
+`0.0.2007` had them, and was released with `@blossm/redis` `0.0.18`,
+`@blossm/connection-token` `0.0.247`, `@blossm/node-external-token`
+`0.0.213` and `@blossm/permissions-lookup` `0.0.189`. Generated on a
+workstation with `0.0.2007` and with `0.0.2008`, the build of every
+procedure here was the same file for file. `0.0.2008` built no procedure
+of this repository in the cloud.
 
 `0.0.2007` had `blossm project check` read, for a network built around
 another network's core, what its build identity holds on the core's image
@@ -516,7 +531,7 @@ stores, commands and gateways in one run. Before any command gateway is built, m
 generate MongoDB event stores only and ignore the fields this profile depends
 on: `defaults.eventStore: postgres`,
 `vendors.eventStore.postgres`, `environmentPrefixes`, `registries`,
-`buildServiceAccounts`, `runtimeServiceAccounts`, `vpcConnectors`, `ingress`,
+`buildServiceAccounts`, `runtimeServiceAccounts`, `ingress`,
 `maxInstances` and `minInstances`.
 
 Install from the npm registry with Node 24.22.1, which the released CLI packages
@@ -545,28 +560,35 @@ Linking a local CLI checkout is not a substitute. The generated service declares
 `@blossm/postgres-event-store` as a registry dependency, and both the Cloud Build
 install step and the image build fetch it from npm.
 
-### The cache client
+### The cache
 
-`@blossm/redis` is the cache that a gateway's permission lookup and a
-procedure's token to another network are kept in. From `0.0.18` it reads
-two environment variables, `REDIS_CONNECTION` and `REDIS_PASSWORD`, set
-together or not at all, and connects only with a password, over TLS,
-verifying the server. It reads neither `REDIS_HOST` nor `REDIS_PORT`.
-With neither of its two variables set it keeps the cache in the
-process's own memory. Their form is in that package's README in the
-[Toolbox documentation](https://github.com/blossm-network/toolbox).
+Commands, facts, projections and the three kinds of gateway keep a
+connection token or a principal's permissions in a cache, through
+`@blossm/redis`. `config.yaml` has no
+`vendors.cloud.gcp.projectSetup.<env>.serviceNetworking` block, so each
+instance keeps its own cache in its own memory. No file of the 96 builds
+generated with `0.0.2009` on 2026-12-15 names a `REDIS_` variable, the
+`blossm-services` network or the `blossm-redis` tag. Nothing here has
+been run against a real Redis.
 
-This network runs without Redis. `config.yaml` configures no cache, and
-no file of any of the 96 builds generated with `0.0.2008` on 2026-12-15
-names a variable that starts with `REDIS_`. Nothing here has been run
-against a real Redis.
+Redis is optional and off by default. It is turned on with
+`vendors.cloud.gcp.projectSetup.<env>.serviceNetworking.redis: true`,
+then `blossm project setup`, then a deployment again of every procedure
+of those six kinds. It costs money for as long as it exists. With it on,
+a deployment must name `--account`, which `yarn deploy-all` does not
+pass. The Toolbox README owns the procedure, including turning it off:
+"The cache, and the network services reach it over" in the
+[Toolbox documentation](https://github.com/blossm-network/toolbox). The
+CLI refuses `vendors.cloud.gcp.vpcConnectors` and `vendors.cache` in
+`config.yaml`, and the cache's variables under a procedure's `env` or
+`devEnv`.
 
-Which version of these packages a procedure runs is decided when it is
-built, not by this pin. A generated `package.json` asks for
+Which version of the cache client and the packages around it a procedure
+runs is decided when it is built, not by the CLI pin. A generated `package.json` asks for
 `@blossm/node-external-token` and `@blossm/permissions-lookup` as `*`,
 a generated build holds no lockfile, and each build runs `yarn install`.
-On 2026-12-15 the generated `package.json` of one procedure of each
-kind, alone in an empty directory, was resolved against the registry
+On 2026-12-15, at the `0.0.2008` pin, the generated `package.json` of one
+procedure of each kind, alone in an empty directory, was resolved against the registry
 into a lockfile with `npm install --package-lock-only`, installing
 nothing:
 
@@ -588,11 +610,11 @@ this with `yarn install`, which was not what was run.
 `@blossm/node-external-token`: every command, fact, projection and
 gateway, and no event store or view store. 69 of the 77 are among the 82
 that `deploy-all` deploys. From the resolutions above, each of them is
-expected to take the new client the next time it is built. That is not
+expected to take the newest client the next time it is built. That is not
 verified: no build has been run, and what `yarn install` resolves in one
 has not been seen. None has been built again or redeployed, so every
 deployed procedure that uses the client still runs the one it was last
-built with, not the new one.
+built with, not the newest.
 
 ## Database role
 
@@ -647,7 +669,7 @@ Four identities, each with one job. None receives Owner or Editor.
 | `executer` | The OIDC identity Cloud Tasks and Cloud Scheduler present when calling the service. The name is fixed in the generator. | Anything except invoking the service |
 
 The service is deployed with `--no-allow-unauthenticated`. Ingress `all` makes it
-reachable without a connector, not public. Never bind `allUsers` or
+reachable with no private network, not public. Never bind `allUsers` or
 `allAuthenticatedUsers`.
 
 Enabling the APIs created Google-managed service agents with their own project
@@ -830,7 +852,7 @@ done
 ### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2008` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2009` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
@@ -1635,8 +1657,8 @@ gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global 
   belong with the gateways, see
   [SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md).
 - **Staging and production.** Not configured. Deploying to them fails.
-- **Redis and MongoDB.** Not used. The previous addresses are removed. What
-  the cache client reads now is under [The cache client](#the-cache-client).
+- **Redis and MongoDB.** Not used. The previous addresses are removed. The
+  cache is under [The cache](#the-cache).
 
 ## Unverified
 
