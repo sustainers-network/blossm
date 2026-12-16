@@ -83,7 +83,7 @@ gcloud compute firewall-rules create updates-publish --project=$PROJECT \
 gcloud compute addresses create pushpin --project=$PROJECT --region=$REGION
 gcloud iam service-accounts create blossm-pushpin --project=$PROJECT
 gcloud projects add-iam-policy-binding $PROJECT --condition=None \
-  --member="serviceAccount:blossm-pushpin@$PROJECT.iam.gserviceaccount.com" \
+  --member="serviceAccount:<PUSHPIN_IDENTITY>" \
   --role=roles/logging.logWriter
 
 # The VM. Run from the repository root, for the startup script.
@@ -91,7 +91,7 @@ gcloud compute instances create pushpin --project=$PROJECT --zone=$REGION-b \
   --machine-type=e2-micro --image-family=cos-stable --image-project=cos-cloud \
   --network-interface=subnet=pushpin,private-network-ip=10.90.0.2,address=pushpin \
   --tags=pushpin --shielded-secure-boot \
-  --service-account=blossm-pushpin@$PROJECT.iam.gserviceaccount.com \
+  --service-account=<PUSHPIN_IDENTITY> \
   --scopes=logging-write \
   --metadata=updates-host=$HOST,updates-gateway-host=$GATEWAY,google-logging-enabled=true \
   --metadata-from-file=startup-script=infra/pushpin/startup.sh

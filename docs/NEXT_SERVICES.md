@@ -41,7 +41,7 @@ than Google's 30 characters, in every service tree, and fails a
 
 ```yaml
 runtimeServiceAccounts:
-  development: blossm-<domain>-<name>@blossm-network-development.iam.gserviceaccount.com
+  development: blossm-<domain>-<name>@<project>.iam.gserviceaccount.com
 
 # Only if the procedure signs, verifies, encrypts or decrypts with a KMS key.
 keys:
