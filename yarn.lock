@@ -48,21 +48,21 @@
     find-up "^7.0.0"
     yaml "^2.9.1"
 
-"@blossm/cli@0.0.2010":
-  version "0.0.2010"
-  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.2010.tgz#71bbfb4d79aa86f7f7a236e51858444433f14066"
-  integrity sha512-lWkansa67IxUwOFTboB5ooSBN8pn8ktwLaOrN6gAzY1WojX8WWjGA4Ddmt56JWmVeR7oGpa5S7aIKY3qsqLs6g==
+"@blossm/cli@0.0.2011":
+  version "0.0.2011"
+  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.2011.tgz#e51d5ef9452e951c1ee07e41061e638f621b90ce"
+  integrity sha512-GexCHXPhw6kCdARmCHLvXfNnode6SepodmlUJp9jLsZdYvPa49YhFUjBKgzhlivNXMcFpaZejXtARBSPKKgT3A==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
-    "@blossm/deploy-cli-template" "^0.0.726"
-    "@blossm/execute-cli-template" "^0.0.93"
+    "@blossm/deploy-cli-template" "^0.0.727"
+    "@blossm/execute-cli-template" "^0.0.94"
     "@blossm/gcp-project-contract" "^0.0.12"
     "@blossm/gcp-queue" "^0.0.40"
     "@blossm/gcp-secret" "^0.0.68"
     "@blossm/gcp-storage" "^0.0.18"
     "@blossm/hmac" "^0.0.3"
     "@blossm/init-cli-template" "^0.0.51"
-    "@blossm/merge-cli-template" "^0.0.689"
+    "@blossm/merge-cli-template" "^0.0.690"
     "@blossm/normalize-cli" "^0.0.23"
     "@blossm/operation-hash" "^0.0.18"
     "@blossm/operation-short-name" "^0.0.2"
@@ -147,14 +147,14 @@
     moment "^2.31.0"
     moment-timezone "^0.6.5"
 
-"@blossm/deploy-cli-template@^0.0.726":
-  version "0.0.726"
-  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.726.tgz#c82906778c503d9de0ac8e478d38556d444f12ea"
-  integrity sha512-p0G0Nw2w2SMmmDoajDM/r7ti3yu3RatcFWQPh8WtgclEb5V9sfqF1Zyv+D2va9XKVnS16Y/hOxE4YOcf5xLnog==
+"@blossm/deploy-cli-template@^0.0.727":
+  version "0.0.727"
+  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.727.tgz#3061bbd17b68cf8345547c8ba69018a9fc171693"
+  integrity sha512-Cl0LOZox6PI7celkl5ec+4clDXUl+dgZRLgV0C0+kwzG4HpwvaBgKHVgbBwdq531Gtie7Zi5iVdn0MBVH2Rfhw==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
     "@blossm/gcp-project-contract" "^0.0.12"
-    "@blossm/merge-cli-template" "^0.0.689"
+    "@blossm/merge-cli-template" "^0.0.690"
     "@blossm/normalize-cli" "^0.0.23"
     "@blossm/robo-say" "^0.0.12"
     "@blossm/test-cli-template" "^0.0.24"
@@ -241,14 +241,14 @@
     "@blossm/request" "^0.0.70"
     "@blossm/rpc" "^0.0.272"
 
-"@blossm/execute-cli-template@^0.0.93":
-  version "0.0.93"
-  resolved "https://registry.yarnpkg.com/@blossm/execute-cli-template/-/execute-cli-template-0.0.93.tgz#9ec8ad069b19f7094d3ebdb228bc46ba96d8a75d"
-  integrity sha512-eLw25KGipscp0DqPaQCDptqdPUitNeyKGr3f9RnwGGRm3PlUwJuUtXQgGEpoAIu89pRGW/IMKSHPaHWA8bivLw==
+"@blossm/execute-cli-template@^0.0.94":
+  version "0.0.94"
+  resolved "https://registry.yarnpkg.com/@blossm/execute-cli-template/-/execute-cli-template-0.0.94.tgz#a8cc556df15b06acca84cece740c9c9db67fd660"
+  integrity sha512-EBJGFSfYvGX11HiXoXlUwPYJIb+mP1XeZxd+9q6X9AwLVK2Zs/J/6pzr72L/aEl53c6VLwv0YbYtyrpz0/ZITQ==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.17"
     "@blossm/gcp-queue" "^0.0.40"
-    "@blossm/merge-cli-template" "^0.0.689"
+    "@blossm/merge-cli-template" "^0.0.690"
     "@blossm/normalize-cli" "^0.0.23"
     "@blossm/robo-say" "^0.0.12"
     "@blossm/task-queue" "^0.0.2"
@@ -364,10 +364,10 @@
   dependencies:
     "@blossm/gcp-log-transports" "^0.0.8"
 
-"@blossm/merge-cli-template@^0.0.689":
-  version "0.0.689"
-  resolved "https://registry.yarnpkg.com/@blossm/merge-cli-template/-/merge-cli-template-0.0.689.tgz#7dc78ff36b04fe8fc351f9b1f9f2224ac05d7dde"
-  integrity sha512-9sHlS+JipQ2DVeUX6Zn9ASovayLgMBPcCMPaMbKefMvz7b0QnV/brM/Gy9IB3K2Rlf2E+Cl7V1kIIlmSuynFhg==
+"@blossm/merge-cli-template@^0.0.690":
+  version "0.0.690"
+  resolved "https://registry.yarnpkg.com/@blossm/merge-cli-template/-/merge-cli-template-0.0.690.tgz#27f8178472a00ec5a7ecdac1f86158bec477e4b0"
+  integrity sha512-T0yKHcL1Q3rOM2k7pXtbyyy1Yly0UmchYrw8TFV1fNH3fi9qcor3ZNLi+a9gSZ9ZfRZOqACq6PqoJ9ykQGEoqg==
   dependencies:
     "@blossm/caller-hmac" "^0.0.1"
     "@blossm/cli-root-dir" "^0.0.17"
