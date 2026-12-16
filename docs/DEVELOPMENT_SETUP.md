@@ -15,23 +15,25 @@ or through the CLI.
 
 ### Toolbox-owned: the current setup method
 
-Each link is to the Toolbox README at `edfdcb3d8`, the source that
-`@blossm/cli` `0.0.2010`, the version `package.json` pins, was released
-from. Where this page and those sections disagree about what the CLI does,
-they win and this page needs correcting. When the pin moves, these links
-move to the new release's source.
+Each link is to the Toolbox documentation at `9bfc95afa`. The CLI
+`package.json` pins, `@blossm/cli` `0.0.2010`, was released from
+`edfdcb3d8`. The later documentation is linked because it corrects which
+keys are made by whom. Where this page and those sections
+disagree about what the CLI does, they win and this page needs
+correcting. When the pin moves, these links move to the documentation of
+the new release.
 
 | What | Toolbox section |
 | --- | --- |
-| Initializing a core or a satellite, and what `config.yaml` and each `blossm.yaml` hold | [Setup CLI](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#setup-cli) |
-| Checking a project before a procedure's first deployment: its rows, statuses and exit codes | [Setup deployment infrastructure](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#setup-deployment-infrastructure) |
-| Making the APIs, registry, identities, buckets and their roles | [Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#setting-up-a-projects-apis-registry-identities-and-buckets) |
-| A store's instance, database and password secret | [A store kept in PostgreSQL](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#a-store-kept-in-postgresql) |
-| The DNS zone and the keys procedures sign with | [A zone and the keys procedures sign with](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#a-zone-and-the-keys-procedures-sign-with) |
-| A satellite's side of attaching to a core, and the key the core gives | [A network built around another's core](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#a-network-built-around-anothers-core), [The key the core gives](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#the-key-the-core-gives) |
-| An optional shared cache | [The cache, and the network services reach it over](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#the-cache-and-the-network-services-reach-it-over) |
-| An optional fixed outbound address | [Fixed outbound](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#fixed-outbound) |
-| What each deployment grants, by procedure kind | [Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment) |
+| Initializing a core or a satellite, and what `config.yaml` and each `blossm.yaml` hold | [Setup CLI](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#setup-cli) |
+| Checking a project before a procedure's first deployment: its rows, statuses and exit codes | [Setup deployment infrastructure](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#setup-deployment-infrastructure) |
+| Making the APIs, registry, identities, buckets and their roles | [Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#setting-up-a-projects-apis-registry-identities-and-buckets) |
+| A store's instance, database and password secret | [A store kept in PostgreSQL](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#a-store-kept-in-postgresql) |
+| The DNS zone and the keys procedures sign with | [A zone and the keys procedures sign with](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#a-zone-and-the-keys-procedures-sign-with) |
+| A satellite's side of attaching to a core, and the key the core gives | [A network built around another's core](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#a-network-built-around-anothers-core), [The key the core gives](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#the-key-the-core-gives) |
+| An optional shared cache | [The cache, and the network services reach it over](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#the-cache-and-the-network-services-reach-it-over) |
+| An optional fixed outbound address | [Fixed outbound](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#fixed-outbound) |
+| What each deployment grants, by procedure kind | [Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment) |
 
 ### Dia-owned and current
 
@@ -104,7 +106,7 @@ repurposed for it:
 ## Checking the project
 
 What the check reads, its statuses and its exit codes are the Toolbox's:
-see [Setup deployment infrastructure](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#setup-deployment-infrastructure).
+see [Setup deployment infrastructure](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#setup-deployment-infrastructure).
 For this repository the operator runs it from the repository's root, for a
 procedure and every procedure its deployment calls. It changes nothing and
 reads no secret:
@@ -132,7 +134,7 @@ unset PROJECT_PARENT BILLING_ACCOUNT
 
 `blossm project setup` takes the same flags with `--project`, and plans
 unless given `--apply --adopt <project>`: see
-[Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#setting-up-a-projects-apis-registry-identities-and-buckets).
+[Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#setting-up-a-projects-apis-registry-identities-and-buckets).
 It has not been run against this project. The checks that have been run
 here, and what each ended with, are under
 [Project checks run here](#project-checks-run-here).
@@ -176,11 +178,11 @@ been run against a real Redis.
 
 Redis is optional, off here, and costs money for as long as it exists.
 How to turn it on and off is the Toolbox README's section
-["The cache, and the network services reach it over"](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#the-cache-and-the-network-services-reach-it-over),
-at the source `0.0.2010` was released from. A second optional switch,
+["The cache, and the network services reach it over"](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#the-cache-and-the-network-services-reach-it-over),
+in the documentation the links above use. A second optional switch,
 `fixedEgress`, a fixed outbound address, shares that one configuration
 block and is also off here: see the Toolbox README's section
-["Fixed outbound"](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#fixed-outbound).
+["Fixed outbound"](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#fixed-outbound).
 
 How each client package was resolved at the `0.0.2008` pin is under
 [Builds resolved at the 0.0.2008 pin](#builds-resolved-at-the-002008-pin).
@@ -387,8 +389,8 @@ call this network with. This section is the one home of that sequence.
 The satellite's side of attaching, its build identity's read of this
 network's image repository and its check's `core node key` row, is the
 Toolbox's: see
-[A network built around another's core](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#a-network-built-around-anothers-core)
-and [The key the core gives](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#the-key-the-core-gives).
+[A network built around another's core](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#a-network-built-around-anothers-core)
+and [The key the core gives](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#the-key-the-core-gives).
 
 `tools/register_node.mjs` does this network's side in one run. It calls
 the deployed network, so it is for the owner to run and nobody else, an
@@ -628,7 +630,7 @@ signature: the `producer` key of each store, and `jwt/access`,
 How a procedure declares a key, what its deployment grants for each use,
 and how signers and verifiers follow a rotation or a disabled version are
 the Toolbox's: see
-[Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
+[Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
 A deployment grants the keys a procedure declares and never takes one
 away, and never takes an invoker or queue grant away either. Here a grant
 a procedure no longer uses is removed by hand, with a temporary
@@ -658,7 +660,7 @@ gcloud kms keys versions list --key=access --keyring=jwt --location=global \
 `jwt/access`, `jwt/challenge` and `jwt/updates`, in `global`, sign and
 verify tokens. `blossm project setup` makes the ring and each signing key
 that is missing: see
-[A zone and the keys procedures sign with](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#a-zone-and-the-keys-procedures-sign-with).
+[A zone and the keys procedures sign with](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md#a-zone-and-the-keys-procedures-sign-with).
 It has not been run against this project. The deployment of each
 procedure that declares one grants its own access. How the three were
 first made by hand is under [Token keys made by hand](#token-keys-made-by-hand).

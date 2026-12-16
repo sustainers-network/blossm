@@ -3,7 +3,7 @@
 The Blossm core-layer services: sessions, accounts, principals, roles, scenes and
 the domains built on them. They are built with the Toolbox library, which supplies
 the procedure runtime and the `blossm` CLI. See the
-[Toolbox documentation](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md), at the source of the pinned CLI, for how
+[Toolbox documentation](https://github.com/blossm-network/toolbox/blob/9bfc95afaa845b413ec1eb5b1bc4dd0d8506aa41/README.md), in the documentation of the pinned CLI, for how
 procedures are written, tested and connected to a core layer.
 
 They are working towards providing projects built on top access to progressive
