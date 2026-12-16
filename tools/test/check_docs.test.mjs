@@ -8,14 +8,23 @@ const fixture = fileURLToPath(new URL("fixtures/docs", import.meta.url));
 test("reports each broken link, anchor, excerpt marker and pin in the fixture", () => {
   const { findings, notes } = check(fixture);
   assert.deepEqual(findings.map((f) => f.key).sort(), [
-    "excerpt-end one.block docs/guide.md",
+    "excerpt-end one-block docs/guide.md",
     "excerpt-id Bad_Id docs/guide.md",
     // A marker with text before it, and two on one line.
     "excerpt-line Text then <!-- owner-excerpt:start embedded --> docs/guide.md",
     "excerpt-line <!-- owner-excerpt:start a --><!-- owner-excerpt:end a --> docs/guide.md",
+    // A marker in fenced code, and comments shaped like markers that are not.
+    "excerpt-fenced fenced docs/guide.md",
+    "excerpt-line <!-- owner-excerpt core-legacy --> docs/guide.md",
+    "excerpt-line <!-- owner-excerpt:begin wrong-side --> docs/guide.md",
+    // A list item over a rule is no Setext heading.
+    "missing-anchor #a-list-item-not-a-title docs/guide.md",
+    // Reference definitions are checked like inline links.
+    "missing-file missing-by-reference.md docs/guide.md",
+    "missing-anchor #nowhere-by-reference docs/guide.md",
     "excerpt-nested inner docs/guide.md",
     "excerpt-open left-open docs/guide.md",
-    "excerpt-twice one.block docs/guide.md",
+    "excerpt-twice one-block docs/guide.md",
     "missing-anchor #nowhere docs/guide.md",
     "missing-anchor docs/guide.md#not-a-heading README.md",
     "missing-file docs/gone.md README.md",
@@ -23,7 +32,7 @@ test("reports each broken link, anchor, excerpt marker and pin in the fixture", 
     "pin-unstated docs/DEVELOPMENT_SETUP.md",
   ].sort());
   // Code, fenced or inline, and other sites are not read as links.
-  assert.deepEqual(notes, ["8 relative links and 2 owner-excerpt blocks in 2 Markdown files"]);
+  assert.deepEqual(notes, ["14 relative links and 2 owner-excerpt blocks in 2 Markdown files"]);
 });
 
 test("anchors are GitHub's slugs", () => {

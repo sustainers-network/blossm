@@ -273,7 +273,7 @@ nothing (`views/RISKS.md`). The owner does this, in this order:
 1. Mend what failed, and deploy the projection if its code changed. Let
    the new revision take everything before going on.
 2. Replay it, as the owner and from the projection's directory:
-   `cd views/stores/<name>/projection && blossm replay -e development`.
+   `cd views/stores/<name>/projection && npx --no-install blossm replay -e development`.
    The tool never starts a replay.
 3. Wait for the replay to be worked off, then run
    `yarn -s dead-letters replayed <the subscription>`.
@@ -409,7 +409,7 @@ markers paired.
 
 ### Before the run
 
-<!-- owner-excerpt:start core-registration.prerequisites -->
+<!-- owner-excerpt:start core-registration-prerequisites -->
 - The satellite's domain, in lower case. It is neither this network's
   domain nor under it.
 - An email address the owner can read. A code is mailed to it and typed at
@@ -427,14 +427,14 @@ markers paired.
 - Leave to publish one TXT record in the satellite's domain.
 - A terminal. The code and the wait for DNS are read from it, and a run
   with no terminal is refused.
-<!-- owner-excerpt:end core-registration.prerequisites -->
+<!-- owner-excerpt:end core-registration-prerequisites -->
 
 ### The command
 
 `<CORE_NETWORK>` is `development.blossm.network`, the one network
 `tools/register_node.mjs` may be pointed at: it refuses any other.
 
-<!-- owner-excerpt:start core-registration.command -->
+<!-- owner-excerpt:start core-registration-command -->
 Run from the root of this repository:
 
 ```bash
@@ -470,11 +470,11 @@ yarn -s register-node \
 else. A flag that is not one of these, is given twice or has no value, a
 flag left out, and a value not in its form are refused with exit 2 before
 anything is sent. So is an `--out` that will not do.
-<!-- owner-excerpt:end core-registration.command -->
+<!-- owner-excerpt:end core-registration-command -->
 
 ### The sequence
 
-<!-- owner-excerpt:start core-registration.sequence -->
+<!-- owner-excerpt:start core-registration-sequence -->
 Each step is a request to this network's gateways, in this order:
 
 1. **Owner authentication.** `session.start`, then `session.save` with the
@@ -522,22 +522,22 @@ prints the secret, the Basic value, a token, a cookie, the code, the
 address or the idempotency value, and a request that fails is named by its
 status and its error's name alone. It refuses a redirect, and gives a
 request 90 seconds.
-<!-- owner-excerpt:end core-registration.sequence -->
+<!-- owner-excerpt:end core-registration-sequence -->
 
 ### Exit codes
 
-<!-- owner-excerpt:start core-registration.exit-codes -->
+<!-- owner-excerpt:start core-registration-exit-codes -->
 | Code | Meaning |
 | --- | --- |
 | 0 | Done: the key opens a connection for the satellite's network. With `--prove`, the kept key does |
 | 1 | A request failed, or the run stopped part way. The line it ends with says where, and "Recovery" says what to run |
 | 2 | Refused before anything was sent: a flag, or an `--out` that will not do |
 | 3 | Waiting: the DNS record is not served yet, and `--no-wait` was given |
-<!-- owner-excerpt:end core-registration.exit-codes -->
+<!-- owner-excerpt:end core-registration-exit-codes -->
 
 ### Handing the key to the satellite
 
-<!-- owner-excerpt:start core-registration.handoff -->
+<!-- owner-excerpt:start core-registration-handoff -->
 The key's root goes in the satellite's configuration and its secret in the
 satellite's secrets, never the other way round. In the satellite's
 workspace, from its root:
@@ -559,11 +559,11 @@ workspace, from its root:
    row is `EXTERNAL` once `config.yaml` names both the root and the
    `secretName`, and is never `READY`: the check reads neither the
    registration nor the secret.
-<!-- owner-excerpt:end core-registration.handoff -->
+<!-- owner-excerpt:end core-registration-handoff -->
 
 ### Revocation
 
-<!-- owner-excerpt:start core-registration.revocation -->
+<!-- owner-excerpt:start core-registration-revocation -->
 A key is revoked with `key.revoke`, the `revoke` route of
 `services/system/domains/key/command_gateway`, with the key's root. It is
 sent from a session in the node's scene by an admin of the scene's group,
@@ -583,11 +583,11 @@ To replace a key, make another with `--scene <the scene's root>`, which
 registers nothing, hand it to the satellite as above, and only then revoke
 the old one: its visitors' sessions are cut off once it is revoked, and
 start again through the new key's connection.
-<!-- owner-excerpt:end core-registration.revocation -->
+<!-- owner-excerpt:end core-registration-revocation -->
 
 ### Recovery
 
-<!-- owner-excerpt:start core-registration.recovery -->
+<!-- owner-excerpt:start core-registration-recovery -->
 | Where it stopped | What is there | What to run |
 | --- | --- | --- |
 | Before "Registered the node" was printed | Nothing, or a node nobody knows the root of, which does nothing | The same command again |
@@ -617,7 +617,7 @@ the key twice, so that a second key is always the owner's decision. Such a
 key opens nothing, and stays until it is revoked by its root, which is
 only known if the answer arrived. See `services/system/RISKS.md`, "Key and
 connection".
-<!-- owner-excerpt:end core-registration.recovery -->
+<!-- owner-excerpt:end core-registration-recovery -->
 
 ## Signing keys
 
@@ -708,10 +708,19 @@ address. The operator makes the secret once for each environment, before
 any command gateway is built: a gateway reads it before it listens and will
 not start without it.
 
+From the repository's root. The secret is made in a file only the
+operator can read, `mktemp` makes it so, and never appears in a command's
+arguments or the process list. `tr -d '\n'` keeps the newline out of the
+secret. The file is removed once the secret is stored:
+
 ```bash
 gcloud auth application-default login --account="$OPERATOR"
+SECRET_FILE="$(mktemp)"
+openssl rand -hex 32 | tr -d '\n' > "$SECRET_FILE"
 env -u GOOGLE_APPLICATION_CREDENTIALS \
-  blossm secret create caller-hmac-key -m "$(openssl rand -hex 32)" -e development
+  npx --no-install blossm secret create caller-hmac-key -f "$SECRET_FILE" -e development
+rm -f "$SECRET_FILE"
+unset SECRET_FILE
 ```
 
 `blossm secret create` signs in with application default credentials, which

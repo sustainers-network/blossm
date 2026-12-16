@@ -1,9 +1,11 @@
 // Fails when this repository's Markdown points at something that is not
 // there, or says a CLI version the manifest does not pin:
-//   - a relative link whose file or directory does not exist;
-//   - a link's `#anchor` that is no heading (GitHub's slug) or `id` of the
-//     file it points at;
-//   - an owner-excerpt marker that is not a line of its own, exactly
+//   - a relative link, inline or a reference definition, whose file or
+//     directory does not exist;
+//   - a link's `#anchor` that is no heading, ATX or Setext (GitHub's slug),
+//     or `id` of the file it points at;
+//   - an owner-excerpt marker inside fenced code, or a marker-shaped
+//     comment that is not a line of its own, exactly
 //       <!-- owner-excerpt:start <id> -->
 //       <!-- owner-excerpt:end <id> -->
 //     and a block that is not closed, is nested, or has an id used before.
@@ -35,20 +37,26 @@ const markdownFiles = (root, dir = "") => {
   return found.sort();
 };
 
-// The lines outside fenced code, each with its line number. Inline code is
-// blanked, so that a link or heading written as code is not read as one.
-const prose = (text) => {
-  const lines = [];
+// Every line with its number and whether it is fenced code, a fence line
+// counting as code.
+const lined = (text) => {
   let fence;
-  text.split("\n").forEach((line, i) => {
+  return text.split("\n").map((line, i) => {
     const opener = line.match(/^\s*(```+|~~~+)/);
-    if (fence) {
+    const inside = fence !== undefined;
+    if (inside) {
       if (opener && opener[1][0] === fence[0] && opener[1].length >= fence.length) fence = undefined;
     } else if (opener) fence = opener[1];
-    else lines.push({ line: i + 1, text: line.replace(/`[^`]*`/g, (code) => code.replace(/[[\]()#]/g, " ")) });
+    return { line: i + 1, raw: line, code: inside || Boolean(opener) };
   });
-  return lines;
 };
+
+// The lines outside fenced code. Inline code is blanked, so that a link or
+// heading written as code is not read as one.
+const prose = (text) =>
+  lined(text)
+    .filter(({ code }) => !code)
+    .map(({ line, raw }) => ({ line, text: raw.replace(/`[^`]*`/g, (code) => code.replace(/[[\]()#<]/g, " ")) }));
 
 // GitHub's anchor for a heading: its text without markup, lower case, with
 // everything but letters, digits, `_`, `-` and spaces dropped and each space
@@ -63,26 +71,36 @@ export const slug = (heading) =>
     .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
     .replace(/ /g, "-");
 
+const ATX = /^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
+const SETEXT = /^ {0,3}(=+|-+)\s*$/;
+// A line a Setext underline cannot make a heading of.
+const NOT_TITLE = /^\s*($|[#>|<]|[-*+]\s|\d+[.)]\s)/;
+
 export const anchors = (text) => {
   const seen = new Map();
   const found = new Set();
-  const raw = text.split("\n");
-  for (const { line } of prose(text)) {
-    const heading = raw[line - 1].match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
-    if (heading) {
-      const base = slug(heading[1]);
+  const lines = lined(text);
+  for (const [i, { raw, code }] of lines.entries()) {
+    if (code) continue;
+    const before = lines[i - 1];
+    const heading =
+      raw.match(ATX)?.[1] ??
+      (SETEXT.test(raw) && before && !before.code && !NOT_TITLE.test(before.raw) ? before.raw.trim() : undefined);
+    if (heading !== undefined) {
+      const base = slug(heading);
       const n = seen.get(base) ?? 0;
       seen.set(base, n + 1);
       found.add(n ? `${base}-${n}` : base);
     }
-    for (const [, id] of raw[line - 1].matchAll(/<a\s+(?:id|name)="([^"]+)"/g)) found.add(id);
+    for (const [, id] of raw.matchAll(/<a\s+(?:id|name)="([^"]+)"/g)) found.add(id);
   }
   return found;
 };
 
-const MARKER = /owner-excerpt:(start|end)/;
+// Anything shaped like a marker, and the one form a marker may take.
+const MARKER = /<!--\s*owner-excerpt/;
 const LINE = /^<!-- owner-excerpt:(start|end) (\S+) -->$/;
-const ID = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
+const ID = /^[a-z0-9-]+$/;
 
 // The files that must say which CLI version is pinned.
 export const PIN_STATED = ["README.md", "docs/DEVELOPMENT_SETUP.md"];
@@ -131,7 +149,12 @@ export const check = (root) => {
     let open;
     for (const { line, text: content } of prose(text)) {
       const where = `${file}:${line}`;
-      for (const [, target] of content.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) {
+      const definition = content.match(/^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?/);
+      const targets = [
+        ...[...content.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)].map((m) => m[1]),
+        ...(definition ? [definition[1]] : []),
+      ];
+      for (const target of targets) {
         if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
         links++;
         const [rawPath, anchor] = target.split("#");
@@ -145,31 +168,36 @@ export const check = (root) => {
         if (anchor !== undefined && (!linked.endsWith(".md") || !anchorsOf(linked).has(decodeURIComponent(anchor))))
           fail(`missing-anchor ${target}`, file, `${where} links to ${target}, but ${linked} has no such heading`);
       }
+    }
 
-      const marker = MARKER.test(content) && content.match(LINE);
-      if (MARKER.test(content) && (!marker || content.match(/owner-excerpt:/g).length > 1)) {
-        fail(`excerpt-line ${content.trim()}`, file, `${where} has an owner-excerpt marker that is not a line of its own`);
+    // Markers are read on every line, fenced or not: one in a fence, or
+    // any marker-shaped comment that is not exactly a marker, fails.
+    for (const { line, raw, code } of lined(text)) {
+      const where = `${file}:${line}`;
+      const marker = raw.match(LINE);
+      if (!marker) {
+        if (!code && MARKER.test(raw.replace(/`[^`]*`/g, "")))
+          fail(`excerpt-line ${raw.trim()}`, file, `${where} has an owner-excerpt marker that is not exactly a line of its own`);
         continue;
       }
-      const start = marker?.[1] === "start" && marker.slice(1);
-      const end = marker?.[1] === "end" && marker.slice(1);
-      if (start) {
-        const id = start[1];
+      const [, side, id] = marker;
+      if (code) {
+        fail(`excerpt-fenced ${id}`, file, `${where} has owner-excerpt ${id} inside fenced code`);
+        continue;
+      }
+      if (side === "start") {
         if (open) fail(`excerpt-nested ${id}`, file, `${where} opens owner-excerpt ${id} inside ${open.id}`);
-        else if (!ID.test(id)) fail(`excerpt-id ${id}`, file, `${where} owner-excerpt id ${id} is not lower-case words joined by . or -`);
+        else if (!ID.test(id)) fail(`excerpt-id ${id}`, file, `${where} owner-excerpt id ${id} is not lower-case letters, digits and dashes`);
         else if (ids.has(id)) fail(`excerpt-twice ${id}`, file, `${where} owner-excerpt ${id} is already used at ${ids.get(id)}`);
         else {
           ids.set(id, where);
           open = { id, where };
         }
-      }
-      if (end) {
-        if (!open || open.id !== end[1])
-          fail(`excerpt-end ${end[1]}`, file, `${where} closes owner-excerpt ${end[1]}, which is not the one open`);
-        else {
-          blocks++;
-          open = undefined;
-        }
+      } else if (!open || open.id !== id)
+        fail(`excerpt-end ${id}`, file, `${where} closes owner-excerpt ${id}, which is not the one open`);
+      else {
+        blocks++;
+        open = undefined;
       }
     }
     if (open) fail(`excerpt-open ${open.id}`, file, `${open.where} opens owner-excerpt ${open.id} and never closes it`);

@@ -15,12 +15,12 @@
 [not a link](missing.md)
 ```
 
-<!-- owner-excerpt:start one.block -->
+<!-- owner-excerpt:start one-block -->
 Quoted.
-<!-- owner-excerpt:end one.block -->
+<!-- owner-excerpt:end one-block -->
 
-<!-- owner-excerpt:start one.block -->
-<!-- owner-excerpt:end one.block -->
+<!-- owner-excerpt:start one-block -->
+<!-- owner-excerpt:end one-block -->
 
 <!-- owner-excerpt:start outer -->
 <!-- owner-excerpt:start inner -->
@@ -33,3 +33,26 @@ Quoted.
 Text then <!-- owner-excerpt:start embedded -->
 
 <!-- owner-excerpt:start a --><!-- owner-excerpt:end a -->
+
+```text
+<!-- owner-excerpt:start fenced -->
+```
+
+<!-- owner-excerpt core-legacy -->
+
+<!-- owner-excerpt:begin wrong-side -->
+
+Underlined title
+================
+
+Another underlined
+------------------
+
+- a list item, not a title
+---
+
+[Setext](#underlined-title), [second Setext](#another-underlined) and [not one](#a-list-item-not-a-title).
+
+[good]: #underlined-title
+[bad]: missing-by-reference.md
+[bad anchor]: #nowhere-by-reference
