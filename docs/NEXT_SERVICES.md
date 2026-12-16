@@ -109,7 +109,7 @@ Store each secret from a file, so that the value stays out of the command
 line and the shell's history:
 
 ```bash
-yarn blossm secret create <name> -f <a file holding the value> -e development
+"$(yarn --silent bin blossm)" secret create <name> -f <a file holding the value> -e development
 ```
 
 Each service that reads a secret needs two things:
