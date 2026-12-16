@@ -144,7 +144,7 @@ away.
 
 The rows, what each calls a conflict, each role given and the roles the
 operator holds while setup runs have one home: `standing` in
-`@blossm/gcp-project-contract` `0.0.10`, read from
+`@blossm/gcp-project-contract`, read from
 `node_modules/@blossm/gcp-project-contract/README.md` after the install.
 They are not repeated here.
 
@@ -428,7 +428,8 @@ bind their database password with `--update-secrets` instead of
 `--set-secrets`, and `services/system/domains/updates/commands/push`,
 the one procedure with a network of its own, gains
 `--clear-network-tags`. This compares the flags the builds emit, not the
-services running now. At its next deploy with `0.0.2009` or later:
+services running now. At its next deploy with `0.0.2009` or
+`0.0.2010`, which generate the same builds:
 
 - each of the 19 stores updates its database password binding and keeps
   any other secret bound to it, but a binding an earlier deploy removed
@@ -597,9 +598,10 @@ been run against a real Redis.
 Redis is optional, off here, and costs money for as long as it exists.
 How to turn it on and off is the Toolbox README's section
 ["The cache, and the network services reach it over"](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#the-cache-and-the-network-services-reach-it-over),
-at the source `0.0.2010` was released from. The same block holds a second
-optional switch, `fixedEgress`, a fixed outbound address, also off here and
-owned by the same section.
+at the source `0.0.2010` was released from. A second optional switch,
+`fixedEgress`, a fixed outbound address, shares that one configuration
+block and is also off here: see the Toolbox README's section
+["Fixed outbound"](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#fixed-outbound).
 
 Which version of the cache client and the packages around it a procedure
 runs is decided when it is built, not by the CLI pin. A generated `package.json` asks for
