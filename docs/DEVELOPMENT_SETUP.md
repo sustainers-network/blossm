@@ -110,7 +110,7 @@ procedure and every procedure its deployment calls. It changes nothing and
 reads no secret:
 
 ```bash
-npx --no-install blossm project check -e development \
+yarn blossm project check -e development \
   --for services/core/domains/session/event_store \
   --account "<OPERATOR_ACCOUNT>"
 ```
@@ -123,7 +123,7 @@ nothing:
 ```bash
 IFS= read -rs PROJECT_PARENT
 IFS= read -rs BILLING_ACCOUNT
-npx --no-install blossm project check -e development \
+yarn blossm project check -e development \
   --for services/core/domains/session/event_store \
   --account "<OPERATOR_ACCOUNT>" \
   --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
@@ -273,7 +273,7 @@ nothing (`views/RISKS.md`). The owner does this, in this order:
 1. Mend what failed, and deploy the projection if its code changed. Let
    the new revision take everything before going on.
 2. Replay it, as the owner and from the projection's directory:
-   `cd views/stores/<name>/projection && npx --no-install blossm replay -e development`.
+   `cd views/stores/<name>/projection && yarn blossm replay -e development`.
    The tool never starts a replay.
 3. Wait for the replay to be worked off, then run
    `yarn -s dead-letters replayed <the subscription>`.
@@ -549,7 +549,7 @@ workspace, from its root:
 2. Store the secret from the file, under that `secretName`:
 
    ```bash
-   npx --no-install blossm secret create <the secretName> -f <the file> -e <env>
+   yarn blossm secret create <the secretName> -f <the file> -e <env>
    ```
 
    Use the file. Without `-f` or `-m` the command asks for the secret at a
@@ -718,7 +718,7 @@ gcloud auth application-default login --account="$OPERATOR"
 SECRET_FILE="$(mktemp)"
 openssl rand -hex 32 | tr -d '\n' > "$SECRET_FILE"
 env -u GOOGLE_APPLICATION_CREDENTIALS \
-  npx --no-install blossm secret create caller-hmac-key -f "$SECRET_FILE" -e development
+  yarn blossm secret create caller-hmac-key -f "$SECRET_FILE" -e development
 rm -f "$SECRET_FILE"
 unset SECRET_FILE
 ```
@@ -1380,13 +1380,13 @@ steps 6 to 8.
 The CLI calls `gcloud builds submit` with the project but no account, so the
 active gcloud account is used. Setting it for the one command keeps the account
 explicit without changing the gcloud configuration.
-`npx --no-install` runs the CLI installed in this repository from the procedure
-directory and never downloads another one.
+`yarn blossm` runs the CLI installed in this repository, found from the
+procedure directory too, and fails rather than run any other one.
 
 ```bash
 cd services/core/domains/session/event_store
 
-CLOUDSDK_CORE_ACCOUNT="$OPERATOR" npx --no-install blossm deploy --dry-run -e development
+CLOUDSDK_CORE_ACCOUNT="$OPERATOR" yarn blossm deploy --dry-run -e development
 ```
 
 A dry run is not local. It submits a real Cloud Build that installs
@@ -1523,7 +1523,7 @@ from step 2, the keys from step 6 and the bindings from steps 7 and 8.
 ```bash
 cd services/core/domains/session/event_store
 
-CLOUDSDK_CORE_ACCOUNT="$OPERATOR" npx --no-install blossm deploy -e development
+CLOUDSDK_CORE_ACCOUNT="$OPERATOR" yarn blossm deploy -e development
 ```
 
 ##### 10. After the first deployment
