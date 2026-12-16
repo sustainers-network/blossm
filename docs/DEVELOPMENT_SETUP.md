@@ -1,29 +1,781 @@
-# Development setup: core/session PostgreSQL event store
+# Development setup
 
-Status on 2026-11-23: **deployed.** The session event store is live, stores
-events from the session start path and creates blocks, see
-[SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md#deployment-results).
-Status lines in the tables below describe the state before the first deploy.
-This guide lists what the first Blossm service needs in
-project `blossm-network-development`, and the exact commands for the operator to
-run.
+This page holds what is this network's own: the choices its configuration
+makes, the operator tools it adds, how another network's node is
+registered with it, and the dated records of how its `development`
+environment was set up. How a Blossm project is set up in general belongs
+to the Toolbox, and is linked here rather than repeated.
 
 **The operator runs every command here.** That includes `blossm deploy` and
 `blossm deploy --dry-run`, which call `gcloud builds submit` themselves. Agents
 prepare commands and read the returned output. They do not run gcloud, directly
 or through the CLI.
 
-Scope is one service: `services/core/domains/session/event_store`, built by the
-Toolbox library's event-store generator with the PostgreSQL adapter. Its schema
-and handlers are unchanged. Everything else is listed under
-[Not covered](#not-covered).
+## Where things are
 
-## Confirmed and outstanding
+### Toolbox-owned: the current setup method
+
+Each link is to the Toolbox at `5ba1fec9a`, the source that
+`@blossm/cli` `0.0.2011`, the version `package.json` pins, was released
+from. Where this page and those sections disagree about what the CLI does,
+they win and this page needs correcting. When the pin moves, these links
+move to the new release's source.
+
+| What | Toolbox section |
+| --- | --- |
+| Initializing a core or a satellite, and what `config.yaml` and each `blossm.yaml` hold | [Setup CLI](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#setup-cli) |
+| Checking a project before a procedure's first deployment: its rows, statuses and exit codes | [Setup deployment infrastructure](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#setup-deployment-infrastructure) |
+| Making the APIs, registry, identities, buckets and their roles | [Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#setting-up-a-projects-apis-registry-identities-and-buckets) |
+| A store's instance, database and password secret | [A store kept in PostgreSQL](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#a-store-kept-in-postgresql) |
+| The DNS zone and the keys procedures sign with | [A zone and the keys procedures sign with](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#a-zone-and-the-keys-procedures-sign-with) |
+| A satellite's side of attaching to a core, and the key the core gives | [A network built around another's core](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#a-network-built-around-anothers-core), [The key the core gives](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#the-key-the-core-gives) |
+| An optional shared cache | [The cache, and the network services reach it over](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#the-cache-and-the-network-services-reach-it-over) |
+| An optional fixed outbound address | [Fixed outbound](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#fixed-outbound) |
+| What each deployment grants, by procedure kind | [Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment) |
+
+### Dia-owned and current
+
+- [This network's choices](#this-networks-choices): what `config.yaml`
+  here chooses, and the resources no procedure may repurpose.
+- [Checking the project](#checking-the-project): the check as this
+  repository runs it.
+- [Toolbox release](#toolbox-release): the pinned CLI and how to install
+  it.
+- [Database role](#database-role).
+- [Dead letters](#dead-letters): `yarn dead-letters`.
+- [Registering another network's node](#registering-another-networks-node):
+  `yarn register-node` and the whole core registration sequence.
+- [Signing keys](#signing-keys).
+- What each procedure needs from the environment:
+  [NEXT_SERVICES.md](NEXT_SERVICES.md). Real-time updates:
+  [UPDATES.md](UPDATES.md). What each service leaves open: its `RISKS.md`,
+  listed in the [README](../README.md#status).
+
+### Dated records
+
+[Historical records](#historical-records) keeps the dated record of how
+`development` was set up, by hand before `blossm project setup` existed,
+and of each check run and each pin. It is evidence of what was done and
+seen then. It is not the current setup method, and its commands are not
+a procedure to run again. [SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md)
+is the same kind of record for the first four services.
+
+## This network's choices
+
+Read from this repository's files, with no read of the project:
+
+- **One environment.** `config.yaml` has a project for `development`
+  alone. There is no staging or production profile, and deploying to one
+  fails.
+- **Its own core.** `config.yaml` has no `core`, so the check reports none
+  of a satellite's rows and reads nothing of another project, and setup
+  refuses `--core-project`. Other networks attach to this one: see
+  [Registering another network's node](#registering-another-networks-node).
+- **No `projectSetup` block.** Neither the check nor setup needs one.
+  `config.yaml` chooses no instance profile, so an instance's profile is
+  compared with nothing. This repository is public: what the project is
+  under and the account that pays for it are written nowhere in it, and
+  are given to the check and setup from shell variables only, as under
+  [Checking the project](#checking-the-project).
+- **Names setup makes.** `registries`, `buildServiceAccounts`,
+  `secretsBuckets` and `rolesBuckets` for `development` name what
+  `blossm project setup` makes, so setup does not refuse them.
+- **Zone and signing keys.** `vendors.cloud.gcp.dnsZone` is
+  `blossm-development`. The keys procedures here sign or verify with are
+  `access`, `challenge` and `updates`, in the ring `jwt` in `global`: see
+  [Signing keys](#signing-keys).
+- **Events and views in PostgreSQL.** `defaults.eventStore` and
+  `defaults.viewStore` are `postgres`, with events in database `blossm` as
+  `blossm_runtime` and views in `blossm_views` as `blossm_views_runtime`,
+  each with its own password secret pinned to version `"1"`. Each login is
+  made in SQL by a person, so the check's row for it stays `EXTERNAL`: see
+  [Database role](#database-role).
+- **Cache and fixed outbound off.** See [The cache](#the-cache).
+
+Resources that no procedure here uses, and that must not be
+repurposed for it:
+
+- Secret `blossm-database` holds a JSON connection document from the earlier Go
+  work. It is not a raw PostgreSQL password and cannot be bound as `PG_PASSWORD`.
+- Regional key `us-east1/blossm/network-jwt` and secret `network-jwt-public-key`
+  are a different contract from the global per-store blockchain keys in
+  [step 6](#6-per-store-blockchain-keys) of the first service's setup.
+
+## Checking the project
+
+What the check reads, its statuses and its exit codes are the Toolbox's:
+see [Setup deployment infrastructure](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#setup-deployment-infrastructure).
+For this repository the operator runs it from the repository's root, for a
+procedure and every procedure its deployment calls. It changes nothing and
+reads no secret:
+
+```bash
+"$(yarn --silent bin blossm)" project check -e development \
+  --for services/core/domains/session/event_store \
+  --account "<OPERATOR_ACCOUNT>"
+```
+
+To have the project's parent and billing account compared as well, give
+them from shell variables, so that neither is typed into the command or
+kept in the shell's history. Each `read` waits for one value and shows
+nothing:
+
+```bash
+IFS= read -rs PROJECT_PARENT
+IFS= read -rs BILLING_ACCOUNT
+"$(yarn --silent bin blossm)" project check -e development \
+  --for services/core/domains/session/event_store \
+  --account "<OPERATOR_ACCOUNT>" \
+  --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
+unset PROJECT_PARENT BILLING_ACCOUNT
+```
+
+`blossm project setup` takes the same flags with `--project`, and plans
+unless given `--apply --adopt <project>`: see
+[Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#setting-up-a-projects-apis-registry-identities-and-buckets).
+It has not been run against this project. The checks that have been run
+here, and what each ended with, are under
+[Project checks run here](#project-checks-run-here).
+
+## Toolbox release
+
+`package.json` pins `@blossm/cli` to exactly `0.0.2011`, released from
+Toolbox source `5ba1fec9affd6237de69e324015856d45d319218`. Each earlier
+pin, and what changed for this repository with it, is under
+[Release history](#release-history).
+
+Install from the npm registry with Node 24.22.1, which the released CLI packages
+require and `package.json` `engines.node` enforces, and Yarn Classic 1.22.22:
+
+```bash
+node --version    # expect v24.22.1
+yarn --version    # expect 1.22.22
+COREPACK_ENABLE_AUTO_PIN=0 yarn install --frozen-lockfile
+yarn list --pattern @blossm/cli    # expect the version package.json pins
+```
+
+Start from a checkout with no `node_modules`. The tracked `yarn.lock` is the
+install authority, and `--frozen-lockfile` fails instead of rewriting it.
+`COREPACK_ENABLE_AUTO_PIN=0` stops a Corepack-provided Yarn from adding a
+`packageManager` field to `package.json`. It has no effect otherwise.
+
+Linking a local CLI checkout is not a substitute. The generated service declares
+`@blossm/postgres-event-store` as a registry dependency, and both the Cloud Build
+install step and the image build fetch it from npm.
+
+### The cache
+
+Commands, facts, projections and the three kinds of gateway keep a
+connection token or a principal's permissions in a cache, through
+`@blossm/redis`. `config.yaml` has no
+`vendors.cloud.gcp.projectSetup.<env>.serviceNetworking` block, so each
+instance keeps its own cache in its own memory. No file of the 96 builds
+generated with `0.0.2010` on 2026-12-15 names a `REDIS_` variable, the
+`blossm-services` network or the `blossm-redis` tag. Nothing here has
+been run against a real Redis.
+
+Redis is optional, off here, and costs money for as long as it exists.
+How to turn it on and off is the Toolbox README's section
+["The cache, and the network services reach it over"](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#the-cache-and-the-network-services-reach-it-over),
+in the documentation the links above use. A second optional switch,
+`fixedEgress`, a fixed outbound address, shares that one configuration
+block and is also off here: see the Toolbox README's section
+["Fixed outbound"](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#fixed-outbound).
+
+How each client package was resolved at the `0.0.2008` pin is under
+[Builds resolved at the 0.0.2008 pin](#builds-resolved-at-the-002008-pin).
+
+## Database role
+
+The operator created role `blossm_runtime` in SQL, not with `gcloud sql users
+create`. That matters: a role created through gcloud or the console joins
+`cloudsqlsuperuser`, and this one has no memberships.
+
+Evidence from the 2026-11-19 screenshots, with the operator logged in as
+`blossm_runtime`:
+
+- Every role attribute other than `LOGIN` reads false, and the role is a member
+  of nothing.
+- `CREATE SCHEMA`, `CREATE TABLE`, `INSERT` and `SELECT` succeeded inside a
+  transaction that was then rolled back, so the check left nothing behind.
+
+Those are the operations the service needs. At startup it runs
+`CREATE SCHEMA IF NOT EXISTS core_session` and creates five tables there.
+
+Keep the role as it is. Do not recreate or replace it, do not reset it through
+gcloud or the console, and do not grant it `cloudsqlsuperuser` or any other
+broad membership. Nothing on this page alters `blossm_runtime`.
+
+## Dead letters
+
+Which procedures are pushed notices, and so can leave dead letters, is
+`subscriptions` in `tools/deploy_all.mjs`: every projection, and each
+command that runs on events.
+
+A notice that a command or a projection could not finish in about 20 tries
+is moved to the
+project's `event-dead-letters` subscription. It is kept there for 31 days
+and then dropped. A projection's subscription has that policy from its
+first deploy with `@blossm/cli` `0.0.1998`: one made by an earlier CLI
+goes on sending a failing notice for as long as Pub/Sub keeps it, until
+its projection is deployed again. Nothing alerts anyone that one has arrived, so the owner
+looks: **after every deploy, and once a day**, until an alert does it.
+
+```bash
+# Is anything there? Exits 0 when nothing was given, 1 when something was.
+yarn -s dead-letters check
+
+# What is there: one line per notice, with its event's hash, its topic and
+# the subscription it came from.
+yarn -s dead-letters list
+
+# A command's: send one event's notice again, and take its dead letter off.
+yarn -s dead-letters redrive <an event's hash>
+
+# A projection's: after replaying it, take its dead letters off.
+yarn -s dead-letters replayed <the projection's subscription, as list prints it>
+```
+
+`tools/dead_letters.mjs` is for the owner to run and nobody else, an agent
+included: it runs `gcloud` as whoever is signed in. The project is read
+from `config.yaml`, has to be `blossm-network-development`, and no flag
+names another.
+
+- **`check`** pulls one dead letter and gives it back at once. It exits 1
+  when there was one, and 2 when it could not look.
+- **`list`** pulls up to 50, prints them and gives them all back. A notice
+  is printed as its event's hash, its topic and the subscription it came
+  from, and nothing else of it. A projection's says so, with the command
+  that closes it. A dead letter that is not one this tool can close is
+  printed as that, with why.
+
+A dead letter is closed in one of two ways, by what it came from, and in no
+other. There is no command that only takes one off.
+
+**A command's is sent again.** `redrive` pulls up to 50 and gives back
+every one that is not a command's of the event named. It publishes that
+notice again to `<action>.<domain>.<service>`, the topic it first went to,
+with the bytes it was first published with, waits for `gcloud` to say the
+publish succeeded, and only then takes the dead letter off. If the publish
+fails, the dead letter is given back and stays.
+
+Before sending one again, find why it failed in the logs of the command it
+came from, where each failure is logged with the event's hash, and mend
+that. A notice sent again with its cause still there comes back to the
+dead letters after about another 20 tries. It goes to every procedure on
+that topic, which is safe: a command that has finished the work answers
+without doing it again, and a projection writes nothing new.
+
+**A projection's is replayed.** Its notice is never published again: a
+view takes a row only with a later mark, so the same event's notice writes
+nothing (`views/RISKS.md`). The owner does this, in this order:
+
+1. Mend what failed, and deploy the projection if its code changed. Let
+   the new revision take everything before going on.
+2. Replay it, as the owner and from the projection's directory:
+   `cd views/stores/<name>/projection && "$(yarn --silent bin blossm)" replay -e development`.
+   The tool never starts a replay.
+3. Wait for the replay to be worked off, then run
+   `yarn -s dead-letters replayed <the subscription>`.
+4. Look at the view, through its gateway, for the rows the dead letters
+   were about. The tool cannot: see below.
+
+`replayed` takes the dead letters from that subscription off only when it
+has itself read all of this with `gcloud`, and otherwise gives them back
+and says which is missing:
+
+- the service's newest ready revision is the one serving everything;
+- that revision answered a `POST /replay` with a 2xx, later than the
+  moment the last of these dead letters was moved to the dead letters, in
+  the service's request log;
+- the projection's replay queue, its play queue and its view store's queue
+  have no task in them.
+
+What it does not read is the view. Nothing the owner's `gcloud` can reach
+shows a view's rows: they are in the view store's database, behind a
+gateway that answers a signed-in session of the row's groups. So a replay
+whose plays were all answered and whose writes were all taken is what
+`replayed` goes by, and step 4 is the owner's. A dead letter moved after
+the replay was answered is not closed by it: replay again.
+
+A command's dead letter is sent again only when all of this holds, and
+any dead letter is otherwise given back and left:
+
+- it names the subscription it came from, in the attribute
+  `CloudPubSubDeadLetterSourceSubscription`, and that is one of the
+  subscriptions this repository's deployments make
+  (`subscriptions` in `tools/deploy_all.mjs`);
+- its data is an event's notice, and the topic the notice names is the
+  topic that subscription is on;
+- for a command's, its data is of printable ASCII only, which is all an
+  event store publishes. It is given to `gcloud` as an argument, and other
+  bytes are not certain to arrive as they are.
+
+`list` says why one is left. There is nothing more of it to look at by
+hand that is safe to print: a raw pull shows ack ids and the notice's data.
+
+### The roles it takes
+
+The account signed in to `gcloud` needs `roles/pubsub.subscriber`, to pull
+dead letters, give them back and take one off, and for `redrive` also
+`roles/pubsub.publisher`, to publish a notice again. The operator's
+standing roles hold neither. `check` and `list` need the first only.
+`replayed` needs the first, and `roles/run.viewer`, `roles/logging.viewer`
+and `roles/cloudtasks.viewer` to read the service, its request log and the
+queues: add to the loops below the ones the account does not hold. The
+replay itself takes what `blossm replay` takes: leave to add a task to the
+projection's replay queue and to act as its runtime identity. Grant
+them for as long as the work takes, wait a minute or two, and take them
+away afterwards:
+
+```bash
+# Before: to look, and to send again.
+for ROLE in roles/pubsub.subscriber roles/pubsub.publisher; do
+  gcloud projects add-iam-policy-binding blossm-network-development \
+    --member="user:$OPERATOR" --role="$ROLE" --condition=None \
+    --account="$OPERATOR"
+done
+
+# Afterwards.
+for ROLE in roles/pubsub.subscriber roles/pubsub.publisher; do
+  gcloud projects remove-iam-policy-binding blossm-network-development \
+    --member="user:$OPERATOR" --role="$ROLE" --condition=None \
+    --account="$OPERATOR"
+done
+```
+
+These are grants on the project, as the operator's other temporary roles
+are: for that time the account can pull from any subscription and publish
+to any topic of the project. A grant on the one subscription and on each
+topic would be narrower, and setting one takes `roles/pubsub.admin`.
+
+When `gcloud` fails, the tool says which of four things it was and repeats
+nothing `gcloud` printed: permission denied, with the roles; a login
+that has expired, with `gcloud auth login` to run; `gcloud` not installed;
+or anything else, with the command to run by hand to see why. That command
+is one that prints nothing it is answered (`--format=none`), only the
+error.
+
+### What it runs
+
+These are what the tool gives `gcloud`, for the record and not for running
+by hand: the first prints ack ids and each notice's data, which the tool
+reads and never shows.
+
+```text
+gcloud pubsub subscriptions pull event-dead-letters --project=blossm-network-development --limit=<1 or 50> --format=json
+gcloud pubsub subscriptions modify-message-ack-deadline event-dead-letters --project=blossm-network-development --ack-deadline=0 --ack-ids=<ack ids>
+gcloud pubsub topics publish <action>.<domain>.<service> --project=blossm-network-development --message=<the notice>
+gcloud pubsub subscriptions ack event-dead-letters --project=blossm-network-development --ack-ids=<ack ids>
+# And for `replayed`, to read that a replay is done:
+gcloud run services describe <the projection's service> --project=blossm-network-development --region=us-east1 --format=json
+gcloud logging read --project=blossm-network-development '<requests of that service and revision: POST /replay, 2xx, after the dead letter was moved>' --freshness=31d --limit=1 --format=json
+gcloud tasks list --project=blossm-network-development --queue=<each of the three queues> --location=us-east1 --limit=1 --format=json
+```
+
+The second gives dead letters back: a deadline of 0 makes Pub/Sub hand
+them to the next pull at once. Not yet run against the cloud: the
+commands, the attribute, what a pull prints and the fields of a request's
+log entry are from Google's documentation.
+
+## Registering another network's node
+
+This network is a core. Another network, a satellite, attaches to it
+through a node: registered here for the satellite's domain, proven through
+that domain's DNS, and holding a key whose secret the satellite's services
+call this network with. This section is the one home of that sequence.
+The satellite's side of attaching, its build identity's read of this
+network's image repository and its check's `core node key` row, is the
+Toolbox's: see
+[A network built around another's core](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#a-network-built-around-anothers-core)
+and [The key the core gives](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#the-key-the-core-gives).
+
+`tools/register_node.mjs` does this network's side in one run. It calls
+the deployed network, so it is for the owner to run and nobody else, an
+agent included. No test runs it against anything real:
+`tools/test/register_node.test.mjs` answers its requests itself. Nothing
+in this repository records a satellite registered with this network, so
+attachment stays unproven until one is and a call it sends on reaches this
+network.
+
+Registering a node lets the satellite's sessions into no group. A group
+lets a network in only when one of its admins adds it, with
+[`group.add-networks`](CORE_AUTH_BEHAVIOUR.md#ccoregroupadd-networks): that
+is each group's own decision, not part of attaching.
+
+Blocks between `owner-excerpt` markers are quoted word for word by the
+workspace guide. Change them here first; `yarn check-docs` keeps the
+markers paired.
+
+### Before the run
+
+<!-- owner-excerpt:start core-registration-prerequisites -->
+- The satellite's domain, in lower case. It is neither this network's
+  domain nor under it.
+- An email address the owner can read. A code is mailed to it and typed at
+  a prompt.
+- Where the secret is to be kept: an absolute path where nothing is, a
+  link included, in a directory that is there, is owned by the owner, is
+  not writable by the owner's group or by anyone else, and is in no
+  repository, so that no directory above it holds a `.git`. A directory
+  made with `mkdir -m 700` under the owner's home, outside every checkout,
+  will do. The tool looks at that directory's owner and permissions
+  only: above it, it looks for a `.git` and nothing else. Every directory
+  above it must be one that nobody but the owner and the system can
+  change, or something could be put in the file's place.
+- A label for the key.
+- Leave to publish one TXT record in the satellite's domain.
+- A terminal. The code and the wait for DNS are read from it, and a run
+  with no terminal is refused.
+<!-- owner-excerpt:end core-registration-prerequisites -->
+
+### The command
+
+`<CORE_NETWORK>` is `development.blossm.network`, the one network
+`tools/register_node.mjs` may be pointed at: it refuses any other.
+
+<!-- owner-excerpt:start core-registration-command -->
+Run from the root of this repository:
+
+```bash
+yarn -s register-node \
+  --core-network <CORE_NETWORK> \
+  --node-network <the satellite's domain, lower case> \
+  --email <an address you can read> \
+  --out <an absolute path of a file that is not there, in a directory of yours alone> \
+  --key-name '<a label for the key>'
+```
+
+| Flag | What it takes |
+| --- | --- |
+| `--core-network` | `<CORE_NETWORK>`, every time: the one network the tool is pinned to |
+| `--node-network` | The satellite's domain, in lower case, not this network's or under it |
+| `--email` | The address the code is mailed to |
+| `--out` | Where the secret is kept, as under "Before the run" |
+| `--key-name` | A label for the key, not blank |
+| `--scene <root>` | Optional. Carry on with the node an earlier run registered, found by its scene's root as that run printed it: see "Recovery" |
+| `--no-wait` | Optional. Stop with exit 3, instead of waiting, while the DNS record is not served yet |
+
+Only the connection proof, for a key whose secret an earlier run kept:
+
+```bash
+yarn -s register-node \
+  --core-network <CORE_NETWORK> \
+  --node-network <the satellite's domain> \
+  --out <the file that run wrote> \
+  --prove <the key's root>
+```
+
+`--prove` takes `--core-network`, `--node-network` and `--out` and nothing
+else. A flag that is not one of these, is given twice or has no value, a
+flag left out, and a value not in its form are refused with exit 2 before
+anything is sent. So is an `--out` that will not do.
+<!-- owner-excerpt:end core-registration-command -->
+
+### The sequence
+
+<!-- owner-excerpt:start core-registration-sequence -->
+Each step is a request to this network's gateways, in this order:
+
+1. **Owner authentication.** `session.start`, then `session.save` with the
+   address, which mails a code. The code is typed at a prompt that does
+   not show it, and is never an argument. `challenge.answer` signs the
+   session in. The cookies are held in memory and are gone when the run
+   ends. A sign-in is never carried over: every run signs in again with a
+   new code.
+2. **Network registration.** `node.register` for the satellite's domain,
+   with one idempotency value made for the run and sent again unchanged,
+   three times at most, while there is no answer or a server failure. It
+   prints the node's root, its scene's root and the `--scene` to carry on
+   with. Then `session.change-scene` into the node's scene.
+3. **Domain proof.** `node.verify`. Until the domain's DNS names the node
+   it prints the record to publish, which is public by its nature:
+
+   ```text
+   _blossm.<the satellite's domain>  TXT  "blossm-node=<the node's root>"
+   ```
+
+   Publish it, wait for it to be served, and press Enter to have it checked
+   again, as often as it takes. With `--no-wait` the run stops there, exit
+   3. Verified now or before, the answer names the network the node was
+   registered for, and the run stops there, with nothing made, if that is
+   not `--node-network`: this is what finds a `--scene` of another
+   network's node.
+4. **Node-key creation.** It looks at the directory again, since a sign-in
+   and a wait for DNS have passed, makes the output file, empty, readable
+   and writable by the owner alone, and refuses if anything is at that
+   path. Only then `key.create`, once, with the role `NodeNetwork`. The key
+   is never asked for twice.
+5. **One-time credential capture.** `key.create` answers the secret this
+   once, and this network keeps only its hash. The tool checks that the
+   path still leads to the file it made, writes the secret to it, its
+   exact bytes with no newline, and has the disk take the file and the
+   directory's entry before it goes on. If the file or its directory was
+   moved or replaced in the meantime, the secret is written nowhere and the
+   key is named for the owner to revoke.
+6. **Connection proof.** `connection.open` with the key's root and the
+   secret. Only a 200 with a token for the satellite's network counts. The
+   token is dropped.
+
+It prints roots, the DNS record, the path and how far it got. It never
+prints the secret, the Basic value, a token, a cookie, the code, the
+address or the idempotency value, and a request that fails is named by its
+status and its error's name alone. It refuses a redirect, and gives a
+request 90 seconds.
+<!-- owner-excerpt:end core-registration-sequence -->
+
+### Exit codes
+
+<!-- owner-excerpt:start core-registration-exit-codes -->
+| Code | Meaning |
+| --- | --- |
+| 0 | Done: the key opens a connection for the satellite's network. With `--prove`, the kept key does |
+| 1 | A request failed, or the run stopped part way. The line it ends with says where, and "Recovery" says what to run |
+| 2 | Refused before anything was sent: a flag, or an `--out` that will not do |
+| 3 | Waiting: the DNS record is not served yet, and `--no-wait` was given |
+<!-- owner-excerpt:end core-registration-exit-codes -->
+
+### Handing the key to the satellite
+
+<!-- owner-excerpt:start core-registration-handoff -->
+The key's root goes in the satellite's configuration and its secret in the
+satellite's secrets, never the other way round. In the satellite's
+workspace, from its root:
+
+1. Write the key's root in `config.yaml` as `root`, under `dependencies`,
+   this network's entry, `keys.<env>`, beside the `secretName` that
+   `blossm init` wrote there. Both are references: the secret is never
+   written in `config.yaml`.
+2. Store the secret from the file, under that `secretName`:
+
+   ```bash
+   "$(yarn --silent bin blossm)" secret create <the secretName> -f <the file> -e <env>
+   ```
+
+   Use the file. Without `-f` or `-m` the command asks for the secret at a
+   prompt that shows what is typed, and `-m` puts it on the command line.
+3. Remove the file once the secret is stored.
+4. Run the satellite's `blossm project check` again. Its `core node key`
+   row is `EXTERNAL` once `config.yaml` names both the root and the
+   `secretName`, and is never `READY`: the check reads neither the
+   registration nor the secret.
+<!-- owner-excerpt:end core-registration-handoff -->
+
+### Revocation
+
+<!-- owner-excerpt:start core-registration-revocation -->
+A key is revoked with `key.revoke`, the `revoke` route of
+`services/system/domains/key/command_gateway`, with the key's root. It is
+sent from a session in the node's scene by an admin of the scene's group,
+as the owner who registered the node is: `GroupAdmin` grants
+`system:key:delete` (`services/system/domains/key/roles.yaml`). From the moment the revocation is stored the key
+authenticates nothing, and a connection token it opened is refused on
+strict routes. Asking again for a revoked key is answered 204. The
+sessions its connection started are not ended, but are refused on strict
+routes from their next request: see `services/system/RISKS.md`, "Key and
+connection", and the `C.system.key.revoke` row of
+`docs/CORE_AUTH_BEHAVIOUR.md`.
+
+`register-node` never sends `key.revoke`, and no operator tool revokes an
+existing key: an owner has no ready command for it yet.
+
+To replace a key, make another with `--scene <the scene's root>`, which
+registers nothing, hand it to the satellite as above, and only then revoke
+the old one: its visitors' sessions are cut off once it is revoked, and
+start again through the new key's connection.
+<!-- owner-excerpt:end core-registration-revocation -->
+
+### Recovery
+
+<!-- owner-excerpt:start core-registration-recovery -->
+| Where it stopped | What is there | What to run |
+| --- | --- | --- |
+| Before "Registered the node" was printed | Nothing, or a node nobody knows the root of, which does nothing | The same command again |
+| After the node was registered, verified or not | The node and its scene | The same command with `--scene <the scene's root, as printed>`. It registers nothing, enters the scene and goes on from the DNS check |
+| "Making the key failed", and not "The file was not removed" | No file. Perhaps a key nobody holds the secret of, which opens nothing | The same command with `--scene`. It makes another key |
+| "Making the key failed" and "The file was not removed" | Something replaced the file or its directory while the key was asked for. Perhaps a key nobody holds the secret of | Use neither that path nor that directory again. Find out what replaced it, then the same command with `--scene` and an `--out` in a fresh directory of the owner's alone |
+| "did not open a connection", or the run died after "Made the key" | The file with the secret, and the key | Only the proof: the `--prove` command under "The command" |
+| "could not be written whole" | A key, and a file with part of its secret, or no file when nothing was written | Revoke that key, remove the file, then the same command with `--scene` |
+| "moved or replaced while the key ... was made" | A key whose secret was written nowhere | Revoke that key, find out what replaced the file, then the same command with `--scene` |
+| The run was killed between making the file and the key's answer | An empty file, and perhaps a key nobody holds the secret of | Remove the empty file, then the same command with `--scene` |
+| The kept secret was lost, or may have been read by someone else | The key | Revoke it, then the same command with `--scene` for another, and hand that one over |
+
+The proof reads only a plain file that is the owner's, readable and
+writable by the owner alone, with one name and no link in its place, and
+reads it through the one opening it checked.
+
+The same command without `--scene` registers a second node for the same
+domain, with another root and so another DNS record: a node is known by
+the session that registered it, and every run is a new session. The same
+`--out` is refused while its file is there: nothing is written over.
+
+**What cannot be closed here.** `key.create` answers a secret once and
+keeps only its hash. Between the moment this network stores the key and
+the moment the secret is on the owner's disk, a lost answer, a crash or a
+power cut leaves a key whose secret nobody holds. The tool never asks for
+the key twice, so that a second key is always the owner's decision. Such a
+key opens nothing, and stays until it is revoked by its root, which is
+only known if the answer arrived. See `services/system/RISKS.md`, "Key and
+connection".
+<!-- owner-excerpt:end core-registration-recovery -->
+
+## Signing keys
+
+Every signing key is ML-DSA-65 (`pq-sign-ml-dsa-65`), the NIST post-quantum
+signature: the `producer` key of each store, and `jwt/access`,
+`jwt/challenge` and `jwt/updates`. Nothing in the code names a key version.
+
+How a procedure declares a key, what its deployment grants for each use,
+and how signers and verifiers follow a rotation or a disabled version are
+the Toolbox's: see
+[Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
+A deployment grants the keys a procedure declares and never takes one
+away, and never takes an invoker or queue grant away either. Here a grant
+a procedure no longer uses is removed by hand, with a temporary
+`roles/cloudkms.admin`, `roles/run.admin` or `roles/cloudtasks.admin` on
+the operator. The removals made on 2026-12-08 are under
+[Grants removed by hand](#grants-removed-by-hand).
+
+Rotating, revoking and checking `jwt/access`, as the operator:
+
+```bash
+# Rotate: add a version. It takes the key's default algorithm.
+gcloud kms keys versions create --key=access --keyring=jwt --location=global \
+  --project=blossm-network-development --account="$OPERATOR"
+
+# Revoke: disable a version.
+gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global \
+  --project=blossm-network-development --account="$OPERATOR"
+
+# Check: the newest ENABLED PQ_SIGN_ML_DSA_65 row is the one that signs.
+gcloud kms keys versions list --key=access --keyring=jwt --location=global \
+  --format="table(name.basename(),state,algorithm)" \
+  --project=blossm-network-development --account="$OPERATOR"
+```
+
+### Token keys
+
+`jwt/access`, `jwt/challenge` and `jwt/updates`, in `global`, sign and
+verify tokens. `blossm project setup` makes the ring and each signing key
+that is missing: see
+[A zone and the keys procedures sign with](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#a-zone-and-the-keys-procedures-sign-with).
+It has not been run against this project. The deployment of each
+procedure that declares one grants its own access. How the three were
+first made by hand is under [Token keys made by hand](#token-keys-made-by-hand).
+
+### Authenticator secret key
+
+The secret an account shares with its authenticator app is kept encrypted
+with one key, `secret` in ring `authenticator`. The operator creates both,
+once, before the first deployment of `core.account.begin-authenticator` or
+`core.account.verify-authenticator`: a command's build creates no key, and
+a key ring and a key cannot be deleted. `blossm project setup` makes
+signing keys only, so no tool makes this one. Creating them needs
+`roles/cloudkms.admin` on the project for the time it takes.
+
+```bash
+gcloud kms keyrings create authenticator --location=global \
+  --project=blossm-network-development --account="$OPERATOR"
+
+gcloud kms keys create secret --keyring=authenticator --location=global \
+  --purpose=encryption --rotation-period=90d --next-rotation-time=+p90d \
+  --project=blossm-network-development --account="$OPERATOR"
+
+gcloud kms keys describe secret --keyring=authenticator --location=global \
+  --project=blossm-network-development --account="$OPERATOR" \
+  --format="value(name,purpose,rotationPeriod)"
+```
+
+Every flag here is one the stable `gcloud kms` track accepts, and they are
+the ones a store's `private` key was made with
+([step 6](#6-per-store-blockchain-keys)): `--location`,
+`--keyring`, `--purpose`, `--rotation-period`, `--next-rotation-time`,
+`--project`, `--account` and `--format`. No `beta` or `alpha` command is
+needed. A rotation adds a version and keeps the old ones, so a secret
+encrypted before it is still read.
+
+The deployment of each command grants its own use, as for the token keys:
+`begin-authenticator` may encrypt with the key and
+`verify-authenticator` may decrypt with it. No other identity is given
+either. The `email/address` key was made the same way, by hand, and its
+creation is not written down here.
+
+### Caller name secret
+
+A command gateway names each request's caller with an HMAC of its address
+under one secret, `caller-hmac-key`, and passes on the name and never the
+address. The operator makes the secret once for each environment, before
+any command gateway is built: a gateway reads it before it listens and will
+not start without it.
+
+From the repository's root. The secret is made in a file only the
+operator can read, `mktemp` makes it so, and never appears in a command's
+arguments or the process list. `tr -d '\n'` keeps the newline out of the
+secret. The file is removed once the secret is stored:
+
+```bash
+gcloud auth application-default login --account="$OPERATOR"
+SECRET_FILE="$(mktemp)"
+openssl rand -hex 32 | tr -d '\n' > "$SECRET_FILE"
+env -u GOOGLE_APPLICATION_CREDENTIALS \
+  "$(yarn --silent bin blossm)" secret create caller-hmac-key -f "$SECRET_FILE" -e development
+rm -f "$SECRET_FILE"
+unset SECRET_FILE
+```
+
+`blossm secret create` signs in with application default credentials, which
+are a login of their own and expire apart from `gcloud auth login`. If the
+shell sets `GOOGLE_APPLICATION_CREDENTIALS` to a key file that is not there,
+the command stops before it does anything; `env -u` runs it without the
+variable. Both were met on development on 2026-12-08.
+
+Each command gateway's build grants its build identity and its own runtime
+identity leave to read the secret, so a command gateway needs
+`buildServiceAccounts.<env>` in `config.yaml` and its own
+`runtimeServiceAccounts.<env>` in its `blossm.yaml`, or the CLI refuses it.
+No other service is granted it.
+
+Replacing the secret gives every caller a new name and starts every count
+of requests again. Replace it only when it may have been read by someone
+who should not have it.
+
+The application keeps no address, but Google's request logs do, and they
+are outside what the application controls. Cloud Run writes each request's
+remote address to its request log, and a load balancer with logging on
+writes it too. An operator who does not want them kept can exclude Cloud
+Run request logs with a Logs Router exclusion on the `_Default` sink,
+shorten the retention of the log bucket, give the log reader roles only to
+those who need them, and turn logging off on the load balancer's backend
+services.
+
+## Historical records
+
+These are the instructions written while `development` was set up,
+and dated records of what was done and seen, kept as evidence. They are
+not the current setup method, which is under
+[Where things are](#where-things-are). An instruction here is not a record
+that it was run: only a result with its own date or evidence is. Each
+command names this project's resources as they were then, with service
+accounts shown as named placeholders, and is not a procedure to run
+again. A status here was true when it was written, and none is read
+again.
+
+### Status on 2026-11-23
+
+**Deployed.** The session event store is live, stores
+events from the session start path and creates blocks, see
+[SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md#deployment-results).
+Status lines in the tables below describe the state before the first deploy.
+The sections below list what the first Blossm service needed in project
+`blossm-network-development`, and the commands written for the operator
+to run.
+
+### Confirmed and outstanding
 
 Unless a row says otherwise, Confirmed means shown in the operator's own
 inventory output or screenshots of 2026-11-19. Agents have not checked any of
 it live; later operator checks are dated in their rows or under
-[Checking the project](#checking-the-project).
+[Project checks run here](#project-checks-run-here).
 
 | Item | State |
 | --- | --- |
@@ -39,222 +791,29 @@ it live; later operator checks are dated in their rows or under
 | Cloud SQL Admin API, needed by the Cloud Run socket | Confirmed. The operator's `gcloud sql` commands succeeded, which requires it. |
 | Google-managed Cloud Tasks, Cloud Scheduler and Cloud Run service agents with their default roles | Confirmed, IAM screenshot taken after the APIs were enabled |
 | Service accounts `blossm-build`, `blossm-session`, `executer` | Outstanding, step 1 |
-| Secret `blossm-postgres-password`, version 1, labelled `blossm-password-state=paired-v1` | Confirmed by the owner on 2026-12-14; see [Checking the project](#checking-the-project) |
+| Secret `blossm-postgres-password`, version 1, labelled `blossm-password-state=paired-v1` | Confirmed by the owner on 2026-12-14; see [Project checks run here](#project-checks-run-here) |
 | Dry-run bindings for the build identity and the operator | Outstanding, steps 3 and 4 |
 | Dry run passed, generated names confirmed | Outstanding, step 5 |
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
-| Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
+| Toolbox release with PostgreSQL support | Published and verified in the registry, see [Release history](#release-history) |
 | Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2010` | Verified locally on 2026-12-15; run the install in your checkout too |
 
-### Checking the project
+### Project checks run here
 
-From `@blossm/cli` `0.0.1999` the CLI reads most of this table itself, for
-a procedure and every procedure its deployment calls. It changes nothing
-and reads no secret. The operator runs it, from the repository's root:
+What was seen of this project and its builds while the check and setup
+were added, release by release:
 
-```bash
-npx --no-install blossm project check -e development \
-  --for services/core/domains/session/event_store \
-  --account "<OPERATOR_ACCOUNT>"
-```
-
-It prints one row per thing the deployments rely on, `READY`, `MISSING`,
-`DRIFT`, `UNKNOWN` or `EXTERNAL`, and exits 0 only when every row is
-`READY`. It needs the `gcloud beta` commands installed and the Cloud Quotas
-API, `cloudquotas.googleapis.com`, enabled on the project. A row whose read
-was refused names the read-only role that would let it be read, and the
-last line lists them all. `--project <id>` names the project, which must
-be the one `config.yaml` has for the environment. The build identity's
-Cloud Tasks role it expects is `roles/cloudtasks.queueAdmin`.
-
-From `0.0.2000` it asks nothing of the project, and exits 64, when the
-profile is one a deployment would refuse, see
-[Toolbox release](#toolbox-release), and it names the procedure at fault.
-A procedure that is called but is not in the workspace gets a `MISSING`
-row. That version of the check has not been run against this project.
-
-From `0.0.2002` the rows for the project itself change. A row for what
-the project is under, its parent, is new. That row and the billing
-account's are compared only with what the operator gives on the command
-line: `--parent` as `organizations/<id>` or `folders/<id>`, and
-`--billing-account` as the account's id. Nothing else is a source for
-either value: not `config.yaml`, not the environment and not a file.
-Neither is handed to `gcloud` or printed. With its flag a row is `READY`,
-as `under the parent given` or `linked to the account given`, or `DRIFT`,
-as `under a different parent` or `linked to a different account`, and
-never says which parent or account either is. Without its flag the row is
-`EXTERNAL`, the owner's to confirm. A project with no account linked is
-`MISSING` with or without the flag. A flag given twice, empty or not in
-its form is refused with exit 64 before anything is read, and so is a
-`parent` or a `billingAccount` written under
-`vendors.cloud.gcp.projectSetup.<env>` in `config.yaml`.
-
-`config.yaml` here has no `projectSetup` block and needs none: neither
-the check nor `blossm project setup` asks for one. This repository is
-public, so neither value is written anywhere in it. To have both compared,
-give them from shell variables, so that neither is typed into the command
-or kept in the shell's history. Each `read` waits for one value and shows
-nothing:
-
-```bash
-IFS= read -rs PROJECT_PARENT
-IFS= read -rs BILLING_ACCOUNT
-npx --no-install blossm project check -e development \
-  --for services/core/domains/session/event_store \
-  --account "<OPERATOR_ACCOUNT>" \
-  --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
-unset PROJECT_PARENT BILLING_ACCOUNT
-```
-
-The project's row compares its number with `computeUrlIds.development`,
-which is written here: a number that is not written is `MISSING`, where
-before it was `DRIFT`, and one that is another project's is `DRIFT`. The
-check makes its first four reads one at a time: the enabled APIs, then the
-project, its billing and its policy. The reads of the project and of its
-policy are charged to the project only when the first read shows the
-Service Usage and Cloud Resource Manager APIs both on, and then take
-`roles/serviceusage.serviceUsageConsumer` as they did before. Otherwise
-they are charged to the project `gcloud` shares among everyone, as the
-other two always are, and one of the four refused there for asking too
-often is made once more after a minute.
-
-`0.0.2002` also adds `blossm project setup`. It takes `--project`,
-`--account`, `--parent` and `--billing-account` every time, the last two
-from shell variables as above, and plans unless told otherwise. With
-`--apply --adopt <project>` it enables the 16 baseline APIs, creates the
-Artifact Registry repository `blossm` and writes the project's number to
-`config.yaml`, for a project that exists and has billing. It makes no
-project, links no account and, as `0.0.2002` has it, grants no role. The
-check of 2026-12-09 found this project's APIs, repository and number in
-place.
-
-From `0.0.2003` setup goes on from there. It makes the build identity
-`blossm-build`, the push identity `cloud-run-pubsub-invoker`, the
-source, secrets and roles buckets and the key ring `secrets-bucket`, each
-only where it is missing. It then gives the build identity and the
-operator the roles each holds on those and on the project. A role is only
-added, with no condition, for one of those two members: no policy is set
-whole and nothing is taken from one. A thing that is there and conflicts
-is `DRIFT`. Setup does not mend it, and changes nothing while any row it
-cannot make `READY` is not `READY`. It still makes no project and links
-no account, and it gives the operator none of the roles setup itself is
-run with: those are the project administrator's to grant and to take
-away.
-
-The rows, what each calls a conflict, each role given and the roles the
-operator holds while setup runs have one home: `standing` in
-`@blossm/gcp-project-contract`, read from
-`node_modules/@blossm/gcp-project-contract/README.md` after the install.
-They are not repeated here.
-
-Setup refuses, with exit 64 and nothing read, a `config.yaml` whose
-`registries`, `buildServiceAccounts`, `secretsBuckets` or `rolesBuckets`
-for the environment name anything but what setup makes. Worked out from
-the installed packages with no read of the project, `config.yaml` here
-names all four as setup would for `development`.
-
-Setup has been run only against a stand-in for `gcloud`, never against a
-real project, and so not against this one. No new project is being made
-for this network now.
-
-From `0.0.2003` the check reads those same rows by the same rules. It has
-rows for the two identities, the three buckets, the key ring and what the
-build identity and the operator hold on each and on the project, and what
-holds setup back is `DRIFT` in the check too. Three things follow for
-this project:
-
-- The operator's project roles the check looks for now include
-  `roles/storage.bucketViewer`. The list's home is `grants.operator` in
-  the contract.
-- The build identity's project row is `DRIFT` for a project role that is
-  not its own. Its own are the six in `grants.build.project`, and
-  `roles/resourcemanager.projectIamAdmin` while that binding carries the
-  contract's one condition.
-- Where the first read shows the IAM, Cloud Storage or Cloud KMS API off,
-  nothing of that API is read and its rows are `MISSING`.
-
-From `0.0.2004` one thing changes in those rows. A deployment gives the
-build identity read, `roles/storage.objectViewer`, of the secrets and
-roles buckets. `0.0.2003`'s check called that `DRIFT`. `0.0.2004` allows
-the role there and never requires it, and setup never gives or removes
-it. Its home is `grants.deploy.bucketRead` in the contract.
-
-From `0.0.2005` the check and setup read what a store kept in PostgreSQL
-needs by one set of rules: the instance, each store's database, its
-password secret and that secret's one version, and the two roles the
-operator reads them with. Setup makes what is missing of those. The
-rules' home is `postgres` and `passwordState` in the contract, and they
-are not repeated here. What setup does with them is under "A store kept
-in PostgreSQL" in the
-[Toolbox documentation](https://github.com/blossm-network/toolbox). Three
-things follow for this project:
-
-- An instance that is already there is adopted as it is. It is held to
-  the settings that keep it safe, where a difference is `DRIFT`. Its
-  profile is compared only with what `config.yaml` chooses, and
-  `config.yaml` here chooses nothing.
-- Setup makes no database login. A person makes it in SQL and confirms
-  it, so the check's row for a login is `EXTERNAL`.
-- A password secret carries the label `blossm-password-state`. One
-  without it is `DRIFT`, and setup never labels it or gives it a
-  password. A person who has confirmed that its version 1 is its login's
-  password labels it `paired-v1`.
-
-From `0.0.2006` the check and setup read three more kinds of row by one
-set of rules: the public DNS zone the gateways are served from, the build
-identity's `roles/dns.admin` on that zone, and each key ring and key a
-procedure signs or verifies with. They are read for the procedure named
-and every procedure its deployment calls: the zone and the role where one
-of those is a gateway, a ring and a key where one of those lists the key
-under `keys` in its `blossm.yaml` with the use `sign` or `verify`.
-Setup makes a zone, a ring or a signing key that is missing and gives the
-build identity that one role on the zone. The rules' home is `dnsAndKeys`
-in the contract, and they are not repeated here. What setup does with
-them is under "A zone and the keys procedures sign with" in the
-[Toolbox documentation](https://github.com/blossm-network/toolbox). Five
-things follow for this project:
-
-- `config.yaml` names the zone, `blossm-development`, as
-  `vendors.cloud.gcp.dnsZone`. The keys signed or verified with here are
-  `access`, `challenge` and `updates`, all in the ring `jwt` in
-  `global`. Both are read from the workspace on 2026-12-15, with no read
-  of the project.
-- A key ring and a key can never be deleted. Setup prints each one it is
-  asked for, on every plan and every apply, before it reads anything.
-- The zone's policy is the one policy setup sets whole: as it was just
-  read, with the build identity added. Every other role setup gives is
-  still only added.
-- Setup publishes no record and delegates nothing. The rows
-  `DNS delegation` and `domain verification` stay the owner's to
-  confirm.
-- A key a procedure encrypts or decrypts with, a key in the ring
-  `secrets-bucket` and an event store's own ring and keys stay a
-  deployment's to make. Setup makes none of them.
-
-The check and setup refuse, before anything is read, a zone name or a
-`keys` entry that is not in the form the contract holds it to, and a
-generated build refuses the same `keys` entry. Generated on a workstation
-with `0.0.2006` on 2026-12-15, the build of no procedure here was
-refused.
-
-From `0.0.2007` the check has three more rows for a network built
-around another network's core: the core's image repository, the build
-identity's `roles/artifactregistry.reader` on it, and the key the core
-gives. Setup can give that one role, and only when it is run with
-`--core-project`, and to apply with a matching `--adopt-core`. The rules'
-home is `satelliteAttachment` in the contract, and they are not repeated
-here. What setup does with them is under "A network built around
-another's core" in the
-[Toolbox documentation](https://github.com/blossm-network/toolbox).
-
-This network is its own core: `config.yaml` here has no `core`, read
-from the workspace on 2026-12-15 with no read of the project. That
-documentation says that for such a network none of the three rows is
-reported, nothing of another project is read, and setup refuses
-`--core-project`. The two reads of a core's project and the one grant
-have been run only against the stand-in for `gcloud`. No two real
-projects have been tried with them.
+- The check of 2026-12-09 found this project's APIs, repository and
+  number in place.
+- Setup has been run only against a stand-in for `gcloud`, never against a
+  real project, and so not against this one. As of 2026-12-15 no new
+  project was being made for this network.
+- Generated on a workstation with `0.0.2006` on 2026-12-15, the build of
+  no procedure here was refused for its zone name or its `keys`.
+- The two reads of a core's project and the one grant that `0.0.2007`
+  added have been run only against the stand-in for `gcloud`. No two real
+  projects have been tried with them.
 
 The owner ran the check against this project on 2026-12-09, as `0.0.1999`
 has it, from the Toolbox source before its release, for
@@ -371,35 +930,41 @@ that the check of the same gateway under `0.0.2006`'s rules did not
 have, and with the same six rows `EXTERNAL`.
 
 No check has been run from the package installed here at `0.0.2006`,
-`0.0.2007`, `0.0.2008`, `0.0.2009` or `0.0.2010`. Setup has not been run against this project. Its commands
+`0.0.2007`, `0.0.2008`, `0.0.2009`, `0.0.2010` or `0.0.2011`. Setup has not been run against this project. Its commands
 that make a zone, a key ring and a signing key, and the one that sets the
 zone's policy, have been run only against the stand-in for `gcloud`.
 
-Existing resources that this service does **not** use, and that must not be
-repurposed for it:
+### Release history
 
-- Secret `blossm-database` holds a JSON connection document from the earlier Go
-  work. It is not a raw PostgreSQL password and cannot be bound as `PG_PASSWORD`.
-- Regional key `us-east1/blossm/network-jwt` and secret `network-jwt-public-key`
-  are a different contract from the global per-store blockchain keys in step 6.
-
-## Toolbox release
-
-The Toolbox release this profile depends on is published. Toolbox PRs 157 to
-164 and release PR 165 are merged, and all 29 npm packages of the release are
+The first Toolbox release with PostgreSQL support: Toolbox PRs 157 to 164
+and release PR 165 are merged, and all 29 npm packages of that release were
 verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
-`0.0.1959` and `@blossm/postgres-event-store` `0.0.2`. The release in use
-since is `@blossm/cli` `0.0.2010`, from Toolbox source
-`edfdcb3d809125e20a3310a77693b7549601d66e`.
+`0.0.1959` and `@blossm/postgres-event-store` `0.0.2`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.2010` on
-2026-12-15, after `0.0.2006`, `0.0.2007`, `0.0.2008` and `0.0.2009`
-earlier that day and `0.0.2000`, `0.0.2002`, `0.0.2003`, `0.0.2004` and
+`package.json` pins `@blossm/cli` to an exact version: `0.0.2011` on
+2026-12-16, after `0.0.2010`, `0.0.2009`, `0.0.2008`, `0.0.2007` and
+`0.0.2006` on 2026-12-15 and `0.0.2000`, `0.0.2002`, `0.0.2003`, `0.0.2004` and
 `0.0.2005` on 2026-12-14. `0.0.2010` adds a second optional switch, a
 fixed outbound address, off here, see [The cache](#the-cache). It was
 released with new versions of the CLI's own packages only, none that
 services run with.
+
+`0.0.2011` was released with new versions of the CLI's own packages
+only: `@blossm/deploy-cli-template` `0.0.727`,
+`@blossm/execute-cli-template` `0.0.94` and `@blossm/merge-cli-template`
+`0.0.690`. Its Toolbox README says which keys a deployment makes and
+which the operator makes, and runs the CLI as
+`"$(yarn --silent bin blossm)"`. Generated on a workstation on
+2026-12-16, with `0.0.2010` from this repository before the pin and with
+`0.0.2011` from it after, the builds of every procedure here held 2290
+files each and differed only in the `package.json` and `base_config.json`
+of the 18 command and fact gateways, 17 of them among the 82 that
+`deploy-all` deploys: each gateway's build tests now ask for `sinon`, and
+the command gateways also `sinon-chai`, as development dependencies. No
+runtime dependency and no `build.yaml` changed. `0.0.2011` has built no
+procedure of this repository in the cloud, and nothing was deployed for
+the pin.
 
 Generated on a workstation on 2026-12-15, with `0.0.2009` from this
 repository before the pin and with `0.0.2010` from it after, the builds
@@ -459,7 +1024,7 @@ Generated on a workstation with `0.0.2006` and with `0.0.2007`, the
 build of every procedure here was the same file for file. `0.0.2007`
 built no procedure of this repository in the cloud. Its check was run
 against this project only from the Toolbox branch before its release,
-with the result under [Checking the project](#checking-the-project).
+with the result under [Project checks run here](#project-checks-run-here).
 
 `0.0.2006` had `blossm project setup` make the DNS zone the gateways
 are served from and the key rings and keys procedures sign with, and give
@@ -469,7 +1034,7 @@ read the same rows by the same rules. Generated on a workstation with
 the same file for file. `0.0.2006` built no procedure of this repository
 in the cloud. Its check was run against this project only from the
 Toolbox branch before its release, with the result under
-[Checking the project](#checking-the-project).
+[Project checks run here](#project-checks-run-here).
 
 `0.0.2005` had `blossm project setup` make what a store kept in
 PostgreSQL needs, and had `blossm project check` read the same rows by
@@ -478,7 +1043,7 @@ the same rules. Generated on a workstation with `0.0.2004` and with
 file. `0.0.2005` built no procedure of this repository in the cloud. Its
 check was run against this project from its release source and once from
 the package installed here, with the results under
-[Checking the project](#checking-the-project).
+[Project checks run here](#project-checks-run-here).
 
 `0.0.2004` had `blossm project check` and `blossm project setup` let
 stand the read of the secrets and roles buckets that a deployment gives
@@ -486,7 +1051,7 @@ the build identity. Generated on a workstation with `0.0.2003` and with
 `0.0.2004`, the build of every procedure here was the same file for
 file. `0.0.2004` built no procedure of this repository in the cloud. Its
 check was run against this project once, with the result under
-[Checking the project](#checking-the-project).
+[Project checks run here](#project-checks-run-here).
 
 `0.0.2003` had `blossm project setup` also make a project's identities,
 buckets and secrets key ring and give their standing roles, and had
@@ -495,7 +1060,7 @@ a workstation with `0.0.2002` and with `0.0.2003`, the build of every
 procedure here was the same file for file. `0.0.2003` built no procedure
 of this repository in the cloud. Its check was run against this project
 once, with the result under
-[Checking the project](#checking-the-project).
+[Project checks run here](#project-checks-run-here).
 
 `0.0.2002` added `blossm project setup` and changed what
 `blossm project check` says of the project itself. `0.0.2001`, which read
@@ -529,7 +1094,7 @@ proven: `0.0.2000` built no procedure of this repository in the cloud,
 nothing it writes has been deployed to a real project.
 
 `0.0.1999` adds `blossm project check`, see
-[Checking the project](#checking-the-project), and changes one thing for a
+[Project checks run here](#project-checks-run-here), and changes one thing for a
 gateway of another network: a route it only passes on to its core, kept by
 a key other than `access` and with protection `none` or `context`, such as
 `challenge.answer`, has its token sent on as it came instead of checked
@@ -558,21 +1123,6 @@ on: `defaults.eventStore: postgres`,
 `buildServiceAccounts`, `runtimeServiceAccounts`, `ingress`,
 `maxInstances` and `minInstances`.
 
-Install from the npm registry with Node 24.22.1, which the released CLI packages
-require and `package.json` `engines.node` enforces, and Yarn Classic 1.22.22:
-
-```bash
-node --version    # expect v24.22.1
-yarn --version    # expect 1.22.22
-COREPACK_ENABLE_AUTO_PIN=0 yarn install --frozen-lockfile
-yarn list --pattern @blossm/cli    # expect the version package.json pins
-```
-
-Start from a checkout with no `node_modules`. The tracked `yarn.lock` is the
-install authority, and `--frozen-lockfile` fails instead of rewriting it.
-`COREPACK_ENABLE_AUTO_PIN=0` stops a Corepack-provided Yarn from adding a
-`packageManager` field to `package.json`. It has no effect otherwise.
-
 A fresh registry installation and frozen-lockfile check passed on 2026-11-20
 with lifecycle scripts disabled. The installed generator assembled the unchanged
 session procedure; its independently registry-installed service passed the
@@ -580,28 +1130,7 @@ handler fixture suite and all eight HTTP integration checks against disposable
 PostgreSQL 17.12. No workspace package links or local tarball overrides were used.
 The container build and live GCP behavior remain unverified until the steps below run.
 
-Linking a local CLI checkout is not a substitute. The generated service declares
-`@blossm/postgres-event-store` as a registry dependency, and both the Cloud Build
-install step and the image build fetch it from npm.
-
-### The cache
-
-Commands, facts, projections and the three kinds of gateway keep a
-connection token or a principal's permissions in a cache, through
-`@blossm/redis`. `config.yaml` has no
-`vendors.cloud.gcp.projectSetup.<env>.serviceNetworking` block, so each
-instance keeps its own cache in its own memory. No file of the 96 builds
-generated with `0.0.2010` on 2026-12-15 names a `REDIS_` variable, the
-`blossm-services` network or the `blossm-redis` tag. Nothing here has
-been run against a real Redis.
-
-Redis is optional, off here, and costs money for as long as it exists.
-How to turn it on and off is the Toolbox README's section
-["The cache, and the network services reach it over"](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#the-cache-and-the-network-services-reach-it-over),
-at the source `0.0.2010` was released from. A second optional switch,
-`fixedEgress`, a fixed outbound address, shares that one configuration
-block and is also off here: see the Toolbox README's section
-["Fixed outbound"](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#fixed-outbound).
+### Builds resolved at the 0.0.2008 pin
 
 Which version of the cache client and the packages around it a procedure
 runs is decided when it is built, not by the CLI pin. A generated `package.json` asks for
@@ -636,29 +1165,17 @@ has not been seen. None has been built again or redeployed, so every
 deployed procedure that uses the client still runs the one it was last
 built with, not the newest.
 
-## Database role
+### The first service, set up by hand
 
-The operator created role `blossm_runtime` in SQL, not with `gcloud sql users
-create`. That matters: a role created through gcloud or the console joins
-`cloudsqlsuperuser`, and this one has no memberships.
+These are the instructions written for setting up the first service by
+hand, from 2026-11-19, before `blossm project setup` made the identities,
+buckets, key ring and their roles. Which of them were run, and when, is
+said only where a row or a result is dated. Scope was one service,
+`services/core/domains/session/event_store`, built by the Toolbox
+library's event-store generator with the PostgreSQL adapter. Everything
+else is listed under [Not covered](#not-covered).
 
-Evidence from the 2026-11-19 screenshots, with the operator logged in as
-`blossm_runtime`:
-
-- Every role attribute other than `LOGIN` reads false, and the role is a member
-  of nothing.
-- `CREATE SCHEMA`, `CREATE TABLE`, `INSERT` and `SELECT` succeeded inside a
-  transaction that was then rolled back, so the check left nothing behind.
-
-Those are the operations the service needs. At startup it runs
-`CREATE SCHEMA IF NOT EXISTS core_session` and creates five tables there.
-
-Keep the role as it is. Do not recreate or replace it, do not reset it through
-gcloud or the console, and do not grant it `cloudsqlsuperuser` or any other
-broad membership. This guide contains no command that creates or alters a
-database or a database role.
-
-## Generated names
+#### Generated names
 
 These are produced by the companion generator for this profile. The service name
 was computed offline from its naming helpers. Confirm it against the generated
@@ -677,7 +1194,7 @@ named here, so nothing has to be confirmed before it can run.
 | Pub/Sub topics | `start.session.core`, `save.session.core`, `upgrade.session.core`, `change-scene.session.core`, `terminate.session.core` |
 | Scheduler jobs, `us-east1` | `event-store-core-session-create-block` at `0 5 * * *`, `event-store-core-session-check-in` hourly |
 
-## Identities
+#### Identities
 
 Four identities, each with one job. None receives Owner or Editor.
 
@@ -710,7 +1227,7 @@ Google's own guidance for the three patterns used below:
 Where this guide and those pages disagree, the pages win and the guide needs
 correcting.
 
-## Operator permissions
+#### Operator permissions
 
 The operator needs these only while running the matching step. Grant and remove
 them through the organization-level path already in use. Do not restore Owner.
@@ -727,7 +1244,7 @@ them through the organization-level path already in use. Do not restore Owner.
 
 No step needs a Cloud SQL role. The database and its role already exist.
 
-### What the operator keeps
+##### What the operator keeps
 
 After setup the operator holds only what `blossm deploy` and
 `blossm secret create` use, as left on 2026-12-04:
@@ -743,16 +1260,16 @@ After setup the operator holds only what `blossm deploy` and
 `roles/iam.serviceAccountAdmin` lets the operator act as any service. It
 stays so that a new service deploys with one command.
 
-## Setup commands
+#### Setup commands
 
 Set these once in the shell that runs the commands. Every command names its
 project and account explicitly, and its region or location where one applies.
 
 ```bash
 OPERATOR="<OPERATOR_ACCOUNT>"
-BUILD="blossm-build@blossm-network-development.iam.gserviceaccount.com"
-RUNTIME="blossm-session@blossm-network-development.iam.gserviceaccount.com"
-EXECUTER="executer@blossm-network-development.iam.gserviceaccount.com"
+BUILD="<BUILD_IDENTITY>"
+RUNTIME="<SESSION_RUNTIME_IDENTITY>"
+EXECUTER="<EXECUTER_IDENTITY>"
 SERVICE="us-east1-event-store-core-session-623237703"
 RING="us-east1-event-store-core-session-623237703-blockchain"
 ```
@@ -761,7 +1278,7 @@ Order matters. Steps 1 to 4 are everything the dry run needs. The dry run in
 step 5 confirms the generated names. Steps 6 to 8 create the keys and the
 bindings that a real deployment needs, and step 9 deploys.
 
-### 1. Service accounts
+##### 1. Service accounts
 
 ```bash
 gcloud iam service-accounts create blossm-build \
@@ -777,7 +1294,7 @@ gcloud iam service-accounts create executer \
   --project=blossm-network-development --account="$OPERATOR"
 ```
 
-### 2. Password secret
+##### 2. Password secret
 
 The service connects as `blossm_runtime` to database `blossm` through the
 `/cloudsql/blossm-network-development:us-east1:blossm-pg` socket. Both already
@@ -812,7 +1329,7 @@ is your word that version 1 is the password `blossm_runtime` has:
 nothing reads what the secret holds. Give it only once you have
 confirmed that. The rule's home is `passwordState` in
 `@blossm/gcp-project-contract`. This project's secret was labelled on
-2026-12-14, see [Checking the project](#checking-the-project).
+2026-12-14, see [Project checks run here](#project-checks-run-here).
 
 ```bash
 gcloud secrets update blossm-postgres-password \
@@ -823,7 +1340,7 @@ gcloud secrets update blossm-postgres-password \
 `config.yaml` pins version `"1"`. Rotating the password means changing it in
 SQL, adding a secret version, updating that pin and redeploying.
 
-### 3. Build identity, for the dry run
+##### 3. Build identity, for the dry run
 
 `blossm deploy` uploads the source to `gs://blossm-network-development_cloudbuild`,
 gcloud's default staging bucket, and the build reads it from there. This is the
@@ -848,7 +1365,7 @@ gcloud projects add-iam-policy-binding blossm-network-development \
 | `storage.objectViewer` on the staging bucket | Fetch the submitted source |
 | `logging.logWriter` | The build sets `CLOUD_LOGGING_ONLY` for a named build identity |
 
-### 4. Operator deploy bindings
+##### 4. Operator deploy bindings
 
 The operator submits the build as `blossm-build`.
 
@@ -869,23 +1386,24 @@ for ROLE in roles/cloudbuild.builds.editor roles/serviceusage.serviceUsageConsum
 done
 ```
 
-### 5. Dry run
+##### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2010` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2011` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
 The CLI calls `gcloud builds submit` with the project but no account, so the
 active gcloud account is used. Setting it for the one command keeps the account
 explicit without changing the gcloud configuration.
-`npx --no-install` runs the CLI installed in this repository from the procedure
-directory and never downloads another one.
+`"$(yarn --silent bin blossm)"` runs the CLI installed in this repository,
+found from the procedure directory too, in that directory, and fails
+rather than run any other one.
 
 ```bash
 cd services/core/domains/session/event_store
 
-CLOUDSDK_CORE_ACCOUNT="$OPERATOR" npx --no-install blossm deploy --dry-run -e development
+CLOUDSDK_CORE_ACCOUNT="$OPERATOR" "$(yarn --silent bin blossm)" deploy --dry-run -e development
 ```
 
 A dry run is not local. It submits a real Cloud Build that installs
@@ -896,7 +1414,7 @@ passes, and that the service and ring names in its output match
 [Generated names](#generated-names). If they differ, stop and correct `$SERVICE`,
 `$RING` and this guide before step 6.
 
-### 6. Per-store blockchain keys
+##### 6. Per-store blockchain keys
 
 Only after step 5 confirmed `$RING`. Key rings and keys cannot be deleted, and
 key versions are billed.
@@ -922,7 +1440,7 @@ The service signs with the newest enabled ML-DSA version of `producer`, and
 each block carries the public key of the version that signed it. See
 [Signing keys](#signing-keys).
 
-### 7. Build identity, for deployment
+##### 7. Build identity, for deployment
 
 These add to the two grants from step 3.
 
@@ -978,7 +1496,7 @@ role. No deploy has run since the removal: the first one proves
 [SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md) shows the earlier
 state.
 
-### 8. Runtime identity, before deployment
+##### 8. Runtime identity, before deployment
 
 ```bash
 gcloud projects add-iam-policy-binding blossm-network-development \
@@ -1014,7 +1532,7 @@ gcloud iam service-accounts add-iam-policy-binding "$EXECUTER" \
 | `signer` and `publicKeyViewer` on `producer` | Signs blocks and reads the public key |
 | `serviceAccountUser` on `executer` | Block continuation enqueues a task that carries an `executer` token |
 
-### 9. Deploy
+##### 9. Deploy
 
 Requires every earlier step: a passing dry run with matching names, the secret
 from step 2, the keys from step 6 and the bindings from steps 7 and 8.
@@ -1022,10 +1540,10 @@ from step 2, the keys from step 6 and the bindings from steps 7 and 8.
 ```bash
 cd services/core/domains/session/event_store
 
-CLOUDSDK_CORE_ACCOUNT="$OPERATOR" npx --no-install blossm deploy -e development
+CLOUDSDK_CORE_ACCOUNT="$OPERATOR" "$(yarn --silent bin blossm)" deploy -e development
 ```
 
-### 10. After the first deployment
+##### 10. After the first deployment
 
 The topics, queues and service now exist and can receive their bindings. Until
 these are in place, Scheduler calls are rejected and events cannot be published.
@@ -1051,7 +1569,7 @@ done
 Queue `event-store-core-session` receives writes from command services. None is
 deployed, so nothing is granted on it yet.
 
-### 11. Verify
+##### 11. Verify
 
 ```bash
 gcloud run services describe "$SERVICE" --region=us-east1 \
@@ -1076,7 +1594,7 @@ and the check-in attempt succeeds. Schema `core_session` with five tables should
 exist in database `blossm`. The first scheduled block at 05:00 exercises the KMS
 bindings. Only this evidence makes the service ready.
 
-## Views
+### Views
 
 Views are kept in PostgreSQL too (`defaults.viewStore: postgres`), apart from
 events: a database, a login role and a password secret of their own on the
@@ -1096,7 +1614,7 @@ operator roles, both removed afterwards: `roles/secretmanager.admin` (steps 1,
      --project=blossm-network-development --account="$OPERATOR"
    gcloud projects get-iam-policy blossm-network-development \
      --flatten="bindings[].members" \
-     --filter="bindings.members:serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+     --filter="bindings.members:serviceAccount:<BUILD_IDENTITY>" \
      --format="table(bindings.role,bindings.condition.title)" \
      --billing-project=blossm-network-development --account="$OPERATOR"
    ```
@@ -1154,7 +1672,7 @@ operator roles, both removed afterwards: `roles/secretmanager.admin` (steps 1,
    setup commands: give it only once you have confirmed that version 1 is
    the password `blossm_views_runtime` has. This step is new with
    `0.0.2005`. This project's views secret was given the label on
-   2026-12-15, see [Checking the project](#checking-the-project).
+   2026-12-15, see [Project checks run here](#project-checks-run-here).
 
    ```bash
    gcloud secrets update blossm-views-postgres-password \
@@ -1167,7 +1685,7 @@ operator roles, both removed afterwards: `roles/secretmanager.admin` (steps 1,
 
    ```bash
    gcloud secrets add-iam-policy-binding blossm-views-postgres-password \
-     --member="serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+     --member="serviceAccount:<BUILD_IDENTITY>" \
      --role="roles/secretmanager.admin" \
      --project=blossm-network-development --account="$OPERATOR"
    ```
@@ -1176,7 +1694,7 @@ Not done here: whether `blossm_views_runtime` can connect to database
 `blossm`. PostgreSQL lets every role connect to a database unless that is
 revoked from `PUBLIC`, and it can read nothing there without grants.
 
-### Push delivery to projections
+#### Push delivery to projections
 
 A projection receives its events by Pub/Sub push, delivered as the identity
 `cloud-run-pubsub-invoker` (the name is fixed in the generator). That identity
@@ -1188,8 +1706,8 @@ gcloud iam service-accounts create cloud-run-pubsub-invoker \
   --display-name="Pub/Sub push delivery to projections" \
   --project=blossm-network-development --account="$OPERATOR"
 gcloud iam service-accounts add-iam-policy-binding \
-  cloud-run-pubsub-invoker@blossm-network-development.iam.gserviceaccount.com \
-  --member="serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+  <PUSH_IDENTITY> \
+  --member="serviceAccount:<BUILD_IDENTITY>" \
   --role="roles/iam.serviceAccountUser" \
   --project=blossm-network-development --account="$OPERATOR"
 ```
@@ -1209,293 +1727,10 @@ command's deployment, and a projection's, lets the identity call it, makes
 its subscription or sets the delivery of the one that is there, and makes the project's one
 `event-dead-letters` topic and pull subscription if they are not there, with
 the grants Pub/Sub's own account needs to move a notice to them. How to look
-at a dead letter and send it again is under [Dead letters](#dead-letters)
-below.
+at a dead letter and send it again is under [Dead letters](#dead-letters).
 
-## Dead letters
+### Grants removed by hand
 
-A notice that a command or a projection could not finish in about 20 tries
-is moved to the
-project's `event-dead-letters` subscription. It is kept there for 31 days
-and then dropped. A projection's subscription has that policy from its
-first deploy with `@blossm/cli` `0.0.1998`: one made by an earlier CLI
-goes on sending a failing notice for as long as Pub/Sub keeps it, until
-its projection is deployed again. Nothing alerts anyone that one has arrived, so the owner
-looks: **after every deploy, and once a day**, until an alert does it.
-
-```bash
-# Is anything there? Exits 0 when nothing was given, 1 when something was.
-yarn -s dead-letters check
-
-# What is there: one line per notice, with its event's hash, its topic and
-# the subscription it came from.
-yarn -s dead-letters list
-
-# A command's: send one event's notice again, and take its dead letter off.
-yarn -s dead-letters redrive <an event's hash>
-
-# A projection's: after replaying it, take its dead letters off.
-yarn -s dead-letters replayed <the projection's subscription, as list prints it>
-```
-
-`tools/dead_letters.mjs` is for the owner to run and nobody else, an agent
-included: it runs `gcloud` as whoever is signed in. The project is read
-from `config.yaml`, has to be `blossm-network-development`, and no flag
-names another.
-
-- **`check`** pulls one dead letter and gives it back at once. It exits 1
-  when there was one, and 2 when it could not look.
-- **`list`** pulls up to 50, prints them and gives them all back. A notice
-  is printed as its event's hash, its topic and the subscription it came
-  from, and nothing else of it. A projection's says so, with the command
-  that closes it. A dead letter that is not one this tool can close is
-  printed as that, with why.
-
-A dead letter is closed in one of two ways, by what it came from, and in no
-other. There is no command that only takes one off.
-
-**A command's is sent again.** `redrive` pulls up to 50 and gives back
-every one that is not a command's of the event named. It publishes that
-notice again to `<action>.<domain>.<service>`, the topic it first went to,
-with the bytes it was first published with, waits for `gcloud` to say the
-publish succeeded, and only then takes the dead letter off. If the publish
-fails, the dead letter is given back and stays.
-
-Before sending one again, find why it failed in the logs of the command it
-came from, where each failure is logged with the event's hash, and mend
-that. A notice sent again with its cause still there comes back to the
-dead letters after about another 20 tries. It goes to every procedure on
-that topic, which is safe: a command that has finished the work answers
-without doing it again, and a projection writes nothing new.
-
-**A projection's is replayed.** Its notice is never published again: a
-view takes a row only with a later mark, so the same event's notice writes
-nothing (`views/RISKS.md`). The owner does this, in this order:
-
-1. Mend what failed, and deploy the projection if its code changed. Let
-   the new revision take everything before going on.
-2. Replay it, as the owner and from the projection's directory:
-   `cd views/stores/<name>/projection && blossm replay -e development`.
-   The tool never starts a replay.
-3. Wait for the replay to be worked off, then run
-   `yarn -s dead-letters replayed <the subscription>`.
-4. Look at the view, through its gateway, for the rows the dead letters
-   were about. The tool cannot: see below.
-
-`replayed` takes the dead letters from that subscription off only when it
-has itself read all of this with `gcloud`, and otherwise gives them back
-and says which is missing:
-
-- the service's newest ready revision is the one serving everything;
-- that revision answered a `POST /replay` with a 2xx, later than the
-  moment the last of these dead letters was moved to the dead letters, in
-  the service's request log;
-- the projection's replay queue, its play queue and its view store's queue
-  have no task in them.
-
-What it does not read is the view. Nothing the owner's `gcloud` can reach
-shows a view's rows: they are in the view store's database, behind a
-gateway that answers a signed-in session of the row's groups. So a replay
-whose plays were all answered and whose writes were all taken is what
-`replayed` goes by, and step 4 is the owner's. A dead letter moved after
-the replay was answered is not closed by it: replay again.
-
-A command's dead letter is sent again only when all of this holds, and
-any dead letter is otherwise given back and left:
-
-- it names the subscription it came from, in the attribute
-  `CloudPubSubDeadLetterSourceSubscription`, and that is one of the
-  subscriptions this repository's deployments make
-  (`subscriptions` in `tools/deploy_all.mjs`);
-- its data is an event's notice, and the topic the notice names is the
-  topic that subscription is on;
-- for a command's, its data is of printable ASCII only, which is all an
-  event store publishes. It is given to `gcloud` as an argument, and other
-  bytes are not certain to arrive as they are.
-
-`list` says why one is left. There is nothing more of it to look at by
-hand that is safe to print: a raw pull shows ack ids and the notice's data.
-
-### The roles it takes
-
-The account signed in to `gcloud` needs `roles/pubsub.subscriber`, to pull
-dead letters, give them back and take one off, and for `redrive` also
-`roles/pubsub.publisher`, to publish a notice again. The operator's
-standing roles hold neither. `check` and `list` need the first only.
-`replayed` needs the first, and `roles/run.viewer`, `roles/logging.viewer`
-and `roles/cloudtasks.viewer` to read the service, its request log and the
-queues: add to the loops below the ones the account does not hold. The
-replay itself takes what `blossm replay` takes: leave to add a task to the
-projection's replay queue and to act as its runtime identity. Grant
-them for as long as the work takes, wait a minute or two, and take them
-away afterwards:
-
-```bash
-# Before: to look, and to send again.
-for ROLE in roles/pubsub.subscriber roles/pubsub.publisher; do
-  gcloud projects add-iam-policy-binding blossm-network-development \
-    --member="user:$OPERATOR" --role="$ROLE" --condition=None \
-    --account="$OPERATOR"
-done
-
-# Afterwards.
-for ROLE in roles/pubsub.subscriber roles/pubsub.publisher; do
-  gcloud projects remove-iam-policy-binding blossm-network-development \
-    --member="user:$OPERATOR" --role="$ROLE" --condition=None \
-    --account="$OPERATOR"
-done
-```
-
-These are grants on the project, as the operator's other temporary roles
-are: for that time the account can pull from any subscription and publish
-to any topic of the project. A grant on the one subscription and on each
-topic would be narrower, and setting one takes `roles/pubsub.admin`.
-
-When `gcloud` fails, the tool says which of four things it was and repeats
-nothing `gcloud` printed: permission denied, with the roles; a login
-that has expired, with `gcloud auth login` to run; `gcloud` not installed;
-or anything else, with the command to run by hand to see why. That command
-is one that prints nothing it is answered (`--format=none`), only the
-error.
-
-### What it runs
-
-These are what the tool gives `gcloud`, for the record and not for running
-by hand: the first prints ack ids and each notice's data, which the tool
-reads and never shows.
-
-```text
-gcloud pubsub subscriptions pull event-dead-letters --project=blossm-network-development --limit=<1 or 50> --format=json
-gcloud pubsub subscriptions modify-message-ack-deadline event-dead-letters --project=blossm-network-development --ack-deadline=0 --ack-ids=<ack ids>
-gcloud pubsub topics publish <action>.<domain>.<service> --project=blossm-network-development --message=<the notice>
-gcloud pubsub subscriptions ack event-dead-letters --project=blossm-network-development --ack-ids=<ack ids>
-# And for `replayed`, to read that a replay is done:
-gcloud run services describe <the projection's service> --project=blossm-network-development --region=us-east1 --format=json
-gcloud logging read --project=blossm-network-development '<requests of that service and revision: POST /replay, 2xx, after the dead letter was moved>' --freshness=31d --limit=1 --format=json
-gcloud tasks list --project=blossm-network-development --queue=<each of the three queues> --location=us-east1 --limit=1 --format=json
-```
-
-The second gives dead letters back: a deadline of 0 makes Pub/Sub hand
-them to the next pull at once. Not yet run against the cloud: the
-commands, the attribute, what a pull prints and the fields of a request's
-log entry are from Google's documentation.
-
-## Registering another network's node
-
-Another network reaches this one through a node: registered here for that
-network's domain, proven through the domain's DNS, and holding a key whose
-secret that network's services sign in with. `tools/register_node.mjs` does
-all of it in one run. It calls the deployed network, so it is for the owner
-to run and nobody else, an agent included. No test runs it against anything
-real: `tools/test/register_node.test.mjs` answers its requests itself.
-
-```bash
-yarn -s register-node \
-  --core-network development.blossm.network \
-  --node-network <the other network's domain, lower case> \
-  --email <an address you can read> \
-  --out <an absolute path of a file that is not there, in a directory of yours alone> \
-  --key-name '<a label for the key>'
-```
-
-`--core-network` is given every time and has to be
-`development.blossm.network`, the one network the tool may be pointed at.
-
-`--out` has to be in a directory that is there, is owned by you, is not
-writable by your group or by anyone else, and is in no repository: no
-directory above it holds a `.git`. Nothing may be at the path, a link
-included. A directory made with `mkdir -m 700` under your home, outside
-your checkouts, will do. The directories above it are not looked at.
-
-What it does, in order, each a request to this network's gateways:
-
-1. `session.start`, then `session.save` with the address, which mails a
-   code. It asks for the code at a prompt that does not show what is typed.
-   The code is never an argument. `challenge.answer` signs the session in.
-   The cookies are held in memory and are gone when the run ends.
-2. `node.register` for the network, with one idempotency value made for the
-   run and sent again unchanged if the request gets no answer, three times
-   at most. It prints the node's root and its scene's root.
-3. `session.change-scene` into the node's scene.
-4. `node.verify`. Until the domain's DNS names the node it prints the record
-   to publish, which is public by its nature:
-
-   ```text
-   _blossm.<the network>  TXT  "blossm-node=<the node's root>"
-   ```
-
-   Publish it, wait for it to be served, and press Enter to have it checked
-   again, as often as it takes. With `--no-wait` the run stops there, exit
-   code 3. Verified now or before, the answer names the network the node
-   was registered for, and the run stops there, with nothing made, if that
-   is not `--node-network`: this is what finds a `--scene` of another
-   network's node.
-5. It looks at the directory again, since a sign-in and a wait for DNS have
-   passed, makes the output file, empty, readable and writable by you alone,
-   and refuses if anything is at that path. Only then `key.create`, once.
-6. It checks that the path still leads to the file it made, writes the
-   secret to it, its exact bytes with no newline, and has the disk take the
-   file and the directory's entry before it goes on. If the file or its
-   directory was moved or replaced in the meantime the secret is written
-   nowhere, and the key is named for you to revoke.
-7. `connection.open` with the key's root and the secret. Only a 200 with a
-   token for the node's network counts. The token is dropped.
-
-It prints roots, the DNS record, the path and how far it got. It never
-prints the secret, the Basic value, a token, a cookie, the code, the address
-or the idempotency value, and a request that fails is named by its status
-and its error's name alone. It refuses a redirect, and gives a request 90
-seconds.
-
-Afterwards store the secret where the other network's deployment reads it,
-with `blossm secret create -f <the file>` in that network's repository, and
-then remove the file. The key's root goes in that network's configuration.
-
-**Carrying on after a run that stopped.** A sign-in is never carried over:
-each run signs in again with a new code.
-
-| Where it stopped | What is there | What to run |
-| --- | --- | --- |
-| Before "Registered the node" was printed | Nothing, or a node nobody knows the root of, which does nothing | The same command again |
-| After the node was registered, verified or not | The node and its scene | The same command with `--scene <the scene's root, as printed>`. It registers nothing, enters the scene and goes on from the DNS check |
-| "Making the key failed" | No file. Perhaps a key nobody holds the secret of, which opens nothing | The same command with `--scene`. It makes another key |
-| "did not open a connection", or the run died after "Made the key" | The file with the secret, and the key | Only the proof: `yarn -s register-node --core-network development.blossm.network --node-network <domain> --out <the file> --prove <the key's root>` |
-| "could not be written whole" | A key, and a file with part of its secret, or no file when nothing was written | Revoke that key (`key.revoke` with its root, from a session in the node's scene), remove the file, then the same command with `--scene` |
-| "moved or replaced while the key ... was made" | A key whose secret was written nowhere | Revoke that key, find out what replaced the file, then the same command with `--scene` |
-| The run was killed between making the file and the key's answer | An empty file, and perhaps a key nobody holds the secret of | Remove the empty file, then the same command with `--scene` |
-
-The proof reads only a plain file that is yours, readable and writable by
-you alone, with one name and no link in its place, and reads it through the
-one opening it checked.
-
-The same command without `--scene` registers a second node for the same
-domain, with another root and so another DNS record: a node is known by the
-session that registered it, and every run is a new session. The same `--out`
-is refused while its file is there: nothing is written over.
-
-**What cannot be closed here.** `key.create` answers a secret once and keeps
-only its hash. Between the moment this network stores the key and the moment
-the secret is on your disk, a lost answer, a crash or a power cut leaves a
-key whose secret nobody holds. The tool never asks for the key twice, so
-that a second key is always your decision. Such a key opens nothing, and
-stays until it is revoked by its root, which is only known if the answer
-arrived. See `services/system/RISKS.md`, "Key and connection".
-
-## Signing keys
-
-Every signing key is ML-DSA-65 (`pq-sign-ml-dsa-65`), the NIST post-quantum
-signature: the `producer` key of each store, and `jwt/access`,
-`jwt/challenge` and `jwt/updates`. Nothing in the code names a key version.
-
-- A signer uses the newest enabled ML-DSA version of its key, looked up again
-  every five minutes. A token carries that version as `kid`.
-- A verifier fetches the public key of the version a token names. Any enabled
-  version of the key is trusted.
-- To rotate a key, add a version. Signers move to it within five minutes.
-  Nothing is redeployed. A running event store keeps the version it started
-  with until its next instance.
-- To revoke what a version signed, disable it. Verifiers stop accepting it
-  within five minutes.
 - A deployment grants the keys a procedure declares and never takes one
   away. `session.upgrade` no longer signs: after it is deployed, remove its
   runtime identity's `cloudkms.signer` and `cloudkms.viewer` on `jwt/access`
@@ -1514,46 +1749,30 @@ signature: the `producer` key of each store, and `jwt/access`,
 # Take away the signing grant `session.upgrade` no longer uses.
 for ROLE in roles/cloudkms.signer roles/cloudkms.viewer; do
   gcloud kms keys remove-iam-policy-binding access --keyring=jwt --location=global \
-    --member=serviceAccount:blossm-session-upgrade@blossm-network-development.iam.gserviceaccount.com \
+    --member=serviceAccount:<SESSION_UPGRADE_RUNTIME_IDENTITY> \
     --role="$ROLE" --project=blossm-network-development --account="$OPERATOR"
 done
 
 # Take away what `challenge.issue` and the challenge gateway no longer use.
 gcloud run services remove-iam-policy-binding us-east1-event-store-core-account-1976011256 \
   --region=us-east1 --project=blossm-network-development \
-  --member='serviceAccount:blossm-challenge-issue@blossm-network-development.iam.gserviceaccount.com' \
+  --member='serviceAccount:<CHALLENGE_ISSUE_RUNTIME_IDENTITY>' \
   --role=roles/run.invoker --account="$OPERATOR"
 gcloud tasks queues remove-iam-policy-binding event-store-core-account \
   --location=us-east1 --project=blossm-network-development \
-  --member='serviceAccount:blossm-challenge-issue@blossm-network-development.iam.gserviceaccount.com' \
+  --member='serviceAccount:<CHALLENGE_ISSUE_RUNTIME_IDENTITY>' \
   --role=roles/cloudtasks.enqueuer --account="$OPERATOR"
 gcloud run services remove-iam-policy-binding us-east1-command-core-challenge-is-3479535689 \
   --region=us-east1 --project=blossm-network-development \
-  --member='serviceAccount:blossm-challenge-gateway@blossm-network-development.iam.gserviceaccount.com' \
+  --member='serviceAccount:<CHALLENGE_GATEWAY_RUNTIME_IDENTITY>' \
   --role=roles/run.invoker --account="$OPERATOR"
-
-# Rotate: add a version. It takes the key's default algorithm.
-gcloud kms keys versions create --key=access --keyring=jwt --location=global \
-  --project=blossm-network-development --account="$OPERATOR"
-
-# Revoke: disable a version.
-gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global \
-  --project=blossm-network-development --account="$OPERATOR"
-
-# Check: the newest ENABLED PQ_SIGN_ML_DSA_65 row is the one that signs.
-gcloud kms keys versions list --key=access --keyring=jwt --location=global \
-  --format="table(name.basename(),state,algorithm)" \
-  --project=blossm-network-development --account="$OPERATOR"
 ```
 
-### Token keys
+### Token keys made by hand
 
-The three token keys are created by the operator, once, in ring `jwt`. The
-deployment of each procedure that declares one grants its own access.
-From `0.0.2006` `blossm project setup` makes the ring and a signing key
-that is missing, with the same purpose and algorithm, see
-[Checking the project](#checking-the-project). It has not been run
-against this project.
+The instructions for the operator to make the three token keys by hand,
+once, in ring `jwt`, written before `blossm project setup` made signing
+keys:
 
 ```bash
 gcloud kms keyrings create jwt --location=global \
@@ -1565,81 +1784,6 @@ for KEY in access challenge updates; do
     --project=blossm-network-development --account="$OPERATOR"
 done
 ```
-
-### Authenticator secret key
-
-The secret an account shares with its authenticator app is kept encrypted
-with one key, `secret` in ring `authenticator`. The operator creates both,
-once, before the first deployment of `core.account.begin-authenticator` or
-`core.account.verify-authenticator`: a command's build creates no key, and
-a key ring and a key cannot be deleted. Creating them needs
-`roles/cloudkms.admin` on the project for the time it takes, as step 6
-does.
-
-```bash
-gcloud kms keyrings create authenticator --location=global \
-  --project=blossm-network-development --account="$OPERATOR"
-
-gcloud kms keys create secret --keyring=authenticator --location=global \
-  --purpose=encryption --rotation-period=90d --next-rotation-time=+p90d \
-  --project=blossm-network-development --account="$OPERATOR"
-
-gcloud kms keys describe secret --keyring=authenticator --location=global \
-  --project=blossm-network-development --account="$OPERATOR" \
-  --format="value(name,purpose,rotationPeriod)"
-```
-
-Every flag here is one the stable `gcloud kms` track accepts, and they are
-the ones step 6 uses for a store's `private` key: `--location`,
-`--keyring`, `--purpose`, `--rotation-period`, `--next-rotation-time`,
-`--project`, `--account` and `--format`. No `beta` or `alpha` command is
-needed. A rotation adds a version and keeps the old ones, so a secret
-encrypted before it is still read.
-
-The deployment of each command grants its own use, as for the token keys:
-`begin-authenticator` may encrypt with the key and
-`verify-authenticator` may decrypt with it. No other identity is given
-either. The `email/address` key was made the same way, by hand, and its
-creation is not written down here.
-
-### Caller name secret
-
-A command gateway names each request's caller with an HMAC of its address
-under one secret, `caller-hmac-key`, and passes on the name and never the
-address. The operator makes the secret once for each environment, before
-any command gateway is built: a gateway reads it before it listens and will
-not start without it.
-
-```bash
-gcloud auth application-default login --account="$OPERATOR"
-env -u GOOGLE_APPLICATION_CREDENTIALS \
-  blossm secret create caller-hmac-key -m "$(openssl rand -hex 32)" -e development
-```
-
-`blossm secret create` signs in with application default credentials, which
-are a login of their own and expire apart from `gcloud auth login`. If the
-shell sets `GOOGLE_APPLICATION_CREDENTIALS` to a key file that is not there,
-the command stops before it does anything; `env -u` runs it without the
-variable. Both were met on development on 2026-12-08.
-
-Each command gateway's build grants its build identity and its own runtime
-identity leave to read the secret, so a command gateway needs
-`buildServiceAccounts.<env>` in `config.yaml` and its own
-`runtimeServiceAccounts.<env>` in its `blossm.yaml`, or the CLI refuses it.
-No other service is granted it.
-
-Replacing the secret gives every caller a new name and starts every count
-of requests again. Replace it only when it may have been read by someone
-who should not have it.
-
-The application keeps no address, but Google's request logs do, and they
-are outside what the application controls. Cloud Run writes each request's
-remote address to its request log, and a load balancer with logging on
-writes it too. An operator who does not want them kept can exclude Cloud
-Run request logs with a Logs Router exclusion on the `_Default` sink,
-shorten the retention of the log bucket, give the log reader roles only to
-those who need them, and turn logging off on the load balancer's backend
-services.
 
 ### Moving a key made before ML-DSA
 
@@ -1660,7 +1804,8 @@ gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global 
   --project=blossm-network-development --account="$OPERATOR"
 ```
 
-## Not covered
+
+### Not covered
 
 - **Other services.** The other event stores, and all facts, commands and
   gateways. Each needs its own runtime identity and bindings. The session start
@@ -1680,7 +1825,7 @@ gcloud kms keys versions disable 1 --key=access --keyring=jwt --location=global 
 - **Redis and MongoDB.** Not used. The previous addresses are removed. The
   cache is under [The cache](#the-cache).
 
-## Unverified
+### Unverified
 
 Local verification on 2026-11-19 assembled this exact session procedure with the
 companion Toolbox source. Its generated Node24.22.1 service ran against a
@@ -1688,8 +1833,8 @@ disposable PostgreSQL17 database, using workspace-linked packages: all nine
 generated handler and HTTP integration checks passed. The generated build names,
 Cloud SQL attachment, secret reference and service identities match this guide.
 That run predates the release. The published packages have since been verified
-in the registry, see [Toolbox release](#toolbox-release). The subsequent registry-installed session verification is recorded in
-[Toolbox release](#toolbox-release). These checks do not establish container-build
+in the registry, see [Release history](#release-history). The subsequent registry-installed session verification is recorded in
+[Release history](#release-history). These checks do not establish container-build
 or live GCP behavior.
 
 These follow from reading the generator and gcloud's documented behavior. None

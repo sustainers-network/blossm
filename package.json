@@ -24,6 +24,7 @@
     "check-imports": "node tools/check_imports.mjs",
     "check-behaviour": "node tools/check_behaviour.mjs",
     "check-comments": "node tools/check_comments.mjs",
+    "check-docs": "node tools/check_docs.mjs",
     "architecture": "node tools/architecture/build.mjs",
     "check-architecture": "node tools/architecture/build.mjs --check",
     "test-units": "node tools/test_units.mjs",
@@ -86,7 +87,7 @@
     ]
   },
   "dependencies": {
-    "@blossm/cli": "0.0.2010",
+    "@blossm/cli": "0.0.2011",
     "global": "^4.4.0"
   }
 }

@@ -3,10 +3,14 @@
 As the operator reported on 2026-12-07, every procedure of the core auth
 network is deployed in `development`: see the [README](../README.md#status)
 for what that rests on. This page lists what a
-procedure needs from the environment, measured against the setup in the
-inherited [Toolbox README](https://github.com/blossm-network/toolbox#setup-deployment-infrastructure),
-and where this project deliberately differs from it. Read it before the first
-deploy of a new procedure, or of any procedure into a new environment.
+procedure of this network needs from the environment, and what is still
+done by hand here. What any procedure needs, and what `blossm project check`
+and `blossm project setup` read and make for it, is the Toolbox's: see
+[Setup deployment infrastructure](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#setup-deployment-infrastructure)
+and [Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment),
+at the source of the pinned `@blossm/cli` `0.0.2011`. Read this page before
+the first deploy of a new procedure, or of any procedure into a new
+environment.
 
 **The operator runs every gcloud command here.** For `development` the
 `secrets-bucket` and `email` key rings, the `email/address` key and both
@@ -19,12 +23,12 @@ stops at the first whose service does not come up as expected: a new ready
 revision, running as the procedure's own identity, with no error in its log,
 and for a gateway an answer on `/_check-in`. `--from <directory>` resumes.
 
-| Topic | Inherited README | This project | Still to do |
-| --- | --- | --- | --- |
-| Runtime identity | Every service runs as the project's default compute account, which holds invoker, storage and KMS roles for the whole project | One service account per service, named in the procedure's `blossm.yaml` | The build identity's one-time leave to grant a store its database, see below |
-| Secrets | A `secrets-bucket` key ring and a storage bucket, named in `config.yaml` | Ring and bucket created and named | Store a new secret before the first deploy of what reads it. The deployment grants each reader |
-| Roles | A storage bucket for `roles.yaml` files, named in `config.yaml` | Bucket created and named | Nothing by hand: a gateway's deployment uploads its domain's file and grants itself read |
-| Dependencies | Each procedure lists its packages in `blossm.yaml` | Same | Nothing: `yarn check-wiring` fails an import that is not listed |
+| Topic | This project | Still to do |
+| --- | --- | --- |
+| Runtime identity | One service account per service, named in the procedure's `blossm.yaml` | The build identity's one-time leave to grant a store its database, see below |
+| Secrets | A `secrets-bucket` key ring and a storage bucket, named in `config.yaml` | Store a new secret before the first deploy of what reads it. The deployment grants each reader |
+| Roles | A storage bucket for `roles.yaml` files, named in `config.yaml` | Nothing by hand: a gateway's deployment uploads its domain's file and grants itself read |
+| Dependencies | Each procedure lists its packages in `blossm.yaml` | Nothing: `yarn check-wiring` fails an import that is not listed |
 
 ## 1. Runtime identity
 
@@ -55,13 +59,13 @@ it enqueues to and the keys it declares. The first deploy of a new identity
 needs a deployer who holds `roles/iam.serviceAccountAdmin`. So does the first
 deploy of a service that queues tasks: tasks are delivered as the service's
 own identity, and the deployer gives it leave to act as itself. See
-[Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/master/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
+[Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
 
 From `@blossm/cli` `0.0.1967` an event store's build also grants its identity
 the database: `roles/cloudsql.client` on the project and the password secret.
 The build identity needs leave to make those two grants, set up once per
-environment, see "What the build identity needs for a PostgreSQL store" in the
-[generator README](https://github.com/blossm-network/toolbox/blob/master/packages/cli/utils/merge_cli_template/README.md).
+environment, see
+[What the build identity needs for a PostgreSQL store](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/packages/cli/utils/merge_cli_template/README.md#what-the-build-identity-needs-for-a-postgresql-store).
 A declared key must exist before the deploy that grants it. `jwt/access`,
 `jwt/challenge`, `jwt/updates` and `email/address` do.
 
@@ -81,10 +85,14 @@ own. A procedure that names none is failed by `yarn check-wiring`, and from
 
 ## 2. Secrets
 
-The inherited README's Secrets section applies unchanged. A secret is a file
-`<name>.txt.encrypted` in the secrets bucket, encrypted with a key of the same
-name in the global key ring `secrets-bucket`. `blossm secret create` makes the
-key if needed, encrypts and uploads.
+The key ring `secrets-bucket` and the secrets bucket are made by
+`blossm project setup`, which also gives the operator the roles on them
+that storing a secret takes: see
+[Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#setting-up-a-projects-apis-registry-identities-and-buckets).
+`config.yaml` names the bucket under `secretsBuckets`. A secret is a file
+`<name>.txt.encrypted` in that bucket, encrypted with a key of the same
+name in the ring. `blossm secret create` makes the key if needed, encrypts
+and uploads.
 
 Procedures that read a secret, and so cannot work until it exists:
 
@@ -97,28 +105,13 @@ Procedures that read a secret, and so cannot work until it exists:
 The email command's own README names its secret `mailgun-api-key`, and the
 code reads `railgun-authenticator-password`. Settle the name before storing it.
 
-One-time setup, per environment:
+Store each secret from a file, so that the value stays out of the command
+line and the shell's history. Run from the root of this repository, where
+`config.yaml` is:
 
 ```bash
-gcloud kms keyrings create secrets-bucket --location=global \
-  --project="$PROJECT" --account="$OPERATOR"
-
-gcloud storage buckets create "gs://$PROJECT-secrets" \
-  --location=us-east1 --uniform-bucket-level-access --public-access-prevention \
-  --project="$PROJECT" --account="$OPERATOR"
+"$(yarn --silent bin blossm)" secret create <name> -f <a file holding the value> -e development
 ```
-
-Then set `vendors.cloud.gcp.secretsBuckets.development` in `config.yaml` to
-the bucket name, and store each secret from a file so the value stays out of
-shell history:
-
-```bash
-blossm secret create email-hmac-key -f /path/to/value.txt -e development
-```
-
-Whoever runs that needs to create and encrypt with keys in the ring and to
-write objects to the bucket. The inherited README grants these through its
-"Blossm Developer" role.
 
 Each service that reads a secret needs two things:
 
@@ -132,30 +125,23 @@ Each service that reads a secret needs two things:
   ```
 
 - Read on the bucket. The deployment grants it to a procedure that declares
-  the key above.
+  the key above: see
+  [Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
 
 Not verified: whether a build's own test suites read real secrets. If one
 does, the build identity needs the same two grants.
 
 ## 3. Roles
 
-The inherited README's Roles section applies unchanged. Every gateway route
-that requires a privilege looks up the caller's roles, and the lookup
-downloads every `roles.yaml` from the roles bucket. With no bucket named, any
-such route fails. Routes with `privileges: none` do not read it.
-
-```bash
-gcloud storage buckets create "gs://$PROJECT-roles" \
-  --location=us-east1 --uniform-bucket-level-access --public-access-prevention \
-  --project="$PROJECT" --account="$OPERATOR"
-```
-
-Set `vendors.cloud.gcp.rolesBuckets.development` in `config.yaml`. Nothing is
-uploaded by hand: deploying a domain's command or fact gateway uploads the
-`roles.yaml` beside the gateway's folder, as the build identity, to
-`<service>/domains/<domain>/roles.yaml` in the bucket (`@blossm/cli` 0.0.1984
-or later). A changed role file takes effect when one of its domain's gateways
-is deployed again. A role file deleted from the repository stays in the bucket
+Every gateway route that requires a privilege looks up the caller's roles in
+the roles bucket, which `blossm project setup` makes and `config.yaml`
+names under `rolesBuckets`: see
+[Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#setting-up-a-projects-apis-registry-identities-and-buckets).
+With no bucket named, any such route fails. Routes with `privileges: none`
+do not read it. Nothing is uploaded by hand: deploying a domain's command
+or fact gateway uploads the `roles.yaml` beside the gateway's folder. A
+changed role file takes effect when one of its domain's gateways is
+deployed again. A role file deleted from the repository stays in the bucket
 until someone deletes it there, and every file in the bucket counts.
 
 Roles files exist for `core.account`, `core.group`, `core.scene`,
@@ -195,8 +181,12 @@ until those environments get a project, registry and identities.
 ## 7. Views
 
 Views are kept in PostgreSQL (`@blossm/postgres-view-store`,
-`vendors.viewStore` in `config.yaml`), in a database of their own: see "Views"
-in [DEVELOPMENT_SETUP.md](DEVELOPMENT_SETUP.md) for the one-time setup. There
+`vendors.viewStore` in `config.yaml`), in a database of their own. What a
+store kept in PostgreSQL needs, and what `blossm project setup` makes of
+it, is under
+[A store kept in PostgreSQL](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/README.md#a-store-kept-in-postgresql). This
+network's database and login names are under
+[This network's choices](DEVELOPMENT_SETUP.md#this-networks-choices). There
 are two, each with its projection: `sessions`, behind the view gateway
 scoped to the `session` context, and `scenes`, shown by group, behind the root
 view gateway. A view with another context needs its own gateway. What they
@@ -208,8 +198,8 @@ Nothing limits how fast a client may call a gateway until the environment has
 a load balancer with a Cloud Armor policy. `config.yaml` names one under
 `vendors.cloud.gcp.loadBalancers.<env>`; without an entry, gateways are mapped
 straight onto their services as before. The operator creates the shared parts
-once, see "Gateways behind a load balancer" in the
-[Toolbox README](https://github.com/blossm-network/toolbox#readme). Sign-in
+once, see
+[Gateways behind a load balancer](https://github.com/blossm-network/toolbox/blob/5ba1fec9affd6237de69e324015856d45d319218/packages/cli/utils/merge_cli_template/README.md#gateways-behind-a-load-balancer). Sign-in
 codes are limited per caller only behind it, see `services/core/RISKS.md`.
 
 ## 9. Known risks
