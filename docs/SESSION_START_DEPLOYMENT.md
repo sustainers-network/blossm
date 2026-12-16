@@ -1,5 +1,12 @@
 # Session start deployment
 
+**Historical record, 2026-11-20 to 2026-11-23.** This is how the first four
+services were deployed, kept as evidence of what was done and seen then. It
+is not the current setup method, and its commands are not a procedure to
+run again: see "Where things are" in
+[DEVELOPMENT_SETUP.md](DEVELOPMENT_SETUP.md#where-things-are). Statuses
+below were true when written and are not read again.
+
 Status on 2026-11-23: **all four services are deployed, and a real `start`
 request through the public gateway returned `202` with a signed `access`
 cookie, four stored events and a new block covering them.** See [Deployment results](#deployment-results). This guide

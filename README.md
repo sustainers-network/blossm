@@ -3,7 +3,7 @@
 The Blossm core-layer services: sessions, accounts, principals, roles, scenes and
 the domains built on them. They are built with the Toolbox library, which supplies
 the procedure runtime and the `blossm` CLI. See the
-[Toolbox documentation](https://github.com/blossm-network/toolbox) for how
+[Toolbox documentation](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md), at the source of the pinned CLI, for how
 procedures are written, tested and connected to a core layer.
 
 They are working towards providing projects built on top access to progressive
@@ -51,12 +51,15 @@ only names: no deployment has created them or granted them anything.
 - **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.2010`.
   Install with Node 24.22.1, Yarn Classic 1.22.22 and
   `yarn install --frozen-lockfile`.
-- **Setup.** One-time setup of an environment, done by the operator, is in
-  [the development setup guide](docs/DEVELOPMENT_SETUP.md). What each kind of
-  procedure needs from the environment is in
+- **Setup.** How a Blossm project is set up, checked and made ready is the
+  Toolbox's, linked from
+  [Where things are](docs/DEVELOPMENT_SETUP.md#where-things-are). This
+  network's own choices, operator tools and dated setup records are in
+  [the development setup guide](docs/DEVELOPMENT_SETUP.md). What each
+  procedure here needs from the environment is in
   [docs/NEXT_SERVICES.md](docs/NEXT_SERVICES.md).
-  [The session start guide](docs/SESSION_START_DEPLOYMENT.md) is the dated
-  record of the first four services.
+  [The session start guide](docs/SESSION_START_DEPLOYMENT.md) is the
+  historical record of the first four services.
 - **Real-time updates** go through a self-hosted Pushpin, set up by hand
   once per environment: see [the updates guide](docs/UPDATES.md).
 - **End-to-end checks** play the deployed network through its public
@@ -70,7 +73,12 @@ only names: no deployment has created them or granted them anything.
 - **Another network's node** is registered by the owner with
   `yarn -s register-node`, which keeps the node key's secret in a file
   outside every repository: see
-  [Registering another network's node](docs/DEVELOPMENT_SETUP.md#registering-another-networks-node).
+  [Registering another network's node](docs/DEVELOPMENT_SETUP.md#registering-another-networks-node),
+  the one home of the core registration sequence.
+- **Docs.** `yarn check-docs` fails a pull request with a relative link or
+  heading anchor that is not there, an unpaired `owner-excerpt` marker, or
+  a CLI version above that is not the one `package.json` and `yarn.lock`
+  pin. It does not follow links to other sites.
 
 ## Deploying
 
