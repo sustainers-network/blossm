@@ -30,6 +30,9 @@ test("reports each broken link, anchor, excerpt marker and pin in the fixture", 
     "missing-file docs/gone.md README.md",
     "pin-stated 1.0.1 README.md",
     "pin-unstated docs/DEVELOPMENT_SETUP.md",
+    // Concrete IAM identities, in fenced code too; placeholders pass.
+    "identity 63 docs/guide.md",
+    "identity 64 docs/guide.md",
   ].sort());
   // Code, fenced or inline, and other sites are not read as links.
   assert.deepEqual(notes, ["14 relative links and 2 owner-excerpt blocks in 2 Markdown files"]);

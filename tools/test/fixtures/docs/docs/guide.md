@@ -56,3 +56,10 @@ Another underlined
 [good]: #underlined-title
 [bad]: missing-by-reference.md
 [bad anchor]: #nowhere-by-reference
+
+Identities are placeholders: `serviceAccount:<BUILD_IDENTITY>`, `<name>@<project>.iam.gserviceaccount.com`.
+
+```bash
+--member="user:operator@example.com"
+BUILD="blossm-build@$PROJECT.iam.gserviceaccount.com"
+```

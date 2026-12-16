@@ -14,7 +14,10 @@
 //   - a CLI pin that disagrees: package.json's exact `@blossm/cli`, the
 //     version yarn.lock holds for it, and every "pins `@blossm/cli` to
 //     exactly `<version>`" in the docs must be one version, and each file
-//     in PIN_STATED must say it.
+//     in PIN_STATED must say it;
+//   - a concrete IAM identity, a `user:`, `group:` or `serviceAccount:`
+//     member with an address or a service-account address, anywhere in
+//     the file. Docs name them with placeholders such as <BUILD_IDENTITY>.
 // Links to other sites are not followed. Test fixtures are not read.
 // Usage: node tools/check_docs.mjs
 import fs from "node:fs";
@@ -102,6 +105,8 @@ const MARKER = /<!--\s*owner-excerpt/;
 const LINE = /^<!-- owner-excerpt:(start|end) (\S+) -->$/;
 const ID = /^[a-z0-9-]+$/;
 
+const IDENTITY = /\b(?:user|group|serviceAccount):[\w.%+-]+@|[\w.%+-]+@[^\s"'`<>]*\.iam\.gserviceaccount\.com/;
+
 // The files that must say which CLI version is pinned.
 export const PIN_STATED = ["README.md", "docs/DEVELOPMENT_SETUP.md"];
 const STATED = /pins `@blossm\/cli` to exactly\s+`([^`]+)`/g;
@@ -176,6 +181,8 @@ export const check = (root) => {
     // a marker.
     for (const { line, raw, code } of lined(text)) {
       const where = `${file}:${line}`;
+      if (IDENTITY.test(raw))
+        fail(`identity ${line}`, file, `${where} names a concrete IAM identity; use a placeholder such as <BUILD_IDENTITY>`);
       const marker = raw.match(LINE);
       if (!marker) {
         if (!code && MARKER.test(raw.replace(/`[^`]*`/g, "")))
