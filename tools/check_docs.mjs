@@ -170,8 +170,10 @@ export const check = (root) => {
       }
     }
 
-    // Markers are read on every line, fenced or not: one in a fence, or
-    // any marker-shaped comment that is not exactly a marker, fails.
+    // Markers are read on every line. An exact marker line inside a fence
+    // fails. A marker-shaped comment that is not exactly a marker fails
+    // outside fences; inside a fence it is example text and is not read as
+    // a marker.
     for (const { line, raw, code } of lined(text)) {
       const where = `${file}:${line}`;
       const marker = raw.match(LINE);

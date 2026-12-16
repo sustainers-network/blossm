@@ -106,7 +106,8 @@ The email command's own README names its secret `mailgun-api-key`, and the
 code reads `railgun-authenticator-password`. Settle the name before storing it.
 
 Store each secret from a file, so that the value stays out of the command
-line and the shell's history:
+line and the shell's history. Run from the root of this repository, where
+`config.yaml` is:
 
 ```bash
 "$(yarn --silent bin blossm)" secret create <name> -f <a file holding the value> -e development
