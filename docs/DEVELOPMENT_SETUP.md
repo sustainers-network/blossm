@@ -51,7 +51,7 @@ move to the new release's source.
   [UPDATES.md](UPDATES.md). What each service leaves open: its `RISKS.md`,
   listed in the [README](../README.md#status).
 
-### Historical records
+### Dated records
 
 [Historical records](#historical-records) keeps the dated record of how
 `development` was set up, by hand before `blossm project setup` existed,
@@ -419,7 +419,10 @@ markers paired.
   not writable by the owner's group or by anyone else, and is in no
   repository, so that no directory above it holds a `.git`. A directory
   made with `mkdir -m 700` under the owner's home, outside every checkout,
-  will do. The directories above it are not looked at.
+  will do. The tool looks at that directory's owner and permissions
+  only: above it, it looks for a `.git` and nothing else. Every directory
+  above it must be one that nobody but the owner and the system can
+  change, or something could be put in the file's place.
 - A label for the key.
 - Leave to publish one TXT record in the satellite's domain.
 - A terminal. The code and the wait for DNS are read from it, and a run
@@ -428,12 +431,15 @@ markers paired.
 
 ### The command
 
+`<CORE_NETWORK>` is `development.blossm.network`, the one network
+`tools/register_node.mjs` may be pointed at: it refuses any other.
+
 <!-- owner-excerpt:start core-registration.command -->
 Run from the root of this repository:
 
 ```bash
 yarn -s register-node \
-  --core-network development.blossm.network \
+  --core-network <CORE_NETWORK> \
   --node-network <the satellite's domain, lower case> \
   --email <an address you can read> \
   --out <an absolute path of a file that is not there, in a directory of yours alone> \
@@ -442,19 +448,19 @@ yarn -s register-node \
 
 | Flag | What it takes |
 | --- | --- |
-| `--core-network` | `development.blossm.network`, every time: the one network the tool may be pointed at |
+| `--core-network` | `<CORE_NETWORK>`, every time: the one network the tool is pinned to |
 | `--node-network` | The satellite's domain, in lower case, not this network's or under it |
 | `--email` | The address the code is mailed to |
-| `--out` | Where the secret is kept, as under [Before the run](#before-the-run) |
+| `--out` | Where the secret is kept, as under "Before the run" |
 | `--key-name` | A label for the key, not blank |
-| `--scene <root>` | Optional. Carry on with the node an earlier run registered, found by its scene's root as that run printed it: see [Recovery](#recovery) |
+| `--scene <root>` | Optional. Carry on with the node an earlier run registered, found by its scene's root as that run printed it: see "Recovery" |
 | `--no-wait` | Optional. Stop with exit 3, instead of waiting, while the DNS record is not served yet |
 
 Only the connection proof, for a key whose secret an earlier run kept:
 
 ```bash
 yarn -s register-node \
-  --core-network development.blossm.network \
+  --core-network <CORE_NETWORK> \
   --node-network <the satellite's domain> \
   --out <the file that run wrote> \
   --prove <the key's root>
@@ -524,7 +530,7 @@ request 90 seconds.
 | Code | Meaning |
 | --- | --- |
 | 0 | Done: the key opens a connection for the satellite's network. With `--prove`, the kept key does |
-| 1 | A request failed, or the run stopped part way. The line it ends with says where, and [Recovery](#recovery) says what to run |
+| 1 | A request failed, or the run stopped part way. The line it ends with says where, and "Recovery" says what to run |
 | 2 | Refused before anything was sent: a flag, or an `--out` that will not do |
 | 3 | Waiting: the DNS record is not served yet, and `--no-wait` was given |
 <!-- owner-excerpt:end core-registration.exit-codes -->
@@ -567,9 +573,11 @@ authenticates nothing, and a connection token it opened is refused on
 strict routes. Asking again for a revoked key is answered 204. The
 sessions its connection started are not ended, but are refused on strict
 routes from their next request: see `services/system/RISKS.md`, "Key and
-connection", and [`key.revoke`](CORE_AUTH_BEHAVIOUR.md#csystemkeyrevoke).
+connection", and the `C.system.key.revoke` row of
+`docs/CORE_AUTH_BEHAVIOUR.md`.
 
-`register-node` never sends `key.revoke`, and no tool here does.
+`register-node` never sends `key.revoke`, and no operator tool revokes an
+existing key: an owner has no ready command for it yet.
 
 To replace a key, make another with `--scene <the scene's root>`, which
 registers nothing, hand it to the satellite as above, and only then revoke
@@ -584,8 +592,9 @@ start again through the new key's connection.
 | --- | --- | --- |
 | Before "Registered the node" was printed | Nothing, or a node nobody knows the root of, which does nothing | The same command again |
 | After the node was registered, verified or not | The node and its scene | The same command with `--scene <the scene's root, as printed>`. It registers nothing, enters the scene and goes on from the DNS check |
-| "Making the key failed" | No file. Perhaps a key nobody holds the secret of, which opens nothing | The same command with `--scene`. It makes another key |
-| "did not open a connection", or the run died after "Made the key" | The file with the secret, and the key | Only the proof: the `--prove` command under [The command](#the-command) |
+| "Making the key failed", and not "The file was not removed" | No file. Perhaps a key nobody holds the secret of, which opens nothing | The same command with `--scene`. It makes another key |
+| "Making the key failed" and "The file was not removed" | Something replaced the file or its directory while the key was asked for. Perhaps a key nobody holds the secret of | Use neither that path nor that directory again. Find out what replaced it, then the same command with `--scene` and an `--out` in a fresh directory of the owner's alone |
+| "did not open a connection", or the run died after "Made the key" | The file with the secret, and the key | Only the proof: the `--prove` command under "The command" |
 | "could not be written whole" | A key, and a file with part of its secret, or no file when nothing was written | Revoke that key, remove the file, then the same command with `--scene` |
 | "moved or replaced while the key ... was made" | A key whose secret was written nowhere | Revoke that key, find out what replaced the file, then the same command with `--scene` |
 | The run was killed between making the file and the key's answer | An empty file, and perhaps a key nobody holds the secret of | Remove the empty file, then the same command with `--scene` |
@@ -616,21 +625,18 @@ Every signing key is ML-DSA-65 (`pq-sign-ml-dsa-65`), the NIST post-quantum
 signature: the `producer` key of each store, and `jwt/access`,
 `jwt/challenge` and `jwt/updates`. Nothing in the code names a key version.
 
-- A signer uses the newest enabled ML-DSA version of its key, looked up again
-  every five minutes. A token carries that version as `kid`.
-- A verifier fetches the public key of the version a token names. Any enabled
-  version of the key is trusted.
-- To rotate a key, add a version. Signers move to it within five minutes.
-  Nothing is redeployed. A running event store keeps the version it started
-  with until its next instance.
-- To revoke what a version signed, disable it. Verifiers stop accepting it
-  within five minutes.
-- A deployment grants the keys a procedure declares and never takes one
-  away, and never takes an invoker or queue grant away either. A grant a
-  procedure no longer uses is removed by hand, with a temporary
-  `roles/cloudkms.admin`, `roles/run.admin` or `roles/cloudtasks.admin` on
-  the operator. The removals made on 2026-12-08 are under
-  [Grants removed by hand](#grants-removed-by-hand).
+How a procedure declares a key, what its deployment grants for each use,
+and how signers and verifiers follow a rotation or a disabled version are
+the Toolbox's: see
+[Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
+A deployment grants the keys a procedure declares and never takes one
+away, and never takes an invoker or queue grant away either. Here a grant
+a procedure no longer uses is removed by hand, with a temporary
+`roles/cloudkms.admin`, `roles/run.admin` or `roles/cloudtasks.admin` on
+the operator. The removals made on 2026-12-08 are under
+[Grants removed by hand](#grants-removed-by-hand).
+
+Rotating, revoking and checking `jwt/access`, as the operator:
 
 ```bash
 # Rotate: add a version. It takes the key's default algorithm.
@@ -649,23 +655,13 @@ gcloud kms keys versions list --key=access --keyring=jwt --location=global \
 
 ### Token keys
 
-The three token keys are created by the operator, once, in ring `jwt`. The
-deployment of each procedure that declares one grants its own access.
-From `0.0.2006` `blossm project setup` makes the ring and a signing key
-that is missing, with the same purpose and algorithm, see
+`jwt/access`, `jwt/challenge` and `jwt/updates`, in `global`, sign and
+verify tokens. `blossm project setup` makes the ring and each signing key
+that is missing: see
 [A zone and the keys procedures sign with](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#a-zone-and-the-keys-procedures-sign-with).
-It has not been run against this project.
-
-```bash
-gcloud kms keyrings create jwt --location=global \
-  --project=blossm-network-development --account="$OPERATOR"
-
-for KEY in access challenge updates; do
-  gcloud kms keys create "$KEY" --keyring=jwt --location=global \
-    --purpose=asymmetric-signing --default-algorithm=pq-sign-ml-dsa-65 \
-    --project=blossm-network-development --account="$OPERATOR"
-done
-```
+It has not been run against this project. The deployment of each
+procedure that declares one grants its own access. How the three were
+first made by hand is under [Token keys made by hand](#token-keys-made-by-hand).
 
 ### Authenticator secret key
 
@@ -673,9 +669,9 @@ The secret an account shares with its authenticator app is kept encrypted
 with one key, `secret` in ring `authenticator`. The operator creates both,
 once, before the first deployment of `core.account.begin-authenticator` or
 `core.account.verify-authenticator`: a command's build creates no key, and
-a key ring and a key cannot be deleted. Creating them needs
-`roles/cloudkms.admin` on the project for the time it takes, as step 6
-does.
+a key ring and a key cannot be deleted. `blossm project setup` makes
+signing keys only, so no tool makes this one. Creating them needs
+`roles/cloudkms.admin` on the project for the time it takes.
 
 ```bash
 gcloud kms keyrings create authenticator --location=global \
@@ -691,7 +687,8 @@ gcloud kms keys describe secret --keyring=authenticator --location=global \
 ```
 
 Every flag here is one the stable `gcloud kms` track accepts, and they are
-the ones step 6 uses for a store's `private` key: `--location`,
+the ones a store's `private` key was made with
+([step 6](#6-per-store-blockchain-keys)): `--location`,
 `--keyring`, `--purpose`, `--rotation-period`, `--next-rotation-time`,
 `--project`, `--account` and `--format`. No `beta` or `alpha` command is
 needed. A rotation adds a version and keeps the old ones, so a secret
@@ -744,10 +741,13 @@ services.
 
 ## Historical records
 
-These are dated records of how `development` was set up and what was
-seen, kept as evidence. They are not the current setup method, which is
-under [Where things are](#where-things-are). Each command in them names
-this project's resources as they were then and is not a procedure to run
+These are the instructions written while `development` was set up,
+and dated records of what was done and seen, kept as evidence. They are
+not the current setup method, which is under
+[Where things are](#where-things-are). An instruction here is not a record
+that it was run: only a result with its own date or evidence is. Each
+command names this project's resources as they were then, with service
+accounts shown as named placeholders, and is not a procedure to run
 again. A status here was true when it was written, and none is read
 again.
 
@@ -758,7 +758,8 @@ events from the session start path and creates blocks, see
 [SESSION_START_DEPLOYMENT.md](SESSION_START_DEPLOYMENT.md#deployment-results).
 Status lines in the tables below describe the state before the first deploy.
 The sections below list what the first Blossm service needed in project
-`blossm-network-development`, and the commands the operator ran.
+`blossm-network-development`, and the commands written for the operator
+to run.
 
 ### Confirmed and outstanding
 
@@ -786,7 +787,7 @@ it live; later operator checks are dated in their rows or under
 | Dry run passed, generated names confirmed | Outstanding, step 5 |
 | Per-store KMS ring and keys | Outstanding, step 6 |
 | Deployment and runtime IAM bindings | Outstanding, steps 7, 8 and 10 |
-| Toolbox release with PostgreSQL support | Published and verified in the registry, see [Toolbox release](#toolbox-release) |
+| Toolbox release with PostgreSQL support | Published and verified in the registry, see [Release history](#release-history) |
 | Fresh `yarn install --frozen-lockfile` of this repository with `@blossm/cli` `0.0.2010` | Verified locally on 2026-12-15; run the install in your checkout too |
 
 ### Project checks run here
@@ -1141,9 +1142,10 @@ built with, not the newest.
 
 ### The first service, set up by hand
 
-From 2026-11-19 to 2026-12-04 the first service was set up by hand with
-the commands below, before `blossm project setup` made the identities,
-buckets, key ring and their roles. Scope was one service,
+These are the instructions written for setting up the first service by
+hand, from 2026-11-19, before `blossm project setup` made the identities,
+buckets, key ring and their roles. Which of them were run, and when, is
+said only where a row or a result is dated. Scope was one service,
 `services/core/domains/session/event_store`, built by the Toolbox
 library's event-store generator with the PostgreSQL adapter. Everything
 else is listed under [Not covered](#not-covered).
@@ -1240,9 +1242,9 @@ project and account explicitly, and its region or location where one applies.
 
 ```bash
 OPERATOR="<OPERATOR_ACCOUNT>"
-BUILD="blossm-build@blossm-network-development.iam.gserviceaccount.com"
-RUNTIME="blossm-session@blossm-network-development.iam.gserviceaccount.com"
-EXECUTER="executer@blossm-network-development.iam.gserviceaccount.com"
+BUILD="<BUILD_IDENTITY>"
+RUNTIME="<SESSION_RUNTIME_IDENTITY>"
+EXECUTER="<EXECUTER_IDENTITY>"
 SERVICE="us-east1-event-store-core-session-623237703"
 RING="us-east1-event-store-core-session-623237703-blockchain"
 ```
@@ -1586,7 +1588,7 @@ operator roles, both removed afterwards: `roles/secretmanager.admin` (steps 1,
      --project=blossm-network-development --account="$OPERATOR"
    gcloud projects get-iam-policy blossm-network-development \
      --flatten="bindings[].members" \
-     --filter="bindings.members:serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+     --filter="bindings.members:serviceAccount:<BUILD_IDENTITY>" \
      --format="table(bindings.role,bindings.condition.title)" \
      --billing-project=blossm-network-development --account="$OPERATOR"
    ```
@@ -1657,7 +1659,7 @@ operator roles, both removed afterwards: `roles/secretmanager.admin` (steps 1,
 
    ```bash
    gcloud secrets add-iam-policy-binding blossm-views-postgres-password \
-     --member="serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+     --member="serviceAccount:<BUILD_IDENTITY>" \
      --role="roles/secretmanager.admin" \
      --project=blossm-network-development --account="$OPERATOR"
    ```
@@ -1678,8 +1680,8 @@ gcloud iam service-accounts create cloud-run-pubsub-invoker \
   --display-name="Pub/Sub push delivery to projections" \
   --project=blossm-network-development --account="$OPERATOR"
 gcloud iam service-accounts add-iam-policy-binding \
-  cloud-run-pubsub-invoker@blossm-network-development.iam.gserviceaccount.com \
-  --member="serviceAccount:blossm-build@blossm-network-development.iam.gserviceaccount.com" \
+  <PUSH_IDENTITY> \
+  --member="serviceAccount:<BUILD_IDENTITY>" \
   --role="roles/iam.serviceAccountUser" \
   --project=blossm-network-development --account="$OPERATOR"
 ```
@@ -1721,23 +1723,40 @@ at a dead letter and send it again is under [Dead letters](#dead-letters).
 # Take away the signing grant `session.upgrade` no longer uses.
 for ROLE in roles/cloudkms.signer roles/cloudkms.viewer; do
   gcloud kms keys remove-iam-policy-binding access --keyring=jwt --location=global \
-    --member=serviceAccount:blossm-session-upgrade@blossm-network-development.iam.gserviceaccount.com \
+    --member=serviceAccount:<SESSION_UPGRADE_RUNTIME_IDENTITY> \
     --role="$ROLE" --project=blossm-network-development --account="$OPERATOR"
 done
 
 # Take away what `challenge.issue` and the challenge gateway no longer use.
 gcloud run services remove-iam-policy-binding us-east1-event-store-core-account-1976011256 \
   --region=us-east1 --project=blossm-network-development \
-  --member='serviceAccount:blossm-challenge-issue@blossm-network-development.iam.gserviceaccount.com' \
+  --member='serviceAccount:<CHALLENGE_ISSUE_RUNTIME_IDENTITY>' \
   --role=roles/run.invoker --account="$OPERATOR"
 gcloud tasks queues remove-iam-policy-binding event-store-core-account \
   --location=us-east1 --project=blossm-network-development \
-  --member='serviceAccount:blossm-challenge-issue@blossm-network-development.iam.gserviceaccount.com' \
+  --member='serviceAccount:<CHALLENGE_ISSUE_RUNTIME_IDENTITY>' \
   --role=roles/cloudtasks.enqueuer --account="$OPERATOR"
 gcloud run services remove-iam-policy-binding us-east1-command-core-challenge-is-3479535689 \
   --region=us-east1 --project=blossm-network-development \
-  --member='serviceAccount:blossm-challenge-gateway@blossm-network-development.iam.gserviceaccount.com' \
+  --member='serviceAccount:<CHALLENGE_GATEWAY_RUNTIME_IDENTITY>' \
   --role=roles/run.invoker --account="$OPERATOR"
+```
+
+### Token keys made by hand
+
+The instructions for the operator to make the three token keys by hand,
+once, in ring `jwt`, written before `blossm project setup` made signing
+keys:
+
+```bash
+gcloud kms keyrings create jwt --location=global \
+  --project=blossm-network-development --account="$OPERATOR"
+
+for KEY in access challenge updates; do
+  gcloud kms keys create "$KEY" --keyring=jwt --location=global \
+    --purpose=asymmetric-signing --default-algorithm=pq-sign-ml-dsa-65 \
+    --project=blossm-network-development --account="$OPERATOR"
+done
 ```
 
 ### Moving a key made before ML-DSA
@@ -1788,8 +1807,8 @@ disposable PostgreSQL17 database, using workspace-linked packages: all nine
 generated handler and HTTP integration checks passed. The generated build names,
 Cloud SQL attachment, secret reference and service identities match this guide.
 That run predates the release. The published packages have since been verified
-in the registry, see [Toolbox release](#toolbox-release). The subsequent registry-installed session verification is recorded in
-[Toolbox release](#toolbox-release). These checks do not establish container-build
+in the registry, see [Release history](#release-history). The subsequent registry-installed session verification is recorded in
+[Release history](#release-history). These checks do not establish container-build
 or live GCP behavior.
 
 These follow from reading the generator and gcloud's documented behavior. None

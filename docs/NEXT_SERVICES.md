@@ -85,10 +85,14 @@ own. A procedure that names none is failed by `yarn check-wiring`, and from
 
 ## 2. Secrets
 
-The inherited README's Secrets section applies unchanged. A secret is a file
-`<name>.txt.encrypted` in the secrets bucket, encrypted with a key of the same
-name in the global key ring `secrets-bucket`. `blossm secret create` makes the
-key if needed, encrypts and uploads.
+The key ring `secrets-bucket` and the secrets bucket are made by
+`blossm project setup`, which also gives the operator the roles on them
+that storing a secret takes: see
+[Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#setting-up-a-projects-apis-registry-identities-and-buckets).
+`config.yaml` names the bucket under `secretsBuckets`. A secret is a file
+`<name>.txt.encrypted` in that bucket, encrypted with a key of the same
+name in the ring. `blossm secret create` makes the key if needed, encrypts
+and uploads.
 
 Procedures that read a secret, and so cannot work until it exists:
 
@@ -101,28 +105,12 @@ Procedures that read a secret, and so cannot work until it exists:
 The email command's own README names its secret `mailgun-api-key`, and the
 code reads `railgun-authenticator-password`. Settle the name before storing it.
 
-One-time setup, per environment:
+Store each secret from a file, so that the value stays out of the command
+line and the shell's history:
 
 ```bash
-gcloud kms keyrings create secrets-bucket --location=global \
-  --project="$PROJECT" --account="$OPERATOR"
-
-gcloud storage buckets create "gs://$PROJECT-secrets" \
-  --location=us-east1 --uniform-bucket-level-access --public-access-prevention \
-  --project="$PROJECT" --account="$OPERATOR"
+npx --no-install blossm secret create <name> -f <a file holding the value> -e development
 ```
-
-Then set `vendors.cloud.gcp.secretsBuckets.development` in `config.yaml` to
-the bucket name, and store each secret from a file so the value stays out of
-shell history:
-
-```bash
-blossm secret create email-hmac-key -f /path/to/value.txt -e development
-```
-
-Whoever runs that needs to create and encrypt with keys in the ring and to
-write objects to the bucket. The inherited README grants these through its
-"Blossm Developer" role.
 
 Each service that reads a secret needs two things:
 
@@ -136,30 +124,23 @@ Each service that reads a secret needs two things:
   ```
 
 - Read on the bucket. The deployment grants it to a procedure that declares
-  the key above.
+  the key above: see
+  [Access granted by each deployment](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
 
 Not verified: whether a build's own test suites read real secrets. If one
 does, the build identity needs the same two grants.
 
 ## 3. Roles
 
-The inherited README's Roles section applies unchanged. Every gateway route
-that requires a privilege looks up the caller's roles, and the lookup
-downloads every `roles.yaml` from the roles bucket. With no bucket named, any
-such route fails. Routes with `privileges: none` do not read it.
-
-```bash
-gcloud storage buckets create "gs://$PROJECT-roles" \
-  --location=us-east1 --uniform-bucket-level-access --public-access-prevention \
-  --project="$PROJECT" --account="$OPERATOR"
-```
-
-Set `vendors.cloud.gcp.rolesBuckets.development` in `config.yaml`. Nothing is
-uploaded by hand: deploying a domain's command or fact gateway uploads the
-`roles.yaml` beside the gateway's folder, as the build identity, to
-`<service>/domains/<domain>/roles.yaml` in the bucket (`@blossm/cli` 0.0.1984
-or later). A changed role file takes effect when one of its domain's gateways
-is deployed again. A role file deleted from the repository stays in the bucket
+Every gateway route that requires a privilege looks up the caller's roles in
+the roles bucket, which `blossm project setup` makes and `config.yaml`
+names under `rolesBuckets`: see
+[Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#setting-up-a-projects-apis-registry-identities-and-buckets).
+With no bucket named, any such route fails. Routes with `privileges: none`
+do not read it. Nothing is uploaded by hand: deploying a domain's command
+or fact gateway uploads the `roles.yaml` beside the gateway's folder. A
+changed role file takes effect when one of its domain's gateways is
+deployed again. A role file deleted from the repository stays in the bucket
 until someone deletes it there, and every file in the bucket counts.
 
 Roles files exist for `core.account`, `core.group`, `core.scene`,
@@ -199,8 +180,12 @@ until those environments get a project, registry and identities.
 ## 7. Views
 
 Views are kept in PostgreSQL (`@blossm/postgres-view-store`,
-`vendors.viewStore` in `config.yaml`), in a database of their own: see "Views"
-in [DEVELOPMENT_SETUP.md](DEVELOPMENT_SETUP.md) for the one-time setup. There
+`vendors.viewStore` in `config.yaml`), in a database of their own. What a
+store kept in PostgreSQL needs, and what `blossm project setup` makes of
+it, is under
+[A store kept in PostgreSQL](https://github.com/blossm-network/toolbox/blob/edfdcb3d809125e20a3310a77693b7549601d66e/README.md#a-store-kept-in-postgresql). This
+network's database and login names are under
+[This network's choices](DEVELOPMENT_SETUP.md#this-networks-choices). There
 are two, each with its projection: `sessions`, behind the view gateway
 scoped to the `session` context, and `scenes`, shown by group, behind the root
 view gateway. A view with another context needs its own gateway. What they

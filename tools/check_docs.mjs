@@ -3,13 +3,16 @@
 //   - a relative link whose file or directory does not exist;
 //   - a link's `#anchor` that is no heading (GitHub's slug) or `id` of the
 //     file it points at;
-//   - an owner-excerpt block that is not closed, is nested, or has an id used
-//     before. A block is the lines between
+//   - an owner-excerpt marker that is not a line of its own, exactly
 //       <!-- owner-excerpt:start <id> -->
 //       <!-- owner-excerpt:end <id> -->
-//     and is what another repository's guide quotes word for word;
-//   - README.md's "pins `@blossm/cli` to exactly `<version>`" when that is
-//     not the version package.json and yarn.lock hold.
+//     and a block that is not closed, is nested, or has an id used before.
+//     A block is the lines between the two, and is what another
+//     repository's guide quotes word for word;
+//   - a CLI pin that disagrees: package.json's exact `@blossm/cli`, the
+//     version yarn.lock holds for it, and every "pins `@blossm/cli` to
+//     exactly `<version>`" in the docs must be one version, and each file
+//     in PIN_STATED must say it.
 // Links to other sites are not followed. Test fixtures are not read.
 // Usage: node tools/check_docs.mjs
 import fs from "node:fs";
@@ -77,9 +80,38 @@ export const anchors = (text) => {
   return found;
 };
 
-const START = /<!--\s*owner-excerpt:start\s+(\S+)\s*-->/;
-const END = /<!--\s*owner-excerpt:end\s+(\S+)\s*-->/;
+const MARKER = /owner-excerpt:(start|end)/;
+const LINE = /^<!-- owner-excerpt:(start|end) (\S+) -->$/;
 const ID = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
+
+// The files that must say which CLI version is pinned.
+export const PIN_STATED = ["README.md", "docs/DEVELOPMENT_SETUP.md"];
+const STATED = /pins `@blossm\/cli` to exactly\s+`([^`]+)`/g;
+
+// Findings for the CLI pin, from the text of package.json, yarn.lock and
+// each Markdown file by its path.
+export const pinFindings = ({ manifest, lock, docs, stated = PIN_STATED }) => {
+  const found = [];
+  const fail = (key, file, message) => found.push({ key: `${key} ${file}`, path: file, message });
+  let pinned;
+  try {
+    pinned = JSON.parse(manifest).dependencies?.["@blossm/cli"];
+  } catch {}
+  if (!/^\d+\.\d+\.\d+$/.test(pinned ?? "")) {
+    fail("pin-manifest", "package.json", "package.json does not pin @blossm/cli to one exact version");
+    return found;
+  }
+  const entry = (lock ?? "").match(new RegExp(`^"?@blossm/cli@${pinned.replace(/\./g, "\\.")}"?:\\n\\s+version "([^"]+)"`, "m"));
+  if (entry?.[1] !== pinned)
+    fail("pin-lock", "yarn.lock", `yarn.lock holds ${entry?.[1] ?? "nothing"} for @blossm/cli@${pinned}, which package.json pins`);
+  for (const file of stated)
+    if (!docs[file]?.match(STATED))
+      fail("pin-unstated", file, `${file} does not say "pins \`@blossm/cli\` to exactly \`${pinned}\`"`);
+  for (const [file, text] of Object.entries(docs))
+    for (const [, said] of (text ?? "").matchAll(STATED))
+      if (said !== pinned) fail(`pin-stated ${said}`, file, `${file} says @blossm/cli ${said}; package.json pins ${pinned}`);
+  return found;
+};
 
 export const check = (root) => {
   const findings = [];
@@ -114,8 +146,13 @@ export const check = (root) => {
           fail(`missing-anchor ${target}`, file, `${where} links to ${target}, but ${linked} has no such heading`);
       }
 
-      const start = content.match(START);
-      const end = content.match(END);
+      const marker = MARKER.test(content) && content.match(LINE);
+      if (MARKER.test(content) && (!marker || content.match(/owner-excerpt:/g).length > 1)) {
+        fail(`excerpt-line ${content.trim()}`, file, `${where} has an owner-excerpt marker that is not a line of its own`);
+        continue;
+      }
+      const start = marker?.[1] === "start" && marker.slice(1);
+      const end = marker?.[1] === "end" && marker.slice(1);
       if (start) {
         const id = start[1];
         if (open) fail(`excerpt-nested ${id}`, file, `${where} opens owner-excerpt ${id} inside ${open.id}`);
@@ -138,18 +175,13 @@ export const check = (root) => {
     if (open) fail(`excerpt-open ${open.id}`, file, `${open.where} opens owner-excerpt ${open.id} and never closes it`);
   }
 
-  // The version README.md says is pinned, against package.json and yarn.lock.
-  const readme = path.join(root, "README.md");
-  const said = fs.existsSync(readme) && fs.readFileSync(readme, "utf8").match(/pins `@blossm\/cli` to exactly\s+`([^`]+)`/);
-  if (said) {
-    const pinned = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies?.["@blossm/cli"];
-    const lockFile = path.join(root, "yarn.lock");
-    const locked =
-      fs.existsSync(lockFile) &&
-      fs.readFileSync(lockFile, "utf8").match(new RegExp(`^"?@blossm/cli@${pinned?.replace(/\./g, "\\.")}"?:\\n\\s+version "([^"]+)"`, "m"))?.[1];
-    if (said[1] !== pinned || said[1] !== locked)
-      fail("pin", "README.md", `README.md says @blossm/cli ${said[1]}; package.json pins ${pinned}, yarn.lock holds ${locked || "nothing for it"}`);
-  }
+  const read = (file) => (fs.existsSync(path.join(root, file)) ? fs.readFileSync(path.join(root, file), "utf8") : undefined);
+  for (const finding of pinFindings({
+    manifest: read("package.json"),
+    lock: read("yarn.lock"),
+    docs: Object.fromEntries(files.map((file) => [file, read(file)])),
+  }))
+    findings.push(finding);
 
   return {
     findings,

@@ -29,3 +29,7 @@ Quoted.
 <!-- owner-excerpt:start Bad_Id -->
 
 <!-- owner-excerpt:start left-open -->
+
+Text then <!-- owner-excerpt:start embedded -->
+
+<!-- owner-excerpt:start a --><!-- owner-excerpt:end a -->
