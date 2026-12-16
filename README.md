@@ -48,7 +48,7 @@ only names: no deployment has created them or granted them anything.
   above it, what each setup block does and what each test case tests.
   `yarn check-comments` fails a pull request that adds one with no comment on
   the line above. It does not check that a comment is true.
-- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.2009`.
+- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.2010`.
   Install with Node 24.22.1, Yarn Classic 1.22.22 and
   `yarn install --frozen-lockfile`.
 - **Setup.** One-time setup of an environment, done by the operator, is in
