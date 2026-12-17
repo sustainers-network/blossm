@@ -15,7 +15,7 @@ events:
       - start
 
 #
-# Optionally set the stores that should be replayed when `blossm replay` is triggered.
+# Optionally set the stores that should be replayed when `"$(yarn --silent bin blossm)" replay` is triggered.
 # If omitted, all stores specified above will replay.
 #
 # replay:
