@@ -7,6 +7,8 @@ import path from "node:path";
 import { builtinModules } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "yaml";
+import lockEntries from "@blossm/merge-cli-template/src/yarn_lock.js";
+import { storeKind } from "@blossm/merge-cli-template/src/deployment_config.js";
 import { report } from "./gate.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
@@ -471,27 +473,71 @@ export const check = (
     }
   }
 
-  // e. every imported package is a production dependency of the procedure.
+  // e. every imported package is in the procedure's image. The image installs
+  // the production dependencies of the release's base manifest and of
+  // blossm.yaml, and what they ask for in turn, from the procedure's yarn.lock
+  // or else the release's lock for its kind and store.
+  const release = JSON.parse(
+    fs.readFileSync(path.join(cliSrc, "build_release/release.json"), "utf8")
+  );
   for (const p of procedures) {
     const cliDir = CLI_DIR[p.config.procedure];
     if (!cliDir) continue;
+    // A selected store's base manifest, where it has one, replaces the kind's.
+    const store = storeKind(app ?? {}, p.config.procedure);
+    const overlay = path.join(cliSrc, cliDir, store ?? "", "deploy/src");
     const base = JSON.parse(
       fs.readFileSync(
-        path.join(cliSrc, cliDir, "deploy/src/base_config.json"),
+        path.join(
+          fs.existsSync(overlay) ? overlay : path.join(cliSrc, cliDir, "deploy/src"),
+          "base_config.json"
+        ),
         "utf8"
       )
     );
+    const selected = release.locks[p.config.procedure];
+    const own = path.join(root, p.dir, "yarn.lock");
+    const entries = new Map(
+      lockEntries(
+        fs.existsSync(own)
+          ? own
+          : path.join(
+              cliSrc,
+              "build_release",
+              typeof selected == "string" ? selected : selected[store]
+            )
+      ).flatMap((e) => e.selectors.map((s) => [s, e]))
+    );
     // devDependencies do not count: the image installs production ones only.
-    const provided = { ...base.dependencies, ...p.config.dependencies };
+    // ponytail: a package reached in turn is counted as importable, as Yarn
+    // hoists it to the top unless two versions of it are installed.
+    const provided = new Set();
+    const visited = new Set();
+    const visit = (name, spec) => {
+      provided.add(name);
+      const entry = entries.get(`${name}@${spec}`);
+      if (!entry || visited.has(entry)) return;
+      visited.add(entry);
+      for (const [n, s] of Object.entries({
+        ...entry.dependencies,
+        ...entry.optionalDependencies,
+      }))
+        visit(n, s);
+    };
+    for (const [name, spec] of Object.entries({
+      ...base.dependencies,
+      ...p.config.dependencies,
+    }))
+      visit(name, spec);
     for (const file of SOURCE_FILES) {
       const src = read(root, p.dir, file);
       for (const name of src ? importedPackages(src) : [])
-        if (!(name in provided))
+        if (!provided.has(name))
           add(
             "undeclared-import",
             p.dir,
             `${file}:${name}`,
-            `${file} imports \`${name}\`, which is neither in blossm.yaml \`dependencies\` nor a runtime dependency of every ${p.config.procedure}`
+            `${file} imports \`${name}\`, which neither blossm.yaml \`dependencies\` nor the release's runtime dependencies of a ${p.config.procedure} install`
           );
     }
   }

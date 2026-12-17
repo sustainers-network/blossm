@@ -3,7 +3,7 @@ domain: key
 service: system
 
 dependencies:
-  "@blossm/errors": "*"
+  "@blossm/errors": "0.0.41"
 
 # What the build runs against this fact before deploying it.
 testing:

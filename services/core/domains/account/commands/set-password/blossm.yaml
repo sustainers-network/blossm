@@ -13,17 +13,6 @@ payload:
   # The password to have from now on.
   password: string
 
-dependencies:
-  "@blossm/crypt": "*"
-  "@blossm/errors": "*"
-
-devDependencies:
-  "mocha": "^11.6.0"
-  "chai": "^5.2.0"
-  "sinon": "^21.0.0"
-  "sinon-chai": "^4.0.0"
-  "chai-datetime": "^1.8.1"
-
 # What the build runs against this command before deploying it.
 testing:
   # Payloads for the validation made from `payload` above.

@@ -12,15 +12,7 @@ payload: {}
 
 dependencies:
   # 0.0.75 is the first that takes `expiresAt`.
-  "@blossm/jwt": ">=0.0.75"
-  "@blossm/gcp-kms": "*"
-  "@blossm/errors": "*"
-
-devDependencies:
-  "mocha": "^11.6.0"
-  "chai": "^5.2.0"
-  "sinon": "^21.0.0"
-  "sinon-chai": "^4.0.0"
+  "@blossm/jwt": "0.0.76"
 
 # What the build runs against this command before deploying it.
 testing:

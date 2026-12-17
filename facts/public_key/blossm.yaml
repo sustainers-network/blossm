@@ -1,8 +1,8 @@
 name: public-key
 
 dependencies:
-  "@blossm/gcp-kms": "*"
-  "@blossm/errors": "*"
+  "@blossm/gcp-kms": "0.0.46"
+  "@blossm/errors": "0.0.41"
 
 # The version a real key has differs by environment, so the build asks for one
 # no key has. The answers for real versions are covered by the unit tests.

@@ -10,15 +10,8 @@ contexts:
 # An object of references i.e. { root: "some-root", service: "some-service": network: "some-network"}
 payload: object
 
-dependencies:
-  "@blossm/errors": "*"
-
 devDependencies:
-  "mocha": "^11.6.0"
-  "chai": "^5.2.0"
-  "sinon": "^21.0.0"
-  "sinon-chai": "^4.0.0"
-  "@blossm/command-post": ">=0.0.315"
+  "@blossm/command-post": "0.0.318"
 
 # What the build runs against this command before deploying it.
 testing:

@@ -6,12 +6,6 @@ service: core
 contexts:
   - principal
 
-devDependencies:
-  "mocha": "^11.6.0"
-  "chai": "^5.2.0"
-  "sinon": "^21.0.0"
-  "sinon-chai": "^4.0.0"
-
 # What the build runs against this fact before deploying it.
 testing:
   # Procedures the build starts beside this fact: the real event stores it

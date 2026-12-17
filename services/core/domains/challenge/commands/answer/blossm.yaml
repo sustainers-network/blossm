@@ -35,18 +35,8 @@ payload:
     type: string
     optional: true
 
-dependencies:
-  "@blossm/errors": "*"
-  "@blossm/datetime": "*"
-  "@blossm/crypt": "*"
-
 devDependencies:
-  "@blossm/command-post": ">=0.0.315"
-  "mocha": "^11.6.0"
-  "chai": "^5.2.0"
-  "sinon": "^21.0.0"
-  "sinon-chai": "^4.0.0"
-  "chai-datetime": "^1.8.1"
+  "@blossm/command-post": "0.0.318"
 
 # What the build runs against this command before deploying it.
 testing:

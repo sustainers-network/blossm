@@ -13,23 +13,9 @@ payload:
     optional: true
 
 dependencies:
-  "@blossm/jwt": "*"
-  "@blossm/gcp-kms": "*"
-  "@blossm/duration-consts": "*"
-  "@blossm/datetime": "*"
-  "@blossm/random-int-of-length": "*"
-  "@blossm/errors": "*"
-  "@blossm/crypt": "*"
-  "@blossm/hmac": "*"
-  "@blossm/gcp-secret": "*"
-  "@blossm/validator": "*"
-
-devDependencies:
-  "mocha": "^11.6.0"
-  "chai": "^5.2.0"
-  "sinon": "^21.0.0"
-  "sinon-chai": "^4.0.0"
-  "chai-datetime": "^1.8.1"
+  "@blossm/jwt": "0.0.76"
+  "@blossm/duration-consts": "0.0.7"
+  "@blossm/random-int-of-length": "0.0.12"
 
 # What the build runs against this command before deploying it.
 testing:

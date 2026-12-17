@@ -26,19 +26,8 @@ payload:
     optional: true
 
 dependencies:
-  "@blossm/array-difference": "*"
-  "@blossm/email-validator": "*"
-  "@blossm/errors": "*"
-  "@blossm/gcp-kms": "*"
-  "@blossm/hmac": "*"
-  "@blossm/gcp-secret": "*"
-
-devDependencies:
-  "mocha": "^11.6.0"
-  "chai": "^5.2.0"
-  "sinon": "^21.0.0"
-  "sinon-chai": "^4.0.0"
-  "chai-datetime": "^1.8.1"
+  "@blossm/array-difference": "0.0.11"
+  "@blossm/email-validator": "0.0.11"
 
 # What the build runs against this command before deploying it.
 testing:

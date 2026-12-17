@@ -21,12 +21,6 @@ payload:
       service: string
       network: domain
 
-dependencies:
-  "@blossm/errors": "*"
-
-devDependencies:
-  "mocha": "^11.6.0"
-
 # What the build runs against this command before deploying it.
 testing:
   # Payloads for the validation made from `payload` above.
