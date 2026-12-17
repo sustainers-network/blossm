@@ -111,10 +111,23 @@ line and the shell's history. Run from the root of this repository, where
 [Caller name secret](DEVELOPMENT_SETUP.md#caller-name-secret) explains:
 
 ```bash
-gcloud auth application-default login --account="$OPERATOR"
-env -u GOOGLE_APPLICATION_CREDENTIALS \
-  "$(yarn --silent bin blossm)" secret create <name> -f <a file holding the value> -e development
+(
+  set -eu
+  SECRET_FILE=<a file holding the value>
+  gcloud auth application-default login --account="$OPERATOR"
+  test -s "$SECRET_FILE"
+  if env -u GOOGLE_APPLICATION_CREDENTIALS \
+    "$(yarn --silent bin blossm)" secret create <name> -f "$SECRET_FILE" -e development; then
+    rm -f "$SECRET_FILE"
+  else
+    echo "Not stored, or not known to be: the value is kept in $SECRET_FILE. Store it from that file again." >&2
+    exit 1
+  fi
+)
 ```
+
+The block stops at the first step that fails, refuses an empty file, and
+removes the file only once the value is stored.
 
 Each service that reads a secret needs two things:
 

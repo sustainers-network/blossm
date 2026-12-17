@@ -588,15 +588,26 @@ workspace, from its root:
    [Caller name secret](#caller-name-secret) explains:
 
    ```bash
-   gcloud auth application-default login --account=<the satellite operator's account>
-   env -u GOOGLE_APPLICATION_CREDENTIALS \
-     "$(yarn --silent bin blossm)" secret create <the secretName> -f <the file> -e <env>
+   (
+     set -eu
+     SECRET_FILE=<the file>
+     gcloud auth application-default login --account=<the satellite operator's account>
+     test -s "$SECRET_FILE"
+     if env -u GOOGLE_APPLICATION_CREDENTIALS \
+       "$(yarn --silent bin blossm)" secret create <the secretName> -f "$SECRET_FILE" -e <env>; then
+       rm -f "$SECRET_FILE"
+     else
+       echo "Not stored, or not known to be: the secret is kept in $SECRET_FILE. Store it from that file again." >&2
+       exit 1
+     fi
+   )
    ```
 
    Use the file. Without `-f` or `-m` the command asks for the secret at a
    prompt that shows what is typed, and `-m` puts it on the command line.
-3. Remove the file once the secret is stored.
-4. Run the satellite's `blossm project check` again. Its `core node key`
+   The block stops at the first step that fails, refuses an empty file,
+   and removes the file only once the secret is stored.
+3. Run the satellite's `blossm project check` again. Its `core node key`
    row is `EXTERNAL` once `config.yaml` names both the root and the
    `secretName`, and is never `READY`: the check reads neither the
    registration nor the secret.
@@ -751,18 +762,46 @@ not start without it.
 
 From the repository's root. The secret is made in a file only the
 operator can read, `mktemp` makes it so, and never appears in a command's
-arguments or the process list. `tr -d '\n'` keeps the newline out of the
-secret. The file is removed once the secret is stored:
+arguments or the process list. `printf '%s'`, a shell builtin, writes it
+without a newline. The file is removed once the secret is stored:
 
 ```bash
-gcloud auth application-default login --account="$OPERATOR"
-SECRET_FILE="$(mktemp)"
-openssl rand -hex 32 | tr -d '\n' > "$SECRET_FILE"
-env -u GOOGLE_APPLICATION_CREDENTIALS \
-  "$(yarn --silent bin blossm)" secret create caller-hmac-key -f "$SECRET_FILE" -e development
-rm -f "$SECRET_FILE"
-unset SECRET_FILE
+(
+  set -eu
+  gcloud auth application-default login --account="$OPERATOR"
+  SECRET_FILE="$(mktemp)"
+  SECRET="$(openssl rand -hex 32)"
+  printf '%s' "$SECRET" > "$SECRET_FILE"
+  grep -Eqx '[0-9a-f]{64}' "$SECRET_FILE"
+  if env -u GOOGLE_APPLICATION_CREDENTIALS \
+    "$(yarn --silent bin blossm)" secret create caller-hmac-key -f "$SECRET_FILE" -e development; then
+    rm -f "$SECRET_FILE"
+  else
+    echo "Not stored, or not known to be: the value is kept in $SECRET_FILE. Store it from that file again." >&2
+    exit 1
+  fi
+)
 ```
+
+The block runs in a subshell that stops at the first step that fails, in
+`sh`, `bash` or `zsh`, and leaves the shell it was pasted into as it was:
+
+- A login that is cancelled or fails ends it before anything is made, so
+  an older application default login is never used. `set -u` ends it too
+  when `OPERATOR` is not set.
+- A random-value step that fails, even after printing a value, or
+  leaves anything but 64 hex characters, ends it before the upload, so
+  an empty, short or failed value is never stored. It runs on its own,
+  not in a pipeline, whose status is only its last command's. Nothing was
+  stored: run the block again.
+- An upload that fails, or whose outcome is not known, keeps the file and
+  prints its path. Store the same value again from it with the same
+  `env -u GOOGLE_APPLICATION_CREDENTIALS "$(yarn --silent bin blossm)" secret create`
+  line, `-f` the kept file, then remove the file. The key is made only
+  once, and the upload replaces what is there.
+
+Every other `secret create` here takes the same form, with the check that
+fits its value.
 
 `blossm secret create` signs in with application default credentials, which
 are a login of their own and expire apart from `gcloud auth login`. If the
