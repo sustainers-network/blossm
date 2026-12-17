@@ -30,11 +30,12 @@ name the procedure has. The check works the id out from the procedure.
 ## Rules every row shares
 
 Read from the Toolbox packages as they are at Toolbox source
-`5ba1fec9affd6237de69e324015856d45d319218`, the release `@blossm/cli`
-0.0.2011 came from. None of this is tested in this repository except where an
-end-to-end scenario is named. The CLI pinned here does not fix which versions
-of those packages a service runs: a generated build asks for them with no
-lockfile and takes what the registry holds when it is built. A rule holds for
+`78ad9d2d452f21036b1c22350d71b924f65ecafc`, the release `@blossm/cli`
+0.0.2012 came from. None of this is tested in this repository except where an
+end-to-end scenario is named. The CLI pinned here fixes which versions of
+those packages a service is built with: a generated build installs, from a
+frozen lock, the versions that release resolved for its kind, and a
+procedure's own packages from its `yarn.lock`. A rule holds for
 a service only once it has been built again and deployed with the packages of
 that source. What is deployed, and with which versions, is not recorded here.
 
