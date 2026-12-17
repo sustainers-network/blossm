@@ -583,9 +583,12 @@ workspace, from its root:
    this network's entry, `keys.<env>`, beside the `secretName` that
    `blossm init` wrote there. Both are references: the secret is never
    written in `config.yaml`.
-2. Store the secret from the file, under that `secretName`:
+2. Store the secret from the file, under that `secretName`, signed in as
+   the satellite's operator by an application default login, as
+   [Caller name secret](#caller-name-secret) explains:
 
    ```bash
+   gcloud auth application-default login --account=<the satellite operator's account>
    env -u GOOGLE_APPLICATION_CREDENTIALS \
      "$(yarn --silent bin blossm)" secret create <the secretName> -f <the file> -e <env>
    ```
@@ -765,7 +768,11 @@ unset SECRET_FILE
 are a login of their own and expire apart from `gcloud auth login`. If the
 shell sets `GOOGLE_APPLICATION_CREDENTIALS` to a key file that is not there,
 the command stops before it does anything; `env -u` runs it without the
-variable. Both were met on development on 2026-12-08.
+variable. Both were met on development on 2026-12-08. Without the
+variable the command uses the application default login, not the
+`gcloud auth login` account, so `gcloud auth application-default login`
+comes first: without it the command finds no credentials, and a login
+left from before signs in as whoever made it.
 
 Each command gateway's build grants its build identity and its own runtime
 identity leave to read the secret, so a command gateway needs
