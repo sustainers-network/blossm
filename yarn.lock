@@ -48,22 +48,22 @@
     find-up "^7.0.0"
     yaml "^2.9.1"
 
-"@blossm/cli@0.0.2013":
-  version "0.0.2013"
-  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.2013.tgz#ed6ef5b5dd695446a8c921af401753d31441055f"
-  integrity sha512-MtZ9k4RbhoxMef0B2EDl2/mkJGCQ7lG1L21C/IL9slzQ/FSLNiCCbidrf8Ds/DA5CBsox9bKHZBgrEe8Il/GIQ==
+"@blossm/cli@0.0.2014":
+  version "0.0.2014"
+  resolved "https://registry.yarnpkg.com/@blossm/cli/-/cli-0.0.2014.tgz#8588388f1bf9af9636af20cd4cfd65d6b5de800c"
+  integrity sha512-r3cSZVVmldNs5siIW/If76CHUC135nQY9xsGE7knUICaWCD0vlTkmyAfRlP39CowR0Jq1AGnvv9OPhO19Ot49g==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.19"
-    "@blossm/deploy-cli-template" "^0.0.729"
-    "@blossm/execute-cli-template" "^0.0.96"
+    "@blossm/deploy-cli-template" "^0.0.730"
+    "@blossm/execute-cli-template" "^0.0.97"
     "@blossm/gcp-project-contract" "^0.0.13"
     "@blossm/gcp-queue" "^0.0.40"
     "@blossm/gcp-secret" "^0.0.68"
     "@blossm/gcp-storage" "^0.0.18"
     "@blossm/hmac" "^0.0.3"
-    "@blossm/init-cli-template" "^0.0.53"
-    "@blossm/merge-cli-template" "^0.0.692"
-    "@blossm/normalize-cli" "^0.0.25"
+    "@blossm/init-cli-template" "^0.0.54"
+    "@blossm/merge-cli-template" "^0.0.693"
+    "@blossm/normalize-cli" "^0.0.26"
     "@blossm/operation-hash" "^0.0.18"
     "@blossm/operation-short-name" "^0.0.2"
     "@blossm/robo-say" "^0.0.13"
@@ -147,15 +147,15 @@
     moment "^2.31.0"
     moment-timezone "^0.6.5"
 
-"@blossm/deploy-cli-template@^0.0.729":
-  version "0.0.729"
-  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.729.tgz#88afc381f6f808228ed839a456ac1bc47c2b8e25"
-  integrity sha512-T1mIma0NF4QLyRAJCtWBH5Pen4sYs+dsvYk6wMhYePvEIikfKyBSSpUCfxRRnqw1wZUZUmLvbWkYZxhfRDQs6Q==
+"@blossm/deploy-cli-template@^0.0.730":
+  version "0.0.730"
+  resolved "https://registry.yarnpkg.com/@blossm/deploy-cli-template/-/deploy-cli-template-0.0.730.tgz#02af9299f09f559e7d234d0ee1f40e82d68de8bf"
+  integrity sha512-ymvmfRmZZsDPhZ/adarp3iSZy6X1LL0Dic81GVMZgz+a+5XM/xt4cdVpIiL81pSceVlQPPhjND9dQsLYBH63sg==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.19"
     "@blossm/gcp-project-contract" "^0.0.13"
-    "@blossm/merge-cli-template" "^0.0.692"
-    "@blossm/normalize-cli" "^0.0.25"
+    "@blossm/merge-cli-template" "^0.0.693"
+    "@blossm/normalize-cli" "^0.0.26"
     "@blossm/robo-say" "^0.0.13"
     "@blossm/test-cli-template" "^0.0.26"
     chalk "^5.6.2"
@@ -241,15 +241,15 @@
     "@blossm/request" "^0.0.70"
     "@blossm/rpc" "^0.0.272"
 
-"@blossm/execute-cli-template@^0.0.96":
-  version "0.0.96"
-  resolved "https://registry.yarnpkg.com/@blossm/execute-cli-template/-/execute-cli-template-0.0.96.tgz#2a96dcbe8da3d52d87c43ee3f18b031656325430"
-  integrity sha512-TI+LPJkEnX+zo6EqNMbx3N1C2oT6iNn4gFfhQRCrmZuYFMphzTZkN0MmsjACPBEDTI+M6+pBjNXVJ6cKkpFIhw==
+"@blossm/execute-cli-template@^0.0.97":
+  version "0.0.97"
+  resolved "https://registry.yarnpkg.com/@blossm/execute-cli-template/-/execute-cli-template-0.0.97.tgz#c2c3f22697456175cf44d8e89871d5157b258987"
+  integrity sha512-Moc2dXgcPjFYNVl44TOOWWWPLJchXkM0mN5rIRfCuS7XVFRKkzbVmWjDISLRvBIHxeaRGL6B6FVdRQ1t7iQrVQ==
   dependencies:
     "@blossm/cli-root-dir" "^0.0.19"
     "@blossm/gcp-queue" "^0.0.40"
-    "@blossm/merge-cli-template" "^0.0.692"
-    "@blossm/normalize-cli" "^0.0.25"
+    "@blossm/merge-cli-template" "^0.0.693"
+    "@blossm/normalize-cli" "^0.0.26"
     "@blossm/robo-say" "^0.0.13"
     "@blossm/task-queue" "^0.0.2"
     chalk "^5.6.2"
@@ -334,13 +334,13 @@
   resolved "https://registry.npmjs.org/@blossm/hmac/-/hmac-0.0.3.tgz#83cce19605916ebe7489a6ab4d48eab070cd541a"
   integrity sha512-GRoUI/MsO4sR7JOLi5t9gHHJ7oORkoCErF5fmBfjED/sy0ldj0gsJp9sUVAFpGkrRfMN/NKaRE8VNTxOD8aGdQ==
 
-"@blossm/init-cli-template@^0.0.53":
-  version "0.0.53"
-  resolved "https://registry.yarnpkg.com/@blossm/init-cli-template/-/init-cli-template-0.0.53.tgz#eee75ae0ee57fbca3daa2c98c78f13d57377ed18"
-  integrity sha512-OyyJZT8PZHQ5oTqGQ7/5RmcXoqHLpNRrXsQwpk4i4haF2sjLASgjfkHV7pj/gz67KO4cjKrv+9NSz+QA4gpb9g==
+"@blossm/init-cli-template@^0.0.54":
+  version "0.0.54"
+  resolved "https://registry.yarnpkg.com/@blossm/init-cli-template/-/init-cli-template-0.0.54.tgz#16a4b3d37e256a69bc3867e0bc3a6bbc16834708"
+  integrity sha512-eFlGe9A0g2RBHoHzaAitfIX7Ggz1kwfFxci6Q7i6EgAUHy9oXN7Y7YiEgt51j4YQizjF1CdIxju/RsunL0kaNQ==
   dependencies:
     "@blossm/gcp-project-contract" "^0.0.13"
-    "@blossm/normalize-cli" "^0.0.25"
+    "@blossm/normalize-cli" "^0.0.26"
     "@blossm/robo-say" "^0.0.13"
     chalk "^5.6.2"
     fs-extra "^11.4.1"
@@ -364,10 +364,10 @@
   dependencies:
     "@blossm/gcp-log-transports" "^0.0.8"
 
-"@blossm/merge-cli-template@^0.0.692":
-  version "0.0.692"
-  resolved "https://registry.yarnpkg.com/@blossm/merge-cli-template/-/merge-cli-template-0.0.692.tgz#71c9d87210ad33652b2a595307827cb4168d1bc1"
-  integrity sha512-L5RllowvbjvSNG1yN5mBqMdsW11WA4N+04w9WAQqckIHDmDcnemGHg2QVUQUTdJviioJneUD8sahFltNJC5myA==
+"@blossm/merge-cli-template@^0.0.693":
+  version "0.0.693"
+  resolved "https://registry.yarnpkg.com/@blossm/merge-cli-template/-/merge-cli-template-0.0.693.tgz#9ce07799ead1cdf8f8fae916c281db511795936c"
+  integrity sha512-mEhg6E1+20jvxfYs3u4lWT3c5oBHwR8VXxlGgm4FGyG256UL8qWa10AINMCfrii7A5YYnVBlzwy7UpiEu93DAw==
   dependencies:
     "@blossm/caller-hmac" "^0.0.1"
     "@blossm/cli-root-dir" "^0.0.19"
@@ -400,10 +400,10 @@
     "@blossm/connection-token" "^0.0.248"
     "@blossm/gcp-secret" "^0.0.68"
 
-"@blossm/normalize-cli@^0.0.25":
-  version "0.0.25"
-  resolved "https://registry.yarnpkg.com/@blossm/normalize-cli/-/normalize-cli-0.0.25.tgz#c0ae47e07abae1b4b96fc19d8a87a3d7951c0db3"
-  integrity sha512-nnUnNMwOd3dTvKcCNC9G49uN+RsU3yKTUsPsI/UKqiUOD6fXPtEycFP9SGWuAf537cCObw0i4HORtGktKDGn3w==
+"@blossm/normalize-cli@^0.0.26":
+  version "0.0.26"
+  resolved "https://registry.yarnpkg.com/@blossm/normalize-cli/-/normalize-cli-0.0.26.tgz#a74c9043424df81ef0601efd4b2be0ff7e6297ec"
+  integrity sha512-dqDpaBgy+4qOVo6shFkGEbaVrQWDyILQFKX5rDmUadVaBmMFHfBJ0IIlJvINaRLHxycr7d18EVwYH1Bxfs5qgg==
   dependencies:
     "@blossm/robo-say" "^0.0.13"
     arg "^5.0.2"
