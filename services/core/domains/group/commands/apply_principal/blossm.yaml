@@ -18,12 +18,6 @@ events:
 # to choose: no gateway has a route here.
 payload: {}
 
-dependencies:
-  "@blossm/errors": "*"
-
-devDependencies:
-  "mocha": "^11.6.0"
-
 # What the build runs against this command before deploying it.
 testing:
   # Payloads for the validation made from `payload` above.

@@ -163,6 +163,38 @@ Linking a local CLI checkout is not a substitute. The generated service declares
 `@blossm/postgres-event-store` as a registry dependency, and both the Cloud Build
 install step and the image build fetch it from npm.
 
+### Procedure locks
+
+A build installs the packages the pinned CLI names for its kind and store,
+at the versions that release resolved, from a frozen lock. A `blossm.yaml`
+lists only the packages it adds to those, each at an exact version, and
+leaves out every package the release already names, in either section: the
+build refuses one. The procedure then keeps, beside its `blossm.yaml`, the
+`yarn.lock` that `blossm lock` writes. A procedure that adds no package has
+no `yarn.lock` and installs from the release's. The rule is the Toolbox's,
+under [Setup CLI](https://github.com/blossm-network/toolbox/blob/78ad9d2d452f21036b1c22350d71b924f65ecafc/README.md#setup-cli).
+
+After changing a procedure's packages, and after every move of the pin,
+remake its lock from the procedure's folder and commit it:
+
+```bash
+"$(yarn --silent bin blossm)" lock
+"$(yarn --silent bin blossm)" lock --check    # writes nothing; fails when not current
+```
+
+`lock` reads the registry and nothing in the cloud. A deployment refuses a
+procedure whose lock lacks a package of its `blossm.yaml` or an entry of
+the release's lock, and names the command, before it submits anything.
+
+Some commands import packages that the release names only as development
+packages of a command, such as `@blossm/gcp-kms`, and so cannot declare
+them. Their image still holds them, because the release's runtime packages
+ask for them in turn and Yarn installs them at the top of `node_modules`.
+`yarn check-wiring` counts a package as installed when the lock reaches it
+that way, so a release that stops asking for one is reported there. The
+version such a command imports is the one the release's lock puts at the
+top, not one this repository chose.
+
 ### The cache
 
 Commands, facts, projections and the three kinds of gateway keep a
@@ -942,13 +974,33 @@ verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.2011` on
-2026-12-16, after `0.0.2010`, `0.0.2009`, `0.0.2008`, `0.0.2007` and
+`package.json` pins `@blossm/cli` to an exact version: `0.0.2012` on
+2026-12-17, after `0.0.2011` on 2026-12-16, `0.0.2010`, `0.0.2009`, `0.0.2008`, `0.0.2007` and
 `0.0.2006` on 2026-12-15 and `0.0.2000`, `0.0.2002`, `0.0.2003`, `0.0.2004` and
 `0.0.2005` on 2026-12-14. `0.0.2010` adds a second optional switch, a
 fixed outbound address, off here, see [The cache](#the-cache). It was
 released with new versions of the CLI's own packages only, none that
 services run with.
+
+`0.0.2012` installs every build from a frozen lock: generated manifests
+name exact versions, and the release carries a Yarn lock for each kind
+and store. A `blossm.yaml` may no longer name a package the release
+names, and lists the rest at exact versions, as
+[Procedure locks](#procedure-locks) says. For the pin, the 49
+`blossm.yaml` files that named packages, outside `services/wallet`,
+`services/jb`, `services/shop` and the SMS command, dropped every
+package the release names and pinned the rest: to the version the
+release's lock holds where it holds one, otherwise to the highest
+published version in the range written before. 27 of them still add a
+package and hold the `yarn.lock` that `blossm lock` wrote; the other 22
+install from the release's lock. On 2026-12-17, on a workstation,
+`blossm lock --check` reported each of the 27 up to date, and
+`blossm test` passed for each of the 80 procedures outside those three
+services and the SMS command. No gcloud command ran, `0.0.2012` has
+built no procedure of this repository in the cloud, and nothing was
+deployed for the pin. The procedures left out still name ranges,
+which a build now refuses: `services/wallet/domains/eth_address/commands/transact`
+also needs `@blossm/relayr`, which the registry does not hold.
 
 `0.0.2011` was released with new versions of the CLI's own packages
 only: `@blossm/deploy-cli-template` `0.0.727`,
@@ -1164,6 +1216,11 @@ verified: no build has been run, and what `yarn install` resolves in one
 has not been seen. None has been built again or redeployed, so every
 deployed procedure that uses the client still runs the one it was last
 built with, not the newest.
+
+That was so up to `0.0.2011`. From `0.0.2012` the CLI pin decides it: a
+build installs, from a frozen lock, the versions that release resolved,
+and never resolves anything itself. See
+[Procedure locks](#procedure-locks).
 
 ### The first service, set up by hand
 

@@ -50,7 +50,9 @@ only names: no deployment has created them or granted them anything.
   the line above. It does not check that a comment is true.
 - **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.2012`.
   Install with Node 24.22.1, Yarn Classic 1.22.22 and
-  `yarn install --frozen-lockfile`.
+  `yarn install --frozen-lockfile`. A procedure that adds packages of its
+  own keeps the `yarn.lock` that `blossm lock` writes: see
+  [Procedure locks](docs/DEVELOPMENT_SETUP.md#procedure-locks).
 - **Setup.** How a Blossm project is set up, checked and made ready is the
   Toolbox's, linked from
   [Where things are](docs/DEVELOPMENT_SETUP.md#where-things-are). This
