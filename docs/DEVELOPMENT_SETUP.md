@@ -762,15 +762,16 @@ not start without it.
 
 From the repository's root. The secret is made in a file only the
 operator can read, `mktemp` makes it so, and never appears in a command's
-arguments or the process list. `tr -d '\n'` keeps the newline out of the
-secret. The file is removed once the secret is stored:
+arguments or the process list. `printf '%s'`, a shell builtin, writes it
+without a newline. The file is removed once the secret is stored:
 
 ```bash
 (
   set -eu
   gcloud auth application-default login --account="$OPERATOR"
   SECRET_FILE="$(mktemp)"
-  openssl rand -hex 32 | tr -d '\n' > "$SECRET_FILE"
+  SECRET="$(openssl rand -hex 32)"
+  printf '%s' "$SECRET" > "$SECRET_FILE"
   grep -Eqx '[0-9a-f]{64}' "$SECRET_FILE"
   if env -u GOOGLE_APPLICATION_CREDENTIALS \
     "$(yarn --silent bin blossm)" secret create caller-hmac-key -f "$SECRET_FILE" -e development; then
@@ -788,9 +789,11 @@ The block runs in a subshell that stops at the first step that fails, in
 - A login that is cancelled or fails ends it before anything is made, so
   an older application default login is never used. `set -u` ends it too
   when `OPERATOR` is not set.
-- A random-value step that fails, or leaves anything but 64 hex
-  characters, ends it before the upload, so an empty or short value is
-  never stored. Nothing was stored: run the block again.
+- A random-value step that fails, even after printing a value, or
+  leaves anything but 64 hex characters, ends it before the upload, so
+  an empty, short or failed value is never stored. It runs on its own,
+  not in a pipeline, whose status is only its last command's. Nothing was
+  stored: run the block again.
 - An upload that fails, or whose outcome is not known, keeps the file and
   prints its path. Store the same value again from it with the same
   `env -u GOOGLE_APPLICATION_CREDENTIALS "$(yarn --silent bin blossm)" secret create`
