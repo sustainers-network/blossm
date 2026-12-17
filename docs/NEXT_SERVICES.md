@@ -28,7 +28,7 @@ and for a gateway an answer on `/_check-in`. `--from <directory>` resumes.
 | Runtime identity | One service account per service, named in the procedure's `blossm.yaml` | The build identity's one-time leave to grant a store its database, see below |
 | Secrets | A `secrets-bucket` key ring and a storage bucket, named in `config.yaml` | Store a new secret before the first deploy of what reads it. The deployment grants each reader |
 | Roles | A storage bucket for `roles.yaml` files, named in `config.yaml` | Nothing by hand: a gateway's deployment uploads its domain's file and grants itself read |
-| Dependencies | Each procedure lists its packages in `blossm.yaml` | Nothing: `yarn check-wiring` fails an import that is not listed |
+| Dependencies | Each procedure lists the packages it adds in `blossm.yaml`, at exact versions, with its `yarn.lock` | Nothing: `yarn check-wiring` fails an import the image does not install |
 
 ## 1. Runtime identity
 
@@ -156,15 +156,12 @@ bucket.
 
 ## 4. Dependencies
 
-A service image installs only what its procedure's `blossm.yaml` lists under
-`dependencies`, plus the runtime packages of the framework's base for that
-kind of procedure. Packages listed only as development dependencies are not
-in the image. A procedure that imports a package it does not list starts only
-if another package happens to bring it along.
+What a service image installs, and how a procedure adds packages, is under
+[Procedure locks](DEVELOPMENT_SETUP.md#procedure-locks).
 
-`yarn check-wiring` fails a pull request that adds such an import, and
-`yarn check-imports` fails one that imports a name a package does not export.
-No known case remains.
+`yarn check-wiring` fails a pull request that adds an import the image does
+not install, and `yarn check-imports` fails one that imports a name a
+package does not export.
 
 ## 5. Session gateway routes
 

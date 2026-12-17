@@ -186,12 +186,17 @@ remake its lock from the procedure's folder and commit it:
 procedure whose lock lacks a package of its `blossm.yaml` or an entry of
 the release's lock, and names the command, before it submits anything.
 
+An image installs the runtime packages of the release's base for the
+procedure's kind and the `dependencies` of its `blossm.yaml`, and what
+those ask for in turn, from the procedure's `yarn.lock` or else the
+release's. Development packages are not in it. An import passes
+`yarn check-wiring` when that lock reaches its package from those runtime
+packages, so a release that stops asking for one is reported there.
+
 Some commands import packages that the release names only as development
 packages of a command, such as `@blossm/gcp-kms`, and so cannot declare
 them. Their image still holds them, because the release's runtime packages
-ask for them in turn and Yarn installs them at the top of `node_modules`.
-`yarn check-wiring` counts a package as installed when the lock reaches it
-that way, so a release that stops asking for one is reported there. The
+ask for them in turn and Yarn installs them at the top of `node_modules`. The
 version such a command imports is the one the release's lock puts at the
 top, not one this repository chose.
 
