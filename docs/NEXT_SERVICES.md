@@ -107,10 +107,13 @@ code reads `railgun-authenticator-password`. Settle the name before storing it.
 
 Store each secret from a file, so that the value stays out of the command
 line and the shell's history. Run from the root of this repository, where
-`config.yaml` is:
+`config.yaml` is, after an application default login as the operator, as
+[Caller name secret](DEVELOPMENT_SETUP.md#caller-name-secret) explains:
 
 ```bash
-"$(yarn --silent bin blossm)" secret create <name> -f <a file holding the value> -e development
+gcloud auth application-default login --account="$OPERATOR"
+env -u GOOGLE_APPLICATION_CREDENTIALS \
+  "$(yarn --silent bin blossm)" secret create <name> -f <a file holding the value> -e development
 ```
 
 Each service that reads a secret needs two things:
