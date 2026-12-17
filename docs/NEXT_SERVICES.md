@@ -110,7 +110,8 @@ line and the shell's history. Run from the root of this repository, where
 `config.yaml` is:
 
 ```bash
-"$(yarn --silent bin blossm)" secret create <name> -f <a file holding the value> -e development
+env -u GOOGLE_APPLICATION_CREDENTIALS \
+  "$(yarn --silent bin blossm)" secret create <name> -f <a file holding the value> -e development
 ```
 
 Each service that reads a secret needs two things:

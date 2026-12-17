@@ -586,7 +586,8 @@ workspace, from its root:
 2. Store the secret from the file, under that `secretName`:
 
    ```bash
-   "$(yarn --silent bin blossm)" secret create <the secretName> -f <the file> -e <env>
+   env -u GOOGLE_APPLICATION_CREDENTIALS \
+     "$(yarn --silent bin blossm)" secret create <the secretName> -f <the file> -e <env>
    ```
 
    Use the file. Without `-f` or `-m` the command asks for the secret at a
