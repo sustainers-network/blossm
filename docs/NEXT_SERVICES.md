@@ -99,11 +99,11 @@ Procedures that read a secret, and so cannot work until it exists:
 | Secret | Read by |
 | --- | --- |
 | `email-hmac-key` | `core.challenge.issue`, `core.session.save` |
-| `railgun-authenticator-password` | `comms.email.send-auth-code` |
+| `mailgun-smtp-password` | `comms.email.send-auth-code` |
 | `twilio-account-sid`, `twilio-auth-token` | `comms.sms.send` |
 
-The email command's own README names its secret `mailgun-api-key`, and the
-code reads `railgun-authenticator-password`. Settle the name before storing it.
+`comms.email.send-auth-code` reads `mailgun-smtp-password` and sends from
+`MAIL_DOMAIN` when configured (otherwise `NETWORK`).
 
 Store each secret from a file, so that the value stays out of the command
 line and the shell's history. Run from the root of this repository, where

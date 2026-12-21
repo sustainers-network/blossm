@@ -74,6 +74,7 @@ keys:
   - ring: email
     name: address
     use: encrypt
+  # The Mailgun SMTP password secret used to authenticate outbound email.
   - ring: secrets-bucket
-    name: railgun-authenticator-password
+    name: mailgun-smtp-password
     use: decrypt

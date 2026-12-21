@@ -3,7 +3,7 @@ import sinonChai from "sinon-chai";
 import { restore, replace, fake } from "sinon";
 import { run } from "@blossm/command-event";
 
-import main from "../../main.js";
+import main, { resetTransport } from "../../main.js";
 import deps from "../../deps.js";
 
 chai.use(sinonChai);
@@ -99,8 +99,12 @@ const everything = (error) =>
 describe("Command handler unit tests", () => {
   beforeEach(() => {
     process.env.NODE_ENV = "not-local";
+    delete process.env.MAIL_DOMAIN;
+    resetTransport();
   });
   afterEach(() => {
+    resetTransport();
+    delete process.env.MAIL_DOMAIN;
     restore();
   });
   it("sends the mail saved in the issue event and answers one completion", async () => {
@@ -120,25 +124,47 @@ describe("Command handler unit tests", () => {
       location: "global",
       project,
     });
-    expect(secretFake).to.have.been.calledWith(
-      "railgun-authenticator-password"
-    );
+    expect(secretFake).to.have.been.calledWith("mailgun-smtp-password");
     expect(createTransport).to.have.been.calledWith({
+      pool: true,
+      maxConnections: 5,
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 10000,
       host: "smtp.mailgun.org",
       port: 465,
       secure: true,
       auth: {
-        user: "authenticator@blossm.network",
+        user: "authenticator@some-network",
         pass: secret,
       },
     });
     expect(verify).to.have.been.calledOnce;
     expect(sendMail).to.have.been.calledOnceWith({
-      from: `"${contextNetwork}" <${from}@blossm.network>`,
+      from: `"${contextNetwork}" <${from}@some-network>`,
       to,
       subject,
       text: message,
     });
+
+    // A second send reuses the pooled transport without re-verifying.
+    await main({ operation, context });
+    expect(createTransport).to.have.been.calledOnce;
+    expect(verify).to.have.been.calledOnce;
+    expect(sendMail).to.have.been.calledTwice;
+  });
+  it("uses MAIL_DOMAIN when configured", async () => {
+    process.env.MAIL_DOMAIN = "mail.example.org";
+    const { createTransport, sendMail } = stub();
+
+    await main({ operation, context });
+
+    expect(createTransport.firstCall.args[0].auth.user).to.equal(
+      "authenticator@mail.example.org"
+    );
+    expect(sendMail.firstCall.args[0].from).to.equal(
+      `"${contextNetwork}" <${from}@mail.example.org>`
+    );
   });
   it("sends through a test account in local env", async () => {
     const { createTransport, sendMail } = stub();
@@ -148,6 +174,9 @@ describe("Command handler unit tests", () => {
 
     expect(result).to.deep.equal(complete);
     expect(createTransport).to.have.been.calledWith({
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 10000,
       host: "some-host",
       port: "some-port",
       secure: "some-secure",
@@ -169,7 +198,7 @@ describe("Command handler unit tests", () => {
     await main({ operation, context: {} });
 
     expect(sendMail.firstCall.args[0].from).to.equal(
-      `"some-network" <${from}@blossm.network>`
+      `"some-network" <${from}@some-network>`
     );
   });
   it("sends nothing for a challenge issued with no delivery, decrypts nothing, and answers a completion that says so", async () => {

@@ -28,8 +28,8 @@ Mailgun is a powerful email service with excellent deliverability and simple set
    - In Mailgun dashboard, go to "Settings" → "API Keys"
    - Copy your "Private API Key"
 
-3. **Set up the secret in your GCP Secret Manager**:
-   - `mailgun-api-key`: Your Mailgun Private API Key
+3. **Set up the secret in your GCP secrets bucket**:
+   - `mailgun-smtp-password`: Your Mailgun SMTP password for `authenticator@<MAIL_DOMAIN>` (defaults to `NETWORK`)
 
 4. **Verify Your Domain**:
    - Add the required DNS records for blossm.network
