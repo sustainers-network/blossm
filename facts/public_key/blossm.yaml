@@ -26,6 +26,11 @@ runtimeServiceAccounts:
 
 # Granted to the runtime identity by the deployment.
 keys:
+  # Public half of jwt/access versions for access-token verification.
   - ring: jwt
     name: access
+    use: verify
+  # Public half of jwt/updates versions for view-gateway channel verification.
+  - ring: jwt
+    name: updates
     use: verify
