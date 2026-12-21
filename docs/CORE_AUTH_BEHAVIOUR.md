@@ -1209,12 +1209,15 @@ the caller sees for such an error is unknown.
 - Route: `services/core/domains/account/command_gateway#set-password`
 - Caller: a session signed in to an account. `strict`, `privileges: none`,
   needs `account` in the token. The account is the token's.
-- Input: `password` (string, at least 10 characters and at most 72 bytes,
-  or 400 with `reason: password_length`), as `account.register` asks.
+- Input: `currentPassword` (string, compared against the stored hash, at most
+  72 bytes, or 400 with `reason: password`, limited to 5 tries in 15 minutes
+  per account or 409 with `reason: requests`), and `password` (string, at least
+  10 characters and at most 72 bytes, or 400 with `reason: password_length`),
+  as `account.register` asks.
 - Preconditions: the account has a username, or 400 with
   `reason: no-username`: an account that signs in with an email has no
   password. Its setup has finished, or 409 with `reason: registering`. The
-  password it has is not asked for.
+  current password must match before replacement.
 - Result: 202. Body: `receipt.account`. The new password signs in from then
   on and the old one does not. No session is ended.
 - Events: `set-password` on the account root, numbered as its next event,
@@ -1531,12 +1534,15 @@ the caller sees for such an error is unknown.
 - Route: `services/core/domains/account/command_gateway#begin-authenticator`
 - Caller: a session signed in to an account. `strict`, `privileges: none`,
   needs `account` in the token. The account is the token's.
-- Input: none.
+- Input: optional `password` (string). Required when the account has a
+  password, compared against the stored hash (at most 72 bytes, or 400 with
+  `reason: password`, limited to 5 tries in 15 minutes per account or 409 with
+  `reason: requests`). Ignored for an email-only account with no password.
 - Preconditions: in this order. A username account's setup has finished,
   or 409 with `reason: registering`. The account does not ask for a second
   proof already, of either kind, or 409 with `reason: two-factor-enabled`.
-  An account with no email, and one registered with an email, may both
-  set up an app.
+  When the account has a password, the current password must match. An account
+  with no email, and one registered with an email, may both set up an app.
 - Result: 202. Body: `secret`, 20 random bytes in base32, and `uri`, an
   `otpauth://totp/` link an app reads, labelled with the network and the
   username (the network alone for an account with none, never an email),
@@ -1572,9 +1578,10 @@ the caller sees for such an error is unknown.
 - Preconditions: in this order. The account does not ask for a second
   proof already, or 409 with `reason: two-factor-enabled`. It has a secret
   waiting, or 409 with `reason: no-authenticator`. Then those of
-  `account.verify-authenticator` with `purpose: confirm`: a code of the
-  app made from the waiting secret, or 409 with `reason: wrong`. A
-  recovery code confirms nothing.
+  `account.verify-authenticator` with `purpose: confirm` and `counted: true`
+  (limited to 5 tries in 15 minutes per account in its own bucket, or 409 with
+  `reason: requests`): a code of the app made from the waiting secret, or 409
+  with `reason: wrong`. A recovery code confirms nothing.
 - Result: 202. Body: `recoveryCodes`, ten codes, plain, here once and
   never again, and `receipt.account`. From then on a sign-in with the
   username and password, or with a mailed code, also needs a code of the

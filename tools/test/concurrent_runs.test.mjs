@@ -3088,8 +3088,12 @@ const withApp = async (r, { email = false } = {}) => {
 };
 const accountState = async (r) =>
   (await r.store("core.account").aggregate(usernameAccount.root)).state;
-const begin = (r, from = mine) =>
-  r.request("begin-authenticator.account.core", { context: from, claims });
+const begin = (r, from = mine, password = "some-password") =>
+  r.request("begin-authenticator.account.core", {
+    payload: { password },
+    context: from,
+    claims,
+  });
 const confirm = (r, sent, from = mine) =>
   r.request("confirm-authenticator.account.core", {
     payload: { code: sent },
@@ -3518,7 +3522,10 @@ test("account.recover-password for an account with an authenticator app, when th
   assert.equal(
     (
       await r.request("set-password.account.core", {
-        payload: { password: "some-third-password" },
+        payload: {
+          currentPassword: "some-password",
+          password: "some-third-password",
+        },
         context: { ...mine, session: other },
         claims,
       })
@@ -3621,7 +3628,10 @@ test("a password replaced as an app's code is answered: the code's use is writte
   r.store("core.challenge").before.transaction = async () => {
     if (replaced) return;
     replaced = r.request("set-password.account.core", {
-      payload: { password: "some-third-password" },
+      payload: {
+        currentPassword: "some-password",
+        password: "some-third-password",
+      },
       context: { ...mine, session: other },
       claims,
     });

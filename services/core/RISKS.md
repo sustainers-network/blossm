@@ -401,10 +401,11 @@ it is closed.
   An account whose second proof is an app has its password replaced only
   once the mailed code is followed by a code of the app or a recovery
   code, so a taken mailbox alone gets nothing.
-- **A stolen session can turn the second proof off.** It can replace the
-  password with `set-password`, which asks for no old one, and then give
-  the new one to `disable-two-factor`. Treat a stolen session as a stolen
-  account, as below.
+- **A stolen session alone cannot replace a password or turn off an email
+  second proof without knowing the current password.** Both `set-password` and
+  `disable-two-factor` (for a mailed second proof) require proving the current
+  password, rate-limited to 5 tries in 15 minutes per account. A stolen session
+  still holds the session's own access until it expires or is ended.
 - **Someone who lost both the mailbox and every session cannot turn the
   second proof off**, and nothing here does it for them.
 - **Someone who lost the app and every recovery code is locked out for
@@ -412,11 +413,12 @@ it is closed.
   app off without one of them, the mailbox does not stand in for it, and
   no operator procedure resets it. This is what the app is for, and it is
   the cost.
-- **A stolen session can set up an authenticator app** on an account that
-  has no second proof, with a secret only the thief holds, and the owner
-  is then locked out of new sign-ins. `begin-authenticator` and
-  `confirm-authenticator` ask for no password. A stolen session cannot
-  turn an app off or make new recovery codes without a code.
+- **A stolen session cannot set up an authenticator app on a password account
+  without knowing the password.** `begin-authenticator` requires the current
+  password (rate-limited to 5 tries in 15 minutes per account) whenever the
+  account has one; email-only accounts have no password and continue directly.
+  A stolen session cannot turn an app off or make new recovery codes without a
+  code.
 - **`account.verify-authenticator` is the only identity that can decrypt
   an app's secret**, and `begin-authenticator` the only one that
   encrypts one. Whoever can run code as the first, or holds
@@ -435,9 +437,8 @@ it is closed.
   app is six digits, and what bounds guessing is five wrong answers per
   challenge, behind a first proof that is itself limited; and five tries
   in 15 minutes per account at `disable-two-factor` and
-  `regenerate-recovery-codes` together. `confirm-authenticator` counts
-  nothing: it needs the session, and the secret it checks is not yet a
-  proof of anything.
+  and `regenerate-recovery-codes` together, and five tries in 15 minutes per
+  account in a separate bucket at `confirm-authenticator`.
 - **A code of the app is good for up to 90 seconds**, from the step before
   its own to the step after, for a clock that is off by one step. Used
   once, it and every earlier step's code are refused.
@@ -490,11 +491,10 @@ it is closed.
   the schema's handling and not run here; the generated steps of
   `disable-two-factor` prove it at a build.
 
-- **Whoever holds a session on a username account can replace its
-  password, without knowing the old one.** `set-password` acts on the
-  account in the caller's token and asks for nothing else, so that a person
-  who got back in another way can choose a new one. Treat a stolen session
-  as a stolen account.
+- **Replacing a password requires both an active session and the current
+  password.** `set-password` acts on the account in the caller's token and
+  rate-limits current-password checks to 5 tries in 15 minutes per account; a
+  forgotten password is replaced through `account.recover-password`.
 - **Replacing a password ends no session.** One signed in before the change
   stays signed in until it expires or is ended.
 - **A forgotten password is replaced only through the account's email.**

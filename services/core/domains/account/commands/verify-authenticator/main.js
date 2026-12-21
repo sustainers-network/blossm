@@ -44,8 +44,19 @@ const rootFor = (parts) => {
 // checked again, until it is written or the limit is reached. Each lost
 // number is one more counted, so the limit ends the tries. A refused try
 // counts nowhere.
-const countAttempt = async ({ root, aggregateFn, logEventsFn, generateRootFn }) => {
-  const count = rootFor(["account.authenticator-attempts", root]);
+const countAttempt = async ({
+  root,
+  purpose,
+  aggregateFn,
+  logEventsFn,
+  generateRootFn,
+}) => {
+  const count = rootFor([
+    purpose == "confirm"
+      ? "account.confirm-authenticator-attempts"
+      : "account.authenticator-attempts",
+    root,
+  ]);
 
   for (;;) {
     const counted = await aggregateFn(count, { notFoundThrows: false });
@@ -153,7 +164,13 @@ export default async ({
   if (!sealed) throw wrong();
 
   if (counted)
-    await countAttempt({ root, aggregateFn, logEventsFn, generateRootFn });
+    await countAttempt({
+      root,
+      purpose,
+      aggregateFn,
+      logEventsFn,
+      generateRootFn,
+    });
 
   // As a person may type it: with spaces or dashes, in either case.
   const code = `${payload.code}`.replace(/[\s-]/g, "").toLowerCase();

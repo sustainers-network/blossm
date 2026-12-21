@@ -7,8 +7,13 @@ service: core
 contexts:
   - account
 
-# The command takes no payload fields: the secret is made here.
-payload: {}
+# The password of a username account, required when the account has one. An
+# email-only account has no password and sends none.
+payload:
+  # The account's current password, when the account has one.
+  password:
+    type: string
+    optional: true
 
 # What the build runs against this command before deploying it.
 testing:
@@ -16,9 +21,15 @@ testing:
   validate:
     # Each of these must pass validation.
     ok:
-      # An empty payload. No `bad` list is given, so the build tries no payload
-      # that should fail.
+      # A payload with a password string.
+      - password: some-password
+      # An empty payload, for an account with no password.
       - {}
+    # Each of these is laid over the first good payload and must then fail
+    # validation with 409.
+    bad:
+      # A password that is a number.
+      - password: 123
 
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
@@ -134,6 +145,8 @@ testing:
           payload:
             source: some-register-event-hash
             outcome: registered
+      payload:
+        password: some-password
       context:
         account:
           root: some-account-root
@@ -144,8 +157,21 @@ testing:
         uri:
       code: 202
 
-    # The same again: 202 with another secret. The one before stops waiting.
-    - context:
+    # A wrong password for a username account: 400.
+    - payload:
+        password: some-wrong-password
+      context:
+        account:
+          root: some-account-root
+          service: some-service
+          network: some.network
+      code: 400
+
+    # The same again with the right password: 202 with another secret. The one
+    # before stops waiting.
+    - payload:
+        password: some-password
+      context:
         account:
           root: some-account-root
           service: some-service
