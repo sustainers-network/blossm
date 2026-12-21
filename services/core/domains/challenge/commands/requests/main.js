@@ -7,10 +7,13 @@ import deps from "./deps.js";
 const MAX_REQUESTS = 5;
 const WINDOW = 15 * 60 * 1000;
 
-// How long a password waits for a place while every place is held by
-// passwords still being compared, and how often it looks again.
-const WAIT = 250;
-const MAX_WAITS = 40;
+// How long a held place is expected to belong to an active password compare,
+// how long a caller waits while active places are held, and how often it looks
+// again. Older held places still count against the window until they expire,
+// but refusing immediately avoids wasting request slots on abandoned holds.
+const FRESH_HOLD_MS = 2 * 1000;
+const WAIT = 100;
+const MAX_WAITS = 15;
 
 // What each kind's count is named by, and what it says when it is full.
 const kinds = {
@@ -167,12 +170,17 @@ export default async ({
         // A second proof's place is under an id of its own: asked for again,
         // it is the same place.
         if (state.requestIds?.includes(mine)) return;
+        const now = Date.now();
         const counted = (state.requests || []).filter(recent).length;
         if (counted >= MAX_REQUESTS) refuse();
-        const pending = (state.reservations || []).filter(({ requested }) =>
-          recent(requested)
+        const recentReservations = (state.reservations || []).filter(
+          ({ requested }) => recent(requested)
+        );
+        const stalePending = recentReservations.filter(
+          ({ requested }) => now - new Date(requested).getTime() >= FRESH_HOLD_MS
         ).length;
-        if ((held = counted + pending >= MAX_REQUESTS)) return;
+        if (counted + stalePending >= MAX_REQUESTS) refuse();
+        if ((held = counted + recentReservations.length >= MAX_REQUESTS)) return;
         const payload = { requested: new Date().toISOString(), requestId: mine };
         return kind == "factor"
           ? [{ action: "request", payload }]
