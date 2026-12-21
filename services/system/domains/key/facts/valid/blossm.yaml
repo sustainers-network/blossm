@@ -74,15 +74,15 @@ testing:
           network: local.network
       response:
         valid: true
-    # That key, still good, named as the context's `key`, as a connection's token names
-    # it, and no origin: not valid. Only the origin is read.
+    # That key, still good, named as the context's `key` (as a connection's
+    # token names it) with no origin: valid.
     - context:
         key:
           root: some-key-root
           service: system
           network: local.network
       response:
-        valid: false
+        valid: true
     # A revoked key: not valid.
     - pre:
         # A second key.

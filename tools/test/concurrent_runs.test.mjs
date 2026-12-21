@@ -2076,9 +2076,15 @@ test("key.valid: a session of another network is told whether the key it came fr
   const other = await visitorOf(r, second.body.root, key);
   assert.deepEqual(await asked(r, other), stands);
 
-  // Naming a good key anywhere but in the token's origin asks about no key:
-  // in the path, in the query, as a connection's `key`, with no token, with
-  // a session of this network, and with an origin that is not a reference.
+  // A connection token carrying `key` with no `origin` is validated too.
+  assert.deepEqual(
+    await asked(r, { network: key.network, key: { root, service: "system", network } }),
+    stands
+  );
+
+  // Naming a good key anywhere but in the token's origin or key asks about no
+  // key: in the path, in the query, with no token, with a session of this
+  // network, and with an origin that is not a reference.
   const named = {
     root,
     query: { root, key: { root }, origin: { root }, context: { origin: { root } } },
@@ -2088,7 +2094,6 @@ test("key.valid: a session of another network is told whether the key it came fr
     {},
     { network, session },
     { network: key.network, session: visitor.session },
-    { network: key.network, key: { root, service: "system", network } },
     { ...visitor, origin: root },
     { ...visitor, origin: [root] },
     { ...visitor, origin: {} },

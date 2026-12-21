@@ -87,8 +87,15 @@ export default async (world) => {
     const cookies = { ...visitor.state.cookies };
     expect(await visitor.command("session.core", "terminate"), 200, 202, 204);
     check(!visitor.token(), "the access cookie was not removed");
+    check(
+      expect(
+        await visitor.fact("session.core", "terminated", { auth: { cookies } }),
+        200
+      ) === true,
+      "the terminated fact did not report the session ended"
+    );
     expect(
-      await visitor.fact("session.core", "terminated", { auth: { cookies } }),
+      await visitor.view("session", "sessions", { auth: { cookies } }),
       401
     );
   });
