@@ -25,9 +25,14 @@ const principal = {
   service: "some-principal-service",
   network: "some.principal-network",
 };
+const account = {
+  root: "some-account-root",
+  service: "some-account-service",
+  network: "some.account-network",
+};
 const oldDomain = "some-old-domain";
 const context = {
-  account: "some-account",
+  account,
   session,
   principal,
   domain: oldDomain,
@@ -57,7 +62,7 @@ const claims = {
 const stores = ({
   roles = [role("GroupMember")],
   scene = {},
-  sessionState = {},
+  sessionState = { principal, account },
 } = {}) =>
   fake(async (root, { domain } = {}) =>
     domain == "scene"
@@ -192,6 +197,18 @@ describe("Command handler unit tests", () => {
       (await refused({ sessionState: { terminated: "some-date" } })).message
     ).to.equal("This session is terminated.");
   });
+  it("should refuse a context whose principal or account does not match the stored session", async () => {
+    for (const sessionState of [
+      {},
+      { principal: { ...principal, root: "some-other-principal" }, account },
+      { principal, account: { ...account, root: "some-other-account" } },
+      { principal },
+    ]) {
+      const error = await refused({ sessionState });
+      expect(error.statusCode).to.equal(403);
+      expect(error.message).to.equal("This context isn't the session's.");
+    }
+  });
   it("should keep the old expiry however long signing takes", async () => {
     // The real token maker, with a key fetch and a signature that each take
     // ten seconds.
@@ -234,29 +251,45 @@ describe("Command handler unit tests", () => {
   });
   it("should refuse a scene whose subject's name the token already uses", async () => {
     const held = { root: "some-held-root" };
-    for (const domain of ["principal", "session", "held", "network", "scene", "group", "domain"]) {
+    for (const domain of [
+      "principal",
+      "session",
+      "account",
+      "held",
+      "network",
+      "scene",
+      "group",
+      "domain",
+      "key",
+      "connection",
+    ]) {
       const e = await refused(
-        { scene: { subject: { domain, root: "some-chosen-root" } } },
+        {
+          scene: { subject: { domain, root: "some-chosen-root" } },
+          sessionState: { principal },
+        },
         { session, principal, held, network }
       );
       expect(e.statusCode, domain).to.equal(400);
     }
   });
-  it("should let a session move from one scene to another of the same kind", async () => {
+  it("should let a session move from one scene to another of the same kind without mutating context", async () => {
     const { createJwtFake } = signing();
+    const inputContext = {
+      session,
+      principal,
+      domain: subject.domain,
+      [subject.domain]: { root: "some-old-root" },
+    };
     await main({
       payload,
-      context: {
-        session,
-        principal,
-        domain: subject.domain,
-        [subject.domain]: { root: "some-old-root" },
-      },
+      context: inputContext,
       claims,
-      aggregateFn: stores(),
+      aggregateFn: stores({ sessionState: { principal } }),
     });
     expect(
       createJwtFake.firstCall.args[0].payload.context[subject.domain].root
     ).to.equal(subject.root);
+    expect(inputContext[subject.domain]).to.deep.equal({ root: "some-old-root" });
   });
 });

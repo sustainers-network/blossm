@@ -18,6 +18,13 @@ export default async ({ context, claims, aggregateFn }) => {
   if (!["principal", "account"].every((key) => same(context[key], state[key])))
     throw deps.forbiddenError.message("This context isn't the session's.");
 
+  // Never mint node/connection-bearing tokens through session.access, and keep
+  // any scene claim aligned with the session's stored scene.
+  if (context.key != undefined || context.connection != undefined)
+    throw deps.forbiddenError.message("This context isn't the session's.");
+  if (context.scene != undefined && !same(context.scene, state.scene))
+    throw deps.forbiddenError.message("This context isn't the session's.");
+
   const token = await deps.createJwt({
     options: {
       issuer: claims.iss,
