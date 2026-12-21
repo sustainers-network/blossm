@@ -1,7 +1,7 @@
 # The URL of this gateway is v.[network]. It has no context: its views are
 # shown by the groups the caller is in, not by one thing the token names.
 #
-# A read of a view must carry a valid token. No privilege is asked for: the
+# A read of a view must carry a valid token. No permission is asked for: the
 # view store returns a row only to a principal in one of the row's groups.
 # The gateway's own GET / names a view's update channel and needs no token;
 # it shows no rows, and subscribing to a channel needs a token of its own.
@@ -14,7 +14,7 @@ views:
   # GET /scenes, served by the scenes view store: any valid access token.
   - name: scenes
     procedure: view-store
-    privileges: none
+    permissions: none
 
 # Allow access from origins other than your network.
 allow: []

@@ -242,7 +242,9 @@ export const blockers = (p, { app, env, source }) => {
     out.push("reads a secret, and no secrets bucket is configured");
   const routes = p.config[GATEWAY_ROUTES[p.config.procedure]] ?? [];
   if (
-    routes.some((r) => Array.isArray(r.privileges)) &&
+    routes.some(
+      (r) => Array.isArray(r.privileges) || Array.isArray(r.permissions)
+    ) &&
     !gcp.rolesBuckets?.[env]
   )
     out.push(

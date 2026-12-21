@@ -383,7 +383,7 @@
   const routeRow = (r) => [
     h("code", {}, r.name),
     r.protection,
-    r.privileges ? [].concat(r.privileges).join(", ") : "",
+    (r.privileges ?? r.permissions) ? [].concat(r.privileges ?? r.permissions).join(", ") : "",
     [r.context, r.subject && `subject ${r.subject}`, r.key && `token signed with the ${r.key} key`, r.root === true && "needs a root", r.root === false && "takes no root", r.vouched === true && "vouched", r.vouched === false && "not vouched", r.basic && "takes Basic credentials", r.passedTo && `passed to ${r.passedTo}`, r.local && "served by the gateway itself"].filter(Boolean).join(", "),
   ];
   const inputOf = (k) => [

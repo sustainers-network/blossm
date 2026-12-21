@@ -432,6 +432,7 @@ export const model = (
           ...(target && { target: target.id }),
           protection: route.protection ?? "strict",
           ...(route.privileges && { privileges: route.privileges }),
+          ...(route.permissions && { permissions: route.permissions }),
           ...(route.context && { context: route.context }),
           ...(route.subject && { subject: route.subject }),
           // The token key a route asks for, by its logical name.
