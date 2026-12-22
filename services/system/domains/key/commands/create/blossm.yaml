@@ -34,7 +34,7 @@ dependencies:
   "@blossm/random-string-of-length": "0.0.8"
 
 devDependencies:
-  "@blossm/command-post": "0.0.318"
+  "@blossm/command-post": "0.0.319"
 
 # What the build runs against this command before deploying it.
 testing:

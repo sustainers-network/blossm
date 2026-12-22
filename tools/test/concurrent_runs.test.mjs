@@ -2076,9 +2076,15 @@ test("key.valid: a session of another network is told whether the key it came fr
   const other = await visitorOf(r, second.body.root, key);
   assert.deepEqual(await asked(r, other), stands);
 
-  // Naming a good key anywhere but in the token's origin asks about no key:
-  // in the path, in the query, as a connection's `key`, with no token, with
-  // a session of this network, and with an origin that is not a reference.
+  // A connection token carrying `key` with no `origin` is validated too.
+  assert.deepEqual(
+    await asked(r, { network: key.network, key: { root, service: "system", network } }),
+    stands
+  );
+
+  // Naming a good key anywhere but in the token's origin or key asks about no
+  // key: in the path, in the query, with no token, with a session of this
+  // network, and with an origin that is not a reference.
   const named = {
     root,
     query: { root, key: { root }, origin: { root }, context: { origin: { root } } },
@@ -2088,7 +2094,6 @@ test("key.valid: a session of another network is told whether the key it came fr
     {},
     { network, session },
     { network: key.network, session: visitor.session },
-    { network: key.network, key: { root, service: "system", network } },
     { ...visitor, origin: root },
     { ...visitor, origin: [root] },
     { ...visitor, origin: {} },
@@ -3088,8 +3093,12 @@ const withApp = async (r, { email = false } = {}) => {
 };
 const accountState = async (r) =>
   (await r.store("core.account").aggregate(usernameAccount.root)).state;
-const begin = (r, from = mine) =>
-  r.request("begin-authenticator.account.core", { context: from, claims });
+const begin = (r, from = mine, password = "some-password") =>
+  r.request("begin-authenticator.account.core", {
+    payload: { password },
+    context: from,
+    claims,
+  });
 const confirm = (r, sent, from = mine) =>
   r.request("confirm-authenticator.account.core", {
     payload: { code: sent },
@@ -3518,7 +3527,10 @@ test("account.recover-password for an account with an authenticator app, when th
   assert.equal(
     (
       await r.request("set-password.account.core", {
-        payload: { password: "some-third-password" },
+        payload: {
+          currentPassword: "some-password",
+          password: "some-third-password",
+        },
         context: { ...mine, session: other },
         claims,
       })
@@ -3621,7 +3633,10 @@ test("a password replaced as an app's code is answered: the code's use is writte
   r.store("core.challenge").before.transaction = async () => {
     if (replaced) return;
     replaced = r.request("set-password.account.core", {
-      payload: { password: "some-third-password" },
+      payload: {
+        currentPassword: "some-password",
+        password: "some-third-password",
+      },
       context: { ...mine, session: other },
       claims,
     });

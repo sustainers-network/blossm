@@ -16,7 +16,7 @@ payload:
 
 dependencies:
   # 0.0.75 is the first that takes `expiresAt`.
-  "@blossm/jwt": "0.0.76"
+  "@blossm/jwt": "0.0.77"
 
 # What the build runs against this command before deploying it.
 testing:
@@ -71,6 +71,16 @@ testing:
           root: some-root
           action: start
           payload: {}
+        # Give the session the caller's principal.
+        - domain: session
+          service: core
+          root: some-root
+          action: upgrade
+          payload:
+            principal:
+              root: some-principal-root
+              service: some-principal-service
+              network: local.network
         # Make sure the scene is registered and has a group.
         - domain: scene
           service: core

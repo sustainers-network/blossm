@@ -56,7 +56,7 @@ describe("Command handler unit tests", () => {
       domain: "account",
       name: "verify-authenticator",
       payload: { code: "123456" },
-      options: { account: accountRoot, purpose: "confirm" },
+      options: { account: accountRoot, purpose: "confirm", counted: true },
     });
     expect(result).to.deep.equal({
       events: [{ ...proof, root: accountRoot, correctNumber: 5 }],

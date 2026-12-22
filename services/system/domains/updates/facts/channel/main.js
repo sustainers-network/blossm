@@ -5,7 +5,7 @@ import deps from "./deps.js";
 const plain = (value) =>
   typeof value == "string" && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(value);
 
-export default async ({ query, context }) => {
+export default async ({ query, context, token }) => {
   // The host below is built from the query, so only ask a view gateway of
   // this network or its core network, for a context that the token holds.
   // The name and key become part of the channel, where a comma would add a
@@ -29,10 +29,14 @@ export default async ({ query, context }) => {
     `v${query.context ? `.${query.context}` : ""}.${query.network}`,
     {
       query: {
-        context,
         name: query.name,
         ...(query.key && { key: query.key }),
       },
+      ...(token && {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }),
     }
   );
 

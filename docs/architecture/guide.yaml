@@ -147,12 +147,6 @@ exceptions:
   - on: command-gateway.system.connection#open
     rule: token
     text: The route open takes a key's root and secret as HTTP Basic credentials in place of a token.
-  - on: view-gateway#/
-    rule: token
-    text: The gateway's own GET / names a view's update channel and reads no token. It shows no rows.
-  - on: view-gateway.session#/
-    rule: token
-    text: The gateway's own GET / names a view's update channel and reads no token. It refuses a request that names no session, and shows no rows.
   - on: C.core.account.enable-email-factor
     rule: writes-events
     text: Writes no event itself. It hands the event that turns the mailed code on to challenge.issue. challenge.answer writes it when the code mailed for that challenge is answered and the account has not changed since.

@@ -153,4 +153,20 @@ describe("Command handler unit tests", () => {
     expect(resolveTxt).to.not.have.been.called;
     expect(logEventsFn.firstCall.args[0][0].action).to.equal("verify");
   });
+  it("should time out a hanging DNS lookup and refuse with 400", async () => {
+    replace(deps, "resolveTxt", () => new Promise(() => {}));
+    const logEventsFn = fake.resolves();
+    let error;
+    const pending = main({
+      context,
+      aggregateFn: aggregateFn(),
+      logEventsFn,
+    }).catch((e) => {
+      error = e;
+    });
+    await clock.tickAsync(5000);
+    await pending;
+    expect(error.statusCode).to.equal(400);
+    expect(logEventsFn).to.not.have.been.called;
+  });
 });

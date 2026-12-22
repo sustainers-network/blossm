@@ -45,6 +45,18 @@ export default async ({ payload, context, aggregateFn, logEventsFn }) => {
         info: { reason: "session-has-account" },
       });
 
+    // A session that already holds an account and principal keeps that
+    // principal too, so a stale pre-signin upgrade cannot swap it out.
+    if (
+      payload.principal &&
+      state.account &&
+      state.principal &&
+      !deps.isDeepStrictEqual(payload.principal, state.principal)
+    )
+      throw deps.conflictError.message("This session already has an account.", {
+        info: { reason: "session-has-account" },
+      });
+
     // Make sure the session isn't terminated.
     if (state.terminated)
       throw deps.badRequestError.message("This session is terminated.", {

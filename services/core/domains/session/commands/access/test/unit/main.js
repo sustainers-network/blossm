@@ -178,6 +178,31 @@ describe("Command handler unit tests", () => {
       // A context without the principal or the account the session holds.
       [{ principal, account }, { session, account }],
       [{ principal, account }, { session, principal }],
+      // A node key or connection claim cannot be minted through session.access.
+      [{ principal, account }, { ...context, key: { root: "some-key" } }],
+      [
+        { principal, account },
+        { ...context, connection: { root: "some-connection" } },
+      ],
+      // A scene that does not match the session's stored scene.
+      [
+        { principal, account },
+        {
+          ...context,
+          scene: { root: "some-scene", service: "core", network },
+        },
+      ],
+      [
+        {
+          principal,
+          account,
+          scene: { root: "other-scene", service: "core", network },
+        },
+        {
+          ...context,
+          scene: { root: "some-scene", service: "core", network },
+        },
+      ],
     ]) {
       const error = await refused(state, ctx);
       expect(error.statusCode).to.equal(403);

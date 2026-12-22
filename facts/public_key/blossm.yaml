@@ -1,7 +1,7 @@
 name: public-key
 
 dependencies:
-  "@blossm/gcp-kms": "0.0.46"
+  "@blossm/gcp-kms": "0.0.47"
   "@blossm/errors": "0.0.41"
 
 # The version a real key has differs by environment, so the build asks for one
@@ -26,6 +26,11 @@ runtimeServiceAccounts:
 
 # Granted to the runtime identity by the deployment.
 keys:
+  # Public half of jwt/access versions for access-token verification.
   - ring: jwt
     name: access
+    use: verify
+  # Public half of jwt/updates versions for view-gateway channel verification.
+  - ring: jwt
+    name: updates
     use: verify

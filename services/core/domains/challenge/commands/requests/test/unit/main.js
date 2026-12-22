@@ -238,7 +238,7 @@ describe("The counts that limit a sign-in", () => {
       const error = await thrownBy(f.reserve);
 
       assert.deepEqual(error.toJSON().info, { reason: "requests" });
-      assert.equal(pauses, 40);
+      assert.equal(pauses, 15);
       assert.equal(f.writes.length, written);
 
       // Four counted and one still held: a place is waited for. All five
@@ -264,6 +264,21 @@ describe("The counts that limit a sign-in", () => {
         }))
       );
       assert.equal((await thrownBy(f.reserve)).statusCode, 409);
+
+      // Five abandoned holds refuse immediately without waiting.
+      const abandoned = fixture();
+      const { root: abandonedRoot } = await abandoned.reserve();
+      abandoned.seed(
+        abandonedRoot,
+        [1, 1, 1, 1, 1].map((minutes, index) => ({
+          action: "reserve-request",
+          payload: { requested: ago(minutes), requestId: `stale-${index}` },
+        }))
+      );
+      pauses = 0;
+      const fastFail = await thrownBy(abandoned.reserve);
+      assert.equal(fastFail.statusCode, 409);
+      assert.equal(pauses, 0);
 
       const other = fixture();
       const { root: same } = await other.reserve();

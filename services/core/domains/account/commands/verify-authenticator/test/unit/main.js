@@ -292,6 +292,23 @@ describe("Command handler unit tests", () => {
     const uncounted = fake.resolves();
     await run(appCode(step), { logEventsFn: uncounted });
     expect(uncounted).to.not.have.been.called;
+
+    // Confirming a waiting secret uses its own count bucket so setup retries
+    // do not consume the post-enrolment authenticator attempt budget.
+    const confirmEvents = fake.resolves();
+    const waiting = account({
+      twoFactor: undefined,
+      authenticatorSecret: undefined,
+      recoveryCodes: undefined,
+      totpStep: undefined,
+      authenticatorPending: "some-encrypted-pending-secret",
+    });
+    await run(appCode(step), {
+      options: { purpose: "confirm", counted: true },
+      aggregateFn: stores({ held: waiting }),
+      logEventsFn: confirmEvents,
+    });
+    expect(confirmEvents.firstCall.args[0][0].root).to.not.equal(event.root);
   });
 
   it("refuses the sixth counted try in fifteen minutes, right code or wrong, and counts and reads nothing", async () => {

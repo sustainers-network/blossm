@@ -830,6 +830,8 @@ test("an ended session's token that still works, and a wrong password that signs
     bend: {
       "GET f.session.core/terminated": (given) =>
         given.status == 401 ? { status: 200, body: false } : given,
+      "GET v.session/sessions": (given) =>
+        given.status == 401 ? { status: 200, body: { content: [] } } : given,
       "POST c.session.core/save": (given) =>
         given.status == 400 ? { status: 202, body: { receipt: {}, context: {} } } : given,
     },

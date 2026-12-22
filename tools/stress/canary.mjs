@@ -409,7 +409,7 @@ export const JOURNEYS = {
       "old token",
       async (w, m) =>
         expect(
-          await m.me.fact("session.core", "terminated", {
+          await m.me.view("session", "sessions", {
             auth: { cookies: m.old },
           }),
           401

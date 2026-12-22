@@ -105,6 +105,7 @@ export default async (world) => {
   await step("has no password to set: the account has no username", async () => {
     const { info } = expect(
       await alice.command("account.core", "set-password", {
+        currentPassword: randomBytes(18).toString("base64url"),
         password: randomBytes(18).toString("base64url"),
       }),
       400

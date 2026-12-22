@@ -432,6 +432,7 @@ export const model = (
           ...(target && { target: target.id }),
           protection: route.protection ?? "strict",
           ...(route.privileges && { privileges: route.privileges }),
+          ...(route.permissions && { permissions: route.permissions }),
           ...(route.context && { context: route.context }),
           ...(route.subject && { subject: route.subject }),
           // The token key a route asks for, by its logical name.
@@ -652,11 +653,8 @@ export const model = (
   const of = (kind) => scoped.filter((c) => c.kind == kind);
   const known = [...edges.values()];
   const stores = new Set(of("event-store").map((c) => c.id));
-  // Every view gateway also serves the framework's own `GET /`, which names
-  // a view's update channel and reads no token. It is in no `routes` list.
   const routes = scoped.flatMap((c) => [
     ...(contracts[c.id].routes || []).map((route) => ({ ...route, id: `${c.id}#${route.name}` })),
-    ...(c.kind == "view-gateway" ? [{ id: `${c.id}#/`, protection: "none" }] : []),
   ]);
   // What breaks each rule the first page states, as far as it can be read.
   const broken = {

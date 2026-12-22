@@ -247,6 +247,7 @@ export default async (world) => {
   await step("replaces the password: the old one stops working and the new one signs in", async () => {
     expect(
       await person.command("account.core", "set-password", {
+        currentPassword: password,
         password: replaced,
       }),
       202
@@ -390,7 +391,9 @@ export default async (world) => {
       `reason is ${early.info.reason}`
     );
     const { secret, uri } = expect(
-      await person.command("account.core", "begin-authenticator"),
+      await person.command("account.core", "begin-authenticator", {
+        password: replaced,
+      }),
       202
     );
     check(/^[A-Z2-7]{32}$/.test(secret), "the secret is not base32");
@@ -429,7 +432,9 @@ export default async (world) => {
       "ten recovery codes were not answered"
     );
     const again = expect(
-      await person.command("account.core", "begin-authenticator"),
+      await person.command("account.core", "begin-authenticator", {
+        password: replaced,
+      }),
       409
     );
     check(

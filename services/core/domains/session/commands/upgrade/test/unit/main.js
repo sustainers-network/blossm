@@ -207,6 +207,28 @@ describe("Command handler unit tests", () => {
     expect(logEventsFnFake).to.have.been.calledOnce;
     expect(result.statusCode).to.equal(202);
   });
+  it("should refuse overwriting an existing principal on a session that already has an account", async () => {
+    const logEventsFnFake = fake();
+    const otherPrincipal = { ...payload.principal, root: "some-other-principal" };
+
+    const error = await thrownBy(() =>
+      main({
+        payload,
+        context,
+        aggregateFn: fake.returns({
+          lastEventNumber: 4,
+          state: { account, principal: otherPrincipal },
+        }),
+        logEventsFn: logEventsFnFake,
+      })
+    );
+
+    expect(error.statusCode).to.equal(409);
+    expect(error.toJSON().info).to.deep.equal({
+      reason: "session-has-account",
+    });
+    expect(logEventsFnFake).to.not.have.been.called;
+  });
   it("should refuse an account that another writer gave the session while its number was taken", async () => {
     const logEventsFnFake = fake.rejects(stale());
 

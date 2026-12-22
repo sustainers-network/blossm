@@ -10,6 +10,8 @@ contexts:
 # The fields a payload may hold and the type of each. The command refuses a
 # payload that breaks this (409) before its handler runs.
 payload:
+  # The account's current password, required to prove knowledge beside the session.
+  currentPassword: string
   # The password to have from now on.
   password: string
 
@@ -19,8 +21,9 @@ testing:
   validate:
     # Each of these must pass validation.
     ok:
-      # A password that is a string.
-      - password: some-password
+      # Current and new passwords that are strings.
+      - currentPassword: some-old-password
+        password: some-password
     # Only the type is checked here. The length is checked by the handler,
     # see the steps below.
     bad:
@@ -28,6 +31,8 @@ testing:
       # first good payload and expects 409, from validation and from the running
       # command.
       - password: 123
+      # A current password that is a number.
+      - currentPassword: 123
 
   # Procedures the build starts beside this command, each the real thing. The
   # command's own event store is started too, listed or not.
@@ -63,6 +68,7 @@ testing:
               service: some-service
               network: some.network
       payload:
+        currentPassword: some-old-password
         password: some-new-password
       context:
         account:
@@ -91,6 +97,7 @@ testing:
               network: local.network
             initiator: some-session-hash
       payload:
+        currentPassword: some-old-password
         password: some-new-password
       context:
         account:
@@ -127,6 +134,7 @@ testing:
             source: some-register-event-hash
             outcome: registered
       payload:
+        currentPassword: some-old-password
         password: "123456789"
       context:
         account:
@@ -137,6 +145,7 @@ testing:
 
     # A password longer than 72 bytes, for the same account: 400.
     - payload:
+        currentPassword: some-old-password
         password: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       context:
         account:
@@ -145,10 +154,22 @@ testing:
           network: some.network
       code: 400
 
-    # A new password for the same account, which has one already: 202. The
+    # A wrong current password, for the same account: 400.
+    - payload:
+        currentPassword: some-wrong-password
+        password: some-new-password
+      context:
+        account:
+          root: some-account-root
+          service: some-service
+          network: some.network
+      code: 400
+
+    # A new password for the same account, with its current password: 202. The
     # receipt names the account in this service, on the network the build
     # runs under.
     - payload:
+        currentPassword: some-old-password
         password: some-new-password
       context:
         account:
@@ -163,9 +184,9 @@ testing:
             service: core
             network:
 
-    # And another after it: 202 again. A password is replaced as often as
-    # asked.
+    # And another after it, proving the replaced password: 202 again.
     - payload:
+        currentPassword: some-new-password
         password: some-newer-password
       context:
         account:

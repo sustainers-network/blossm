@@ -31,7 +31,7 @@ export default async ({ payload, context, aggregateFn, commandFn }) => {
     domain: "account",
     name: "verify-authenticator",
     payload: { code: payload.code },
-    options: { account: context.account.root, purpose: "confirm" },
+    options: { account: context.account.root, purpose: "confirm", counted: true },
   });
 
   return {

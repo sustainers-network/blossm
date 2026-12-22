@@ -46,20 +46,23 @@ describe("Fact unit tests", () => {
     };
 
     const channel = "some-channel";
+    const token = "some-updates-token";
 
     const getFake = fake.resolves({ body: channel });
 
     replace(deps, "get", getFake);
-    const { response, headers } = await main({ query, context });
+    const { response, headers } = await main({ query, context, token });
 
     const padding = new Array(2048);
     const body = `:${padding.join(" ")}\n\n`;
     expect(response).to.deep.equal(body);
     expect(getFake).to.have.been.calledWith(`v.${queryContext}.${network}`, {
       query: {
-        context,
         name: query.name,
         key: query.key,
+      },
+      headers: {
+        Authorization: `Bearer ${token}`,
       },
     });
     expect(headers).to.deep.equal({
@@ -77,19 +80,22 @@ describe("Fact unit tests", () => {
     };
 
     const channel = "some-channel";
+    const token = "some-updates-token";
 
     const getFake = fake.resolves({ body: channel });
 
     replace(deps, "get", getFake);
-    const { response, headers } = await main({ query, context });
+    const { response, headers } = await main({ query, context, token });
 
     const padding = new Array(2048);
     const body = `:${padding.join(" ")}\n\n`;
     expect(response).to.deep.equal(body);
     expect(getFake).to.have.been.calledWith(`v.${coreNetwork}`, {
       query: {
-        context,
         name: query.name,
+      },
+      headers: {
+        Authorization: `Bearer ${token}`,
       },
     });
     expect(headers).to.deep.equal({

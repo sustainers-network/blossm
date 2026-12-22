@@ -36,7 +36,7 @@ payload:
     optional: true
 
 devDependencies:
-  "@blossm/command-post": "0.0.318"
+  "@blossm/command-post": "0.0.319"
 
 # What the build runs against this command before deploying it.
 testing:

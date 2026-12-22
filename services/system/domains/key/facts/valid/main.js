@@ -19,7 +19,11 @@ const answer = (valid) => ({
 });
 
 export default async ({ context, readFactFn }) => {
-  const root = context?.origin?.root;
+  // Check the session's origin key when present; otherwise check a node
+  // connection token's own key so satellite gateways can verify revoked keys
+  // without reading key.state directly.
+  const root =
+    context?.origin !== undefined ? context.origin?.root : context?.key?.root;
 
   // A key with no root names nothing.
   if (typeof root != "string" || !root) return answer(false);

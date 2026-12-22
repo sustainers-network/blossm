@@ -1,5 +1,17 @@
 import deps from "./deps.js";
 
+const SMTP_TIMEOUT_MS = 10 * 1000;
+const SMTP_MAX_CONNECTIONS = 5;
+
+let cachedTransport;
+let cachedKey;
+
+export const resetTransport = () => {
+  cachedTransport?.close?.();
+  cachedTransport = undefined;
+  cachedKey = undefined;
+};
+
 // Runs because a challenge's `issue` event was saved, never for a request.
 // `operation.source` is that stored event and `operation.id` its hash.
 //
@@ -46,32 +58,47 @@ export default async ({ operation, context }) => {
   try {
     const { from, to, subject, message } = JSON.parse(envelope);
 
-    let options;
     // The network the mail names, as `challenge.issue` chose and checked it.
     const network = context.network || process.env.NETWORK;
-    // Mail is sent from the domain verified with Mailgun, whatever the caller's
-    // network: mail from any other domain fails the receiver's sender checks.
-    let domain = network;
+    // Mail is sent from the domain verified with Mailgun (MAIL_DOMAIN when
+    // set, otherwise this deployment's NETWORK), whatever the caller's network.
+    const isLocal = process.env.NODE_ENV == "local";
+    const domain = isLocal
+      ? network
+      : process.env.MAIL_DOMAIN || process.env.NETWORK || "blossm.network";
 
-    if (process.env.NODE_ENV != "local") {
-      domain = "blossm.network";
-      // For production, use Mailgun
-      const mailgunApiKey = await deps.secret("railgun-authenticator-password");
-
-      options = {
-        host: "smtp.mailgun.org",
-        port: 465,
-        secure: true,
-        auth: {
-          user: `authenticator@${domain}`,
-          pass: mailgunApiKey,
-        },
-      };
+    let transporter;
+    if (!isLocal) {
+      const smtpPassword = await deps.secret("mailgun-smtp-password");
+      const key = `${domain}\0${smtpPassword}`;
+      if (!cachedTransport || cachedKey !== key) {
+        resetTransport();
+        const fresh = deps.nodemailer.createTransport({
+          pool: true,
+          maxConnections: SMTP_MAX_CONNECTIONS,
+          connectionTimeout: SMTP_TIMEOUT_MS,
+          greetingTimeout: SMTP_TIMEOUT_MS,
+          socketTimeout: SMTP_TIMEOUT_MS,
+          host: "smtp.mailgun.org",
+          port: 465,
+          secure: true,
+          auth: {
+            user: `authenticator@${domain}`,
+            pass: smtpPassword,
+          },
+        });
+        await fresh.verify();
+        cachedTransport = fresh;
+        cachedKey = key;
+      }
+      transporter = cachedTransport;
     } else {
-      // For local development, use Ethereal test account
+      // For local development, use Ethereal test account.
       const testAccount = await deps.nodemailer.createTestAccount();
-
-      options = {
+      transporter = deps.nodemailer.createTransport({
+        connectionTimeout: SMTP_TIMEOUT_MS,
+        greetingTimeout: SMTP_TIMEOUT_MS,
+        socketTimeout: SMTP_TIMEOUT_MS,
         host: testAccount.smtp.host,
         port: testAccount.smtp.port,
         secure: testAccount.smtp.secure,
@@ -79,13 +106,9 @@ export default async ({ operation, context }) => {
           user: testAccount.user,
           pass: testAccount.pass,
         },
-      };
+      });
+      await transporter.verify();
     }
-
-    const transporter = deps.nodemailer.createTransport(options);
-
-    // Verify connection configuration before sending.
-    await transporter.verify();
 
     await transporter.sendMail({
       from: `"${network}" <${from}@${domain}>`,
@@ -94,6 +117,8 @@ export default async ({ operation, context }) => {
       text: message,
     });
   } catch (error) {
+    // Drop a pooled transport that failed so the next retry reconnects cleanly.
+    resetTransport();
     // A mail server's error can quote the recipient, and a parsing error the
     // text it could not read. Only the error's code goes on, which the runtime
     // logs: never its message or anything else it holds.

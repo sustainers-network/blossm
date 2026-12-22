@@ -185,8 +185,18 @@ export default async (world) => {
     );
     // At once, with no waiting: the 202 is only answered once the delete is
     // written.
+    check(
+      expect(
+        await owner.fact("scene.core", "deleted", { auth: { cookies: before } }),
+        200
+      ) === true,
+      "the deleted fact did not report the scene deleted"
+    );
     expect(
-      await owner.fact("scene.core", "deleted", { auth: { cookies: before } }),
+      await owner.fact("group.core", "principals", {
+        root: home.group.root,
+        auth: { cookies: before },
+      }),
       401
     );
   });

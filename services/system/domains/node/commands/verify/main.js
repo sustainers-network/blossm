@@ -4,6 +4,27 @@ import deps from "./deps.js";
 // taken. After that the refusal is the caller's to see.
 const tries = 3;
 
+// Bound DNS TXT resolution so a hanging resolver cannot pin a Cloud Run slot.
+const DNS_TIMEOUT_MS = 5 * 1000;
+
+const resolveTxtWithTimeout = async (record) => {
+  let timer;
+  try {
+    return await Promise.race([
+      deps.resolveTxt(record),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("DNS lookup timed out.")),
+          DNS_TIMEOUT_MS
+        );
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 // A node proves it speaks for the network it registered with by publishing
 // its own root in that domain's DNS, which only the domain's owner can do:
 //
@@ -47,7 +68,7 @@ export default async ({ context, aggregateFn, logEventsFn }) => {
     // Local networks have no DNS to ask.
     if (process.env.NODE_ENV != "local") {
       // A long TXT value arrives in chunks. No record at all is a failed lookup.
-      const found = await deps.resolveTxt(record).catch(() => []);
+      const found = await resolveTxtWithTimeout(record).catch(() => []);
       if (!found.some((chunks) => chunks.join("") == value))
         throw deps.badRequestError.message(
           "The network's DNS doesn't name this node yet.",

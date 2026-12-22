@@ -31,6 +31,35 @@ describe("Fact unit tests", () => {
       project,
     });
   });
+  it("returns the public key of jwt/updates when asked, and refuses any other key name", async () => {
+    const key = "some-updates-pem";
+    const publicKeyFake = fake.resolves(key);
+    replace(deps, "publicKey", publicKeyFake);
+
+    const result = await main({ query: { key: "updates", version: "3" } });
+
+    expect(result).to.deep.equal({ response: { key } });
+    expect(publicKeyFake).to.have.been.calledOnceWith({
+      ring: "jwt",
+      key: "updates",
+      location: "global",
+      version: "3",
+      project,
+    });
+
+    const error = new Error("not found");
+    replace(deps, "notFoundError", { message: fake.returns(error) });
+    for (const badKey of ["challenge", "refresh", "admin", "__proto__"]) {
+      let thrown;
+      try {
+        await main({ query: { key: badKey, version: "1" } });
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).to.equal(error);
+    }
+    expect(publicKeyFake).to.have.been.calledOnce;
+  });
   it("does not find a version that has no usable key, or no version at all", async () => {
     replace(deps, "publicKey", fake.resolves(undefined));
     const error = new Error("not found");

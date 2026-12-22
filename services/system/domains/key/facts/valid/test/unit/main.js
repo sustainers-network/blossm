@@ -34,6 +34,20 @@ describe("Fact unit tests", () => {
     });
     expect(result).to.deep.equal(answer(true));
   });
+  it("should answer valid for a connection token naming context.key with no origin", async () => {
+    const readFactFake = fake.resolves({ body: { root } });
+    const result = await main({
+      context: { key: { root, service: "system", network: "some-network" } },
+      readFactFn: readFactFake,
+    });
+    expect(readFactFake).to.have.been.calledOnceWith({
+      name: "state",
+      domain: "key",
+      service: "system",
+      root,
+    });
+    expect(result).to.deep.equal(answer(true));
+  });
   it("should read the context's origin and never a root or query that was sent", async () => {
     const readFactFake = fake.resolves({ body: {} });
     await main({
@@ -72,8 +86,6 @@ describe("Fact unit tests", () => {
     for (const malformed of [
       undefined,
       {},
-      // A connection's token: it names a key, and came from none.
-      { key: { root, service: "system", network: "some-network" } },
       { origin: undefined },
       { origin: null },
       { origin: "" },
@@ -84,6 +96,8 @@ describe("Fact unit tests", () => {
       { origin: { root: 1 } },
       { origin: { root: { root } } },
       { origin: { root: [root] } },
+      { key: null },
+      { key: { root: "" } },
     ]) {
       const readFactFake = fake();
       const result = await main({
