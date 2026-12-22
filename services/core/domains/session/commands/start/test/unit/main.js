@@ -512,6 +512,36 @@ describe("Command handler unit tests", () => {
     expect(readFactFake.firstCall.args[0].context).to.deep.equal({ origin: key });
     expect(result.response.context.origin).to.deep.equal({ root: key.root });
   });
+  it("should accept device.agent at 512 characters and refuse over 512 characters", async () => {
+    signs();
+    const ok = await main({
+      payload: {
+        device: {
+          type: "desktop",
+          platform: "browser",
+          agent: "a".repeat(512),
+        },
+      },
+    });
+    expect(ok.response.context.device.agent).to.have.length(512);
+
+    let error;
+    try {
+      await main({
+        payload: {
+          device: {
+            type: "desktop",
+            platform: "browser",
+            agent: "a".repeat(513),
+          },
+        },
+      });
+    } catch (e) {
+      error = e;
+    }
+    expect(error.statusCode).to.equal(400);
+    expect(error.message).to.equal("Device agent is too long.");
+  });
   it("should throw correctly", async () => {
     const errorMessage = "some-error";
     const uuidFake = fake.throws(errorMessage);
