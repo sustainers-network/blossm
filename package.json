@@ -21,6 +21,7 @@
     "precommit": "lint-staged",
     "format": "eslint --fix .",
     "check-wiring": "node tools/check_wiring.mjs",
+    "check-locks": "node tools/check_locks.mjs",
     "check-imports": "node tools/check_imports.mjs",
     "check-behaviour": "node tools/check_behaviour.mjs",
     "check-comments": "node tools/check_comments.mjs",
