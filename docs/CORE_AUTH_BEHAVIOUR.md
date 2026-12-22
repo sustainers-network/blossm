@@ -30,8 +30,8 @@ name the procedure has. The check works the id out from the procedure.
 ## Rules every row shares
 
 Read from the Toolbox packages as they are at Toolbox source
-`45093bdb3d7d1bf4a83bac7044ab74452e35a7cd`, the release `@blossm/cli`
-0.0.2014 came from. None of this is tested in this repository except where an
+`e3ed7628c1756597389ee6132766c00f5134248e`, the release `@blossm/cli`
+0.0.2015 came from. None of this is tested in this repository except where an
 end-to-end scenario is named. The CLI pinned here fixes which versions of
 those packages a service is built with: a generated build installs, from a
 frozen lock, the versions that release resolved for its kind, and a

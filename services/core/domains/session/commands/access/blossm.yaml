@@ -12,7 +12,7 @@ payload: {}
 
 dependencies:
   # 0.0.75 is the first that takes `expiresAt`.
-  "@blossm/jwt": "0.0.76"
+  "@blossm/jwt": "0.0.77"
 
 # What the build runs against this command before deploying it.
 testing:

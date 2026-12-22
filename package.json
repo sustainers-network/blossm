@@ -39,15 +39,15 @@
   "devDependencies": {
     "@blossm/array-difference": "^0.0.11",
     "@blossm/channel-name": "^0.0.11",
-    "@blossm/command-event": "^0.0.3",
-    "@blossm/command-post": ">=0.0.318",
+    "@blossm/command-event": "^0.0.4",
+    "@blossm/command-post": ">=0.0.319",
     "@blossm/crypt": "^0.0.10",
     "@blossm/duration-consts": "^0.0.7",
-    "@blossm/event-store-aggregate": "0.0.19",
+    "@blossm/event-store-aggregate": "0.0.20",
     "@blossm/event-store-commit-step": "0.0.4",
     "@blossm/event-store-get-event": "0.0.2",
     "@blossm/event-store-post": "0.0.162",
-    "@blossm/gcp-token": "^0.0.89",
+    "@blossm/gcp-token": "^0.0.90",
     "@blossm/phone-number": "^0.0.10",
     "@blossm/projection-play": "0.0.15",
     "@blossm/projection-replay": "0.0.9",
@@ -55,8 +55,8 @@
     "@blossm/random-string-of-length": "^0.0.8",
     "@blossm/rpc-delivery-consts": "0.0.2",
     "@blossm/twilio-sms": "^0.0.10",
-    "@blossm/validator": "^0.0.60",
-    "@blossm/view-store-mutations": "0.0.4",
+    "@blossm/validator": "^0.0.61",
+    "@blossm/view-store-mutations": "0.0.5",
     "@dagrejs/dagre": "3.1.4",
     "chai": "^5.2.0",
     "chai-datetime": "^1.8.1",
@@ -87,7 +87,7 @@
     ]
   },
   "dependencies": {
-    "@blossm/cli": "0.0.2014",
+    "@blossm/cli": "0.0.2015",
     "global": "^4.4.0"
   }
 }

@@ -3,7 +3,7 @@
 The Blossm core-layer services: sessions, accounts, principals, roles, scenes and
 the domains built on them. They are built with the Toolbox library, which supplies
 the procedure runtime and the `blossm` CLI. See the
-[Toolbox documentation](https://github.com/blossm-network/toolbox/blob/45093bdb3d7d1bf4a83bac7044ab74452e35a7cd/README.md), at the source of the pinned CLI, for how
+[Toolbox documentation](https://github.com/blossm-network/toolbox/blob/e3ed7628c1756597389ee6132766c00f5134248e/README.md), at the source of the pinned CLI, for how
 procedures are written, tested and connected to a core layer.
 
 They are working towards providing projects built on top access to progressive
@@ -48,7 +48,7 @@ only names: no deployment has created them or granted them anything.
   above it, what each setup block does and what each test case tests.
   `yarn check-comments` fails a pull request that adds one with no comment on
   the line above. It does not check that a comment is true.
-- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.2014`.
+- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.2015`.
   Install with Node 24.22.1, Yarn Classic 1.22.22 and
   `yarn install --frozen-lockfile`. A procedure that adds packages of its
   own keeps the `yarn.lock` that `blossm lock` writes: see
