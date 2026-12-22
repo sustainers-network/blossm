@@ -20,6 +20,7 @@ jobs:
       - run: yarn install --frozen-lockfile
       - run: yarn test-tools
       - run: yarn check-wiring
+      - run: yarn check-locks
       - run: yarn check-imports
       - run: yarn check-behaviour
       - run: yarn check-comments

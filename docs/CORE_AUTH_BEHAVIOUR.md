@@ -193,7 +193,7 @@ the caller sees for such an error is unknown.
   token, if sent, only lends its network to the new token, and lends another
   network only while the key that network's sessions come from is good.
 - Input: `device.type` (mobile, desktop, tablet), `device.platform` (ios,
-  android, browser), `device.agent` (string, no length limit). Nothing is
+  android, browser), `device.agent` (string, max 512 characters). Nothing is
   added to the device: the caller's address is not kept.
 - Preconditions: a key is checked when the token's context has a `key`,
   whatever its value (a node's connection), or names a network other than

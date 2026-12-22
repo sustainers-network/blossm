@@ -1,10 +1,17 @@
 import { MILLISECONDS_IN_DAY } from "@blossm/duration-consts";
 
 const NINETY_DAYS = 90 * MILLISECONDS_IN_DAY;
+const MAX_AGENT_LENGTH = 512;
 
 import deps from "./deps.js";
 
 export default async ({ payload, context = {}, readFactFn }) => {
+  if (
+    typeof payload?.device?.agent === "string" &&
+    payload.device.agent.length > MAX_AGENT_LENGTH
+  ) {
+    throw deps.badRequestError.message("Device agent is too long.");
+  }
   // A session for another network is started by that network's node: by its
   // connection, whose token names the key that opened it, or by a session
   // that was itself started this way, whose token names that key as its
