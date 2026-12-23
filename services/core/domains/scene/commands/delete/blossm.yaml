@@ -17,7 +17,7 @@ payload:
     network: domain
 
 devDependencies:
-  "@blossm/command-post": "0.0.319"
+  "@blossm/command-post": "0.0.320"
 
 # What the build runs against this command before deploying it.
 testing:

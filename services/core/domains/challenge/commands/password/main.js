@@ -10,7 +10,7 @@ const maxPickups = 5;
 // What a password is compared with when the username has no account, so that
 // an unknown username is refused after the same work as a wrong password. It
 // is made as an account's hash is, from random bytes nobody kept.
-const dummy = "$2b$10$XJpqf5U5734AGilezt6IjOhvKCJz5/.BDhLl9bQup9Lh7yur9eZXC";
+const dummy = "$2b$12$yMwek9ZB/uIcsosaHS8iq.eP3rwlCtHQRrwp2CrW3CHLDPFwcAneO";
 
 const digest = (parts) =>
   deps.createHash("sha256").update(JSON.stringify(parts)).digest();

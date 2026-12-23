@@ -39,7 +39,7 @@ payload:
       agent: string
 
 dependencies:
-  "@blossm/jwt": "0.0.77"
+  "@blossm/jwt": "0.0.78"
   "@blossm/duration-consts": "0.0.7"
 
 # What the build runs against this command before deploying it.

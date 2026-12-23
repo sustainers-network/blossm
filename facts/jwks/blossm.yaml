@@ -1,7 +1,7 @@
 name: jwks
 
 dependencies:
-  "@blossm/gcp-kms": "0.0.47"
+  "@blossm/gcp-kms": "0.0.48"
   "@blossm/errors": "0.0.41"
 
 # What the build runs against this fact before deploying it.

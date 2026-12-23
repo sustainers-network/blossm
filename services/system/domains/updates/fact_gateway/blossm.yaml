@@ -20,8 +20,8 @@ concurrency: 500
 postgres: viewStore
 
 dependencies:
-  "@blossm/postgres-database": "^0.0.4"
-  "@blossm/redis": "^0.0.20"
+  "@blossm/postgres-database": "0.0.5"
+  "@blossm/redis": "0.0.21"
 
 # The origins a browser may call this gateway from. `*` is any origin, since an
 # updates channel is read from other networks' pages.
