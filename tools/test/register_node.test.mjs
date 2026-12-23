@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import { EventEmitter } from "node:events";
 
-import { CORE, Refusal, main, typed, work } from "../register_node.mjs";
+import { CORE, Refusal, main, options, typed, work } from "../register_node.mjs";
 
 const NODE_NETWORK = "development.example.network";
 // Marked values that must never be shown.
@@ -774,4 +774,30 @@ test("register-node: nothing from an answer or a thrown error reaches the comman
   const code = await main({ argv: null, ...t });
   assert.equal(code, 1);
   assert.equal(t.text(), "The node could not be registered.\n");
+});
+
+test("options accepts -e/--env and resolves core network from config.yaml", () => {
+  const staging = options([
+    "-e", "staging",
+    "--core-network", "staging.blossm.network",
+    "--node-network", NODE_NETWORK,
+    "--email", EMAIL,
+    "--out", "/tmp/key.secret",
+    "--key-name", "staging-key",
+  ]);
+  assert.equal(staging.env, "staging");
+  assert.equal(staging.coreNetwork, "staging.blossm.network");
+
+  assert.throws(
+    () =>
+      options([
+        "-e", "unknown",
+        "--core-network", "unknown.blossm.network",
+        "--node-network", NODE_NETWORK,
+        "--email", EMAIL,
+        "--out", "/tmp/key.secret",
+        "--key-name", "k",
+      ]),
+    /No core network is configured/,
+  );
 });

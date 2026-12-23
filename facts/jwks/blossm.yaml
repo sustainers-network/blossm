@@ -1,28 +1,27 @@
-name: public-key
+name: jwks
 
 dependencies:
-  "@blossm/gcp-kms": "0.0.47"
+  "@blossm/gcp-kms": "0.0.48"
   "@blossm/errors": "0.0.41"
 
-# The version a real key has differs by environment, so the build asks for one
-# no key has. The answers for real versions are covered by the unit tests.
+# What the build runs against this fact before deploying it.
 testing:
   # Requests the build sends to the running fact, in order. Each step says what
   # to send and the answer expected.
   steps:
-    # Asks for version 0 of the key, which no key has. `code` is the status
-    # expected: 404, not found.
+    # Asks for an unknown key name outside the allowlist: 404, not found.
     - query:
-        version: "0"
+        key: unknown
       code: 404
 
 #don't change
 procedure: fact
 
 # Runtime identity of this service only, see docs/SESSION_START_DEPLOYMENT.md.
-# Reads the public half of any version of jwt/access. It cannot sign.
+# Reads the public half of enabled versions of jwt/access and jwt/updates. It
+# cannot sign.
 runtimeServiceAccounts:
-  development: blossm-public-key@blossm-network-development.iam.gserviceaccount.com
+  development: blossm-jwks@blossm-network-development.iam.gserviceaccount.com
 
 # Granted to the runtime identity by the deployment.
 keys:

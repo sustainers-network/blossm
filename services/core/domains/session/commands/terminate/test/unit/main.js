@@ -43,7 +43,7 @@ describe("Command handler unit tests", () => {
           },
         },
       ],
-      revoke: [{ type: "access", network }],
+      revoke: [{ type: "refresh", network, sameSite: "strict" }],
     });
   });
   it("should throw correctly if aggregate has already been terminated", async () => {

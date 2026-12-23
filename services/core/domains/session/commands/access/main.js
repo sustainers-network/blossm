@@ -1,17 +1,26 @@
 import deps from "./deps.js";
 
+const ACCESS_TTL_SECONDS = 15 * 60;
+
 // Two references name the same thing, or neither is there.
 const same = (a, b) =>
   a?.root == b?.root && a?.service == b?.service && a?.network == b?.network;
 
-// Signs an access token for the context it is sent, and writes nothing. The
-// caller has already written what the context says.
-export default async ({ context, claims, aggregateFn }) => {
+const expirySeconds = (exp) => {
+  if (typeof exp == "number" && Number.isFinite(exp)) return Math.floor(exp);
+  if (typeof exp == "string" && Number.isFinite(Date.parse(exp)))
+    return Math.floor(Date.parse(exp) / 1000);
+  return undefined;
+};
+
+// Signs a short-lived ML-DSA-65 Bearer access token for the context it is sent,
+// and writes nothing. The caller has already written what the context says.
+export default async ({ context, claims = {}, aggregateFn }) => {
   // Get the aggregate for this session.
   const { state } = await aggregateFn(context.session.root);
 
-  // Make sure the session isn't terminated.
-  if (state.terminated)
+  // Make sure the session isn't terminated or compromised.
+  if (state.terminated || state.compromised)
     throw deps.badRequestError.message("This session is terminated.");
 
   // Sign only for the principal and account the session holds.
@@ -25,14 +34,22 @@ export default async ({ context, claims, aggregateFn }) => {
   if (context.scene != undefined && !same(context.scene, state.scene))
     throw deps.forbiddenError.message("This context isn't the session's.");
 
+  // Cap expiry to 15 minutes from now and never later than the caller's token.
+  const nowSec = Math.floor(Date.now() / 1000);
+  const callerExp = expirySeconds(claims.exp);
+  const expSec =
+    callerExp !== undefined
+      ? Math.min(callerExp, nowSec + ACCESS_TTL_SECONDS)
+      : nowSec + ACCESS_TTL_SECONDS;
+
   const token = await deps.createJwt({
     options: {
-      issuer: claims.iss,
+      issuer: `https://${`f.${process.env.NETWORK}`}`,
       // The current subject, or the session's principal when there is none.
       subject: claims.sub || context.principal?.root,
-      audience: claims.aud,
-      // The old token's own expiry, so this one can't outlive it.
-      expiresAt: claims.exp,
+      audience: claims.aud || [process.env.NETWORK],
+      // Fixed before signing so signing latency cannot extend the expiry.
+      expiresAt: expSec,
     },
     payload: {
       context,
@@ -49,14 +66,9 @@ export default async ({ context, claims, aggregateFn }) => {
   return {
     response: {
       context,
+      accessToken: token,
+      expiresIn: Math.max(0, expSec - nowSec),
+      tokenType: "Bearer",
     },
-    tokens: [
-      {
-        // The token should be used by the context's network, or the network of this service.
-        network: context.network || process.env.NETWORK,
-        type: "access",
-        value: token,
-      },
-    ],
   };
 };

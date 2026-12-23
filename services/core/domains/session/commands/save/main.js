@@ -272,7 +272,15 @@ export default async ({
     // answer then names a challenge and how it is answered, `required`, and
     // has a token for answering it and no context.
     const {
-      body: { _tokens, receipt, required, context: signedIn },
+      body: {
+        _tokens,
+        receipt,
+        required,
+        context: signedIn,
+        accessToken,
+        expiresIn,
+        tokenType,
+      },
       statusCode,
     } = await commandFn({
       name: "password",
@@ -290,9 +298,10 @@ export default async ({
         receipt,
         ...(required && { required }),
         ...(signedIn && { context: signedIn }),
+        ...(accessToken && { accessToken, expiresIn, tokenType }),
       },
       statusCode,
-      tokens: _tokens,
+      ...(_tokens && { tokens: _tokens }),
     };
   }
 

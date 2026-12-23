@@ -1,6 +1,7 @@
 import * as chai from "chai";
 import sinonChai from "sinon-chai";
-import { restore, replace, fake, match } from "sinon";
+import { createHash } from "node:crypto";
+import { restore, replace, fake, match, useFakeTimers } from "sinon";
 
 import main from "../../main.js";
 import deps from "../../deps.js";
@@ -21,8 +22,24 @@ process.env.SERVICE = service;
 process.env.NETWORK = network;
 process.env.GCP_PROJECT = project;
 
+const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
+const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
+const fixedRandom = Buffer.alloc(32, 7);
+const fixedSecret = fixedRandom.toString("base64url");
+const expectedRefresh = (root) => `s_${root}_${fixedSecret}`;
+const expectedHash = (root) =>
+  createHash("sha256").update(expectedRefresh(root)).digest("hex");
+
+let clock;
+const now = new Date("2026-12-23T00:00:00.000Z");
+
 describe("Command handler unit tests", () => {
+  beforeEach(() => {
+    clock = useFakeTimers(now.getTime());
+    replace(deps, "randomBytes", fake.returns(fixedRandom));
+  });
   afterEach(() => {
+    clock.restore();
     restore();
   });
   it("should return successfully", async () => {
@@ -45,6 +62,9 @@ describe("Command handler unit tests", () => {
       payload,
     });
 
+    const refreshToken = expectedRefresh(root);
+    const refreshExpires = new Date(now.getTime() + NINETY_DAYS_MS).toISOString();
+
     expect(result).to.deep.equal({
       events: [
         {
@@ -53,6 +73,10 @@ describe("Command handler unit tests", () => {
             device: {
               ...device,
             },
+            network,
+            refreshHash: expectedHash(root),
+            refreshExpires,
+            refreshGeneration: 0,
           },
           action: "start",
           correctNumber: 0,
@@ -78,14 +102,26 @@ describe("Command handler unit tests", () => {
             network,
           },
         },
+        accessToken: token,
+        expiresIn: 900,
+        tokenType: "Bearer",
+        refreshToken,
       },
-      tokens: [{ network, type: "access", value: token }],
+      tokens: [
+        {
+          network,
+          type: "refresh",
+          value: refreshToken,
+          expires: refreshExpires,
+          sameSite: "strict",
+        },
+      ],
     });
     expect(createJwtFake).to.have.been.calledWith({
       options: {
-        issuer: `${domain}.${service}.${network}/start`,
+        issuer: `https://f.${network}`,
         audience: [network],
-        expiresIn: 7776000000,
+        expiresIn: FIFTEEN_MINUTES_MS,
       },
       payload: {
         context: {
@@ -112,6 +148,22 @@ describe("Command handler unit tests", () => {
           }),
       ),
     });
+  });
+  it("omits refreshToken from JSON response for browser devices (HttpOnly cookie only)", async () => {
+    replace(deps, "signer", fake.resolves({ keyId: "access-1", signFn: fake() }));
+    replace(deps, "createJwt", fake.returns(token));
+    replace(deps, "uuid", fake.returns("browser-root"));
+
+    const result = await main({
+      payload: {
+        device: { type: "desktop", platform: "browser", agent: "ua" },
+      },
+    });
+
+    expect(result.response).to.not.have.property("refreshToken");
+    expect(result.response.accessToken).to.equal(token);
+    expect(result.tokens[0].type).to.equal("refresh");
+    expect(result.tokens[0].sameSite).to.equal("strict");
   });
   it("should return successfully for a session that another network's key started", async () => {
     const signature = "some-signature";
@@ -144,6 +196,9 @@ describe("Command handler unit tests", () => {
       readFactFn: readFactFake,
     });
 
+    const refreshToken = expectedRefresh(root);
+    const refreshExpires = new Date(now.getTime() + NINETY_DAYS_MS).toISOString();
+
     // The origin is checked as the key it is, and carried on.
     expect(readFactFake).to.have.been.calledOnceWith({
       name: "valid",
@@ -159,6 +214,11 @@ describe("Command handler unit tests", () => {
             device: {
               ...device,
             },
+            network: nodeNetwork,
+            origin,
+            refreshHash: expectedHash(root),
+            refreshExpires,
+            refreshGeneration: 0,
           },
           action: "start",
           correctNumber: 0,
@@ -185,14 +245,26 @@ describe("Command handler unit tests", () => {
             network,
           },
         },
+        accessToken: token,
+        expiresIn: 900,
+        tokenType: "Bearer",
+        refreshToken,
       },
-      tokens: [{ network: nodeNetwork, type: "access", value: token }],
+      tokens: [
+        {
+          network: nodeNetwork,
+          type: "refresh",
+          value: refreshToken,
+          expires: refreshExpires,
+          sameSite: "strict",
+        },
+      ],
     });
     expect(createJwtFake).to.have.been.calledWith({
       options: {
-        issuer: `${domain}.${service}.${network}/start`,
+        issuer: `https://f.${network}`,
         audience: [network, nodeNetwork],
-        expiresIn: 7776000000,
+        expiresIn: FIFTEEN_MINUTES_MS,
       },
       payload: {
         context: {
@@ -243,6 +315,9 @@ describe("Command handler unit tests", () => {
       context,
     });
 
+    const refreshToken = expectedRefresh(root);
+    const refreshExpires = new Date(now.getTime() + NINETY_DAYS_MS).toISOString();
+
     expect(result).to.deep.equal({
       events: [
         {
@@ -250,6 +325,10 @@ describe("Command handler unit tests", () => {
             device: {
               ...device,
             },
+            network,
+            refreshHash: expectedHash(root),
+            refreshExpires,
+            refreshGeneration: 0,
           },
           action: "start",
           correctNumber: 0,
@@ -275,14 +354,26 @@ describe("Command handler unit tests", () => {
             ...device,
           },
         },
+        accessToken: token,
+        expiresIn: 900,
+        tokenType: "Bearer",
+        refreshToken,
       },
-      tokens: [{ network, type: "access", value: token }],
+      tokens: [
+        {
+          network,
+          type: "refresh",
+          value: refreshToken,
+          expires: refreshExpires,
+          sameSite: "strict",
+        },
+      ],
     });
     expect(createJwtFake).to.have.been.calledWith({
       options: {
-        issuer: `${domain}.${service}.${network}/start`,
+        issuer: `https://f.${network}`,
         audience: [network],
-        expiresIn: 7776000000,
+        expiresIn: FIFTEEN_MINUTES_MS,
       },
       payload: {
         context: {
@@ -335,7 +426,7 @@ describe("Command handler unit tests", () => {
       readFactFn: readFactFake,
     });
 
-    // Only the key is sent, and nothing of the request names it.
+    const refreshExpires = new Date(now.getTime() + NINETY_DAYS_MS).toISOString();
     expect(readFactFake).to.have.been.calledOnceWith({
       name: "valid",
       domain: "key",
@@ -343,10 +434,14 @@ describe("Command handler unit tests", () => {
       context: { origin: key },
     });
     expect(result.tokens).to.deep.equal([
-      { network: nodeNetwork, type: "access", value: token },
+      {
+        network: nodeNetwork,
+        type: "refresh",
+        value: expectedRefresh("some-root"),
+        expires: refreshExpires,
+        sameSite: "strict",
+      },
     ]);
-    // The new token names the key's root as its origin, and nothing else of
-    // the connection.
     const context = {
       network: nodeNetwork,
       session: { root: "some-root", service, network },
@@ -359,7 +454,6 @@ describe("Command handler unit tests", () => {
   });
   it("should refuse a connection whose key is revoked, removed or was never made", async () => {
     const createJwtFake = signs();
-    // `key.valid` gives one answer for all three.
     const readFactFake = fake.resolves({ body: { valid: false } });
     let error;
     try {
@@ -373,7 +467,6 @@ describe("Command handler unit tests", () => {
     }
     expect(error.statusCode).to.equal(401);
     expect(error.message).to.equal("This key isn't valid.");
-    // Nothing of the key is in the refusal.
     expect(JSON.stringify(error)).to.not.include(key.root);
     expect(deps.uuid).to.not.have.been.called;
     expect(deps.signer).to.not.have.been.called;
@@ -382,7 +475,6 @@ describe("Command handler unit tests", () => {
   it("should refuse a malformed key and not start without one", async () => {
     const createJwtFake = signs();
     for (const malformed of [undefined, null, "", 0, false, "some-key", {}]) {
-      // What the real fact answers for a key with no root.
       const readFactFake = fake.resolves({ body: { valid: false } });
       let error;
       try {
@@ -437,7 +529,6 @@ describe("Command handler unit tests", () => {
         context: { key },
         readFactFn: fake.rejects(error),
       });
-      //shouldn't get called
       expect(2).to.equal(3);
     } catch (e) {
       expect(e).to.equal(error);
@@ -447,8 +538,7 @@ describe("Command handler unit tests", () => {
   it("should not check a key for a start on this network with none", async () => {
     signs();
     const readFactFake = fake();
-    // No token, and a person's session on this network. An origin there
-    // lends nothing and is not carried on.
+    const refreshExpires = new Date(now.getTime() + NINETY_DAYS_MS).toISOString();
     for (const context of [
       undefined,
       {},
@@ -459,7 +549,13 @@ describe("Command handler unit tests", () => {
     ]) {
       const result = await main({ payload, context, readFactFn: readFactFake });
       expect(result.tokens).to.deep.equal([
-        { network, type: "access", value: token },
+        {
+          network,
+          type: "refresh",
+          value: expectedRefresh("some-root"),
+          expires: refreshExpires,
+          sameSite: "strict",
+        },
       ]);
       expect(result.response.context).to.deep.equal({
         network,
@@ -471,12 +567,14 @@ describe("Command handler unit tests", () => {
   });
   it("should refuse another network's session whose origin is revoked, missing or malformed", async () => {
     const createJwtFake = signs();
-    const session = { network: nodeNetwork, session: "some-session", principal: "some-principal" };
+    const session = {
+      network: nodeNetwork,
+      session: "some-session",
+      principal: "some-principal",
+    };
     for (const context of [
-      // A token with no origin: one that no key stands behind.
       session,
       { network: nodeNetwork },
-      // What the real fact answers not valid for.
       { ...session, origin: { root: "some-revoked-key-root" } },
       { ...session, origin: undefined },
       { ...session, origin: null },
@@ -506,7 +604,11 @@ describe("Command handler unit tests", () => {
     const readFactFake = fake.resolves({ body: { valid: true } });
     const result = await main({
       payload,
-      context: { network: nodeNetwork, key, origin: { root: "some-other-key-root" } },
+      context: {
+        network: nodeNetwork,
+        key,
+        origin: { root: "some-other-key-root" },
+      },
       readFactFn: readFactFake,
     });
     expect(readFactFake.firstCall.args[0].context).to.deep.equal({ origin: key });
@@ -548,7 +650,6 @@ describe("Command handler unit tests", () => {
     replace(deps, "uuid", uuidFake);
     try {
       await main({ payload });
-      //shouldn't get called
       expect(2).to.equal(3);
     } catch (e) {
       expect(e.message).to.equal(errorMessage);

@@ -148,7 +148,7 @@ describe("Command handler unit tests", () => {
     });
     expect(createJwtFake).to.have.been.calledWith({
       options: {
-        issuer: `${domain}.${service}.${network}/issue`,
+        issuer: `https://f.${network}`,
         audience: network,
         expiresIn: 3600000,
       },
@@ -262,7 +262,7 @@ describe("Command handler unit tests", () => {
     });
     expect(createJwtFake).to.have.been.calledWith({
       options: {
-        issuer: `${domain}.${service}.${network}/issue`,
+        issuer: `https://f.${network}`,
         audience: network,
         expiresIn: 3600000,
       },
@@ -375,7 +375,7 @@ describe("Command handler unit tests", () => {
     });
     expect(createJwtFake).to.have.been.calledWith({
       options: {
-        issuer: `${domain}.${service}.${network}/issue`,
+        issuer: `https://f.${network}`,
         audience: network,
         expiresIn: 3600000,
       },
@@ -479,7 +479,7 @@ describe("Command handler unit tests", () => {
     });
     expect(createJwtFake).to.have.been.calledWith({
       options: {
-        issuer: `${domain}.${service}.${network}/issue`,
+        issuer: `https://f.${network}`,
         audience: network,
         expiresIn: 3600000,
       },

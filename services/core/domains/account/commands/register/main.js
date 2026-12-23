@@ -229,7 +229,13 @@ export default async ({
     // Sign a token for the session as it is now stored. Nothing is written,
     // so asking again signs another for the same session and expiry.
     const {
-      body: { _tokens, context: newContext },
+      body: {
+        _tokens,
+        context: newContext,
+        accessToken,
+        expiresIn,
+        tokenType,
+      },
     } = await commandFn({
       domain: "session",
       name: "access",
@@ -237,8 +243,12 @@ export default async ({
     });
 
     return {
-      response: { receipt: { account, principal }, context: newContext },
-      tokens: _tokens,
+      response: {
+        receipt: { account, principal },
+        context: newContext,
+        ...(accessToken && { accessToken, expiresIn, tokenType }),
+      },
+      ...(_tokens && { tokens: _tokens }),
     };
   };
 

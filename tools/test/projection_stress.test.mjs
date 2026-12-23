@@ -831,3 +831,21 @@ race("people are added to a scene's group and put out of it, their roles deliver
   assert.deepEqual(await shown(r, "a"), ["some-scene-root"]);
   assert.deepEqual(differences(view.rows(), await view.rebuilt()), []);
 });
+
+test("replay with chunkSize and overlapping live notices converges to rebuilt state", async () => {
+  const r = await start();
+  for (let i = 0; i < 6; i++) await started(r, i);
+  await caughtUp(r);
+
+  const view = r.view("sessions");
+  view.lose();
+  assert.equal((await view.replay({ chunkSize: 2 })).statusCode, 204);
+
+  // Interleave a new session notice mid-replay.
+  await started(r, 6);
+  for (const notice of view.notices.splice(0))
+    assert.equal((await view.play(notice)).statusCode, 204);
+
+  while (view.tasks().length) await view.deliver();
+  await agreed(r);
+});

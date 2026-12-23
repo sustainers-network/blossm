@@ -2,6 +2,6 @@ import gcpKms from "@blossm/gcp-kms";
 import { resourceNotFound } from "@blossm/errors";
 
 export default {
-  publicKey: gcpKms.publicKey,
+  publicKeys: (...args) => gcpKms.publicKeys(...args),
   notFoundError: resourceNotFound,
 };

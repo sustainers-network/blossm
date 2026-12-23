@@ -1,6 +1,6 @@
 // One person or program using a deployed network through its gateways, with
-// the cookies a browser would hold. State is kept between runs so a signed-in
-// actor needs no new emailed code each time.
+// the Bearer access token and cookies a browser would hold. State is kept
+// between runs so a signed-in actor needs no new emailed code each time.
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -41,7 +41,7 @@ export const tokenClaims = (token) => decode(token.split(".")[1]);
 // milliseconds.
 export const actor = (
   name,
-  { network, dir, fetchFn = fetch, timeout = 90000 } = {}
+  { network, dir, fetchFn = fetch, timeout = 90000 } = {},
 ) => {
   const file = dir && path.join(dir, `${name}.json`);
   const state =
@@ -55,11 +55,16 @@ export const actor = (
     fs.writeFileSync(file, JSON.stringify(state), { mode: 0o600 });
   };
 
-  // auth: undefined sends the cookies held. { cookies } sends those instead,
-  // { bearer } or { basic } sends that and no cookies, { none: true } nothing.
+  // auth: undefined sends held cookies and the held Bearer access token when
+  // present. { cookies } sends those instead, { bearer } or { basic } sends
+  // that and no cookies, { none: true } nothing.
   const call = async (method, host, route, { body, auth = {} } = {}) => {
     const cookies = auth.cookies || state.cookies;
+    const isDefault =
+      !auth.cookies && !auth.bearer && !auth.basic && !auth.none;
     const sendsCookies = !auth.bearer && !auth.basic && !auth.none;
+    const bearer =
+      auth.bearer ?? (isDefault ? state.accessToken : undefined);
     const response = await fetchFn(`https://${host}.${network}${route}`, {
       method,
       headers: {
@@ -70,7 +75,7 @@ export const actor = (
               .map(([key, value]) => `${key}=${value}`)
               .join("; "),
           }),
-        ...(auth.bearer && { authorization: `Bearer ${auth.bearer}` }),
+        ...(bearer && { authorization: `Bearer ${bearer}` }),
         ...(auth.basic && {
           authorization: `Basic ${Buffer.from(auth.basic).toString("base64")}`,
         }),
@@ -78,12 +83,17 @@ export const actor = (
       ...(body && { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(timeout),
     });
-    // Only a request made as the actor changes what the actor holds.
-    if (sendsCookies && !auth.cookies) {
-      state.cookies = applySetCookies(
+    // Apply response cookies as soon as headers arrive, even if the body later
+    // stalls or times out. Only a request made as the actor updates its state.
+    if (isDefault) {
+      const nextCookies = applySetCookies(
         state.cookies,
-        response.headers.getSetCookie()
+        response.headers.getSetCookie(),
       );
+      if (state.cookies.refresh && !nextCookies.refresh) {
+        delete state.accessToken;
+      }
+      state.cookies = nextCookies;
       save();
     }
     const text = await response.text();
@@ -92,6 +102,15 @@ export const actor = (
       parsed = JSON.parse(text);
     } catch {
       // Not JSON: keep the text.
+    }
+    if (
+      isDefault &&
+      parsed &&
+      typeof parsed == "object" &&
+      typeof parsed.accessToken == "string"
+    ) {
+      state.accessToken = parsed.accessToken;
+      save();
     }
     // `cookies` are the ones this reply set, whoever they were kept by.
     return {
@@ -105,9 +124,12 @@ export const actor = (
     name,
     state,
     save,
-    token: (key = "access") => held(state.cookies, key),
+    token: (key = "access") =>
+      key === "access"
+        ? state.accessToken || held(state.cookies, "access")
+        : held(state.cookies, key),
     context: () => {
-      const token = held(state.cookies, "access");
+      const token = state.accessToken || held(state.cookies, "access");
       return token ? tokenClaims(token).context : undefined;
     },
     // gateway is "<domain>.<service>", as in "session.core".
@@ -132,7 +154,7 @@ export const actor = (
         "GET",
         context ? `v.${context}` : "v",
         `/${name}${query ? `?${new URLSearchParams(query)}` : ""}`,
-        { auth }
+        { auth },
       ),
     // gateway undefined is the network's root fact gateway.
     fact: (gateway, fact, { root, query, auth } = {}) =>
@@ -142,7 +164,7 @@ export const actor = (
         `/${fact}${root ? `/${root}` : ""}${
           query ? `?${new URLSearchParams(query)}` : ""
         }`,
-        { auth }
+        { auth },
       ),
   };
 };
@@ -156,8 +178,13 @@ export const stateDir = (network, email, home = os.homedir()) =>
     ".blossm-e2e",
     network,
     ...(email
-      ? [createHash("sha256").update(email.toLowerCase()).digest("hex").slice(0, 16)]
-      : [])
+      ? [
+          createHash("sha256")
+            .update(email.toLowerCase())
+            .digest("hex")
+            .slice(0, 16),
+        ]
+      : []),
   );
 
 // A run's tag is part of every address it signs in with, so a new run's

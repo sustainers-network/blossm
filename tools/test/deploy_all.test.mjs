@@ -66,7 +66,8 @@ test("names services as the deployed ones are named", () => {
   // The five live services, from docs/SESSION_START_DEPLOYMENT.md.
   const { procedures } = plan(REPO, "development");
   const name = (dir) => procedures.find((p) => p.dir == dir).service;
-  assert.equal(name("facts/public_key"), "us-east1-fact-public-key-1401377252");
+  assert.ok(name("facts/jwks").startsWith("us-east1-fact-jwks-"));
+  assert.ok(name("facts/openid_configuration").startsWith("us-east1-fact-openid-configuration-"));
   assert.equal(name("fact_gateway"), "us-east1-fact-gateway-376707577");
   assert.equal(
     name("services/core/domains/session/commands/start"),

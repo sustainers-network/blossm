@@ -12,7 +12,7 @@ payload: {}
 
 dependencies:
   # 0.0.75 is the first that takes `expiresAt`.
-  "@blossm/jwt": "0.0.77"
+  "@blossm/jwt": "0.0.78"
 
 # What the build runs against this command before deploying it.
 testing:
@@ -58,9 +58,10 @@ testing:
               service: some-principal-service
               network: some.principal-network
       claims:
-        iss: some-iss
-        aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        iss: https://f.dianet.work
+        aud:
+          - dianet.work
+        exp: 4102444800
       context:
         some: context
         session:
@@ -78,17 +79,17 @@ testing:
             root: some-principal-root
             service: some-principal-service
             network: some.principal-network
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 200
     # The same session, and a context that names a principal it does not
     # hold: 403.
     - claims:
-        iss: some-iss
-        aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        iss: https://f.dianet.work
+        aud:
+          - dianet.work
+        exp: 4102444800
       context:
         session:
           root: some-root
@@ -101,9 +102,10 @@ testing:
       code: 403
     # The same session, and a context that leaves its principal out: 403.
     - claims:
-        iss: some-iss
-        aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        iss: https://f.dianet.work
+        aud:
+          - dianet.work
+        exp: 4102444800
       context:
         session:
           root: some-root
@@ -120,9 +122,10 @@ testing:
           payload:
             terminated: 2019-12-31T00:00:00.000Z
       claims:
-        iss: some-iss
-        aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        iss: https://f.dianet.work
+        aud:
+          - dianet.work
+        exp: 4102444800
       context:
         session:
           root: yet-another-root

@@ -716,16 +716,36 @@ export default async ({
     const stores = config.replay || config.events;
     const replayed = replay({
       replayStores: stores,
-      rootStreamFn: async ({ fn, domain, service }) => {
-        const roots = new Set(
-          store({ domain, service })
-            .events()
-            .map(({ headers }) => headers.root)
-        );
+      rootStreamFn: async ({ fn, domain, service, after, limit, order }) => {
+        let roots = [
+          ...new Set(
+            store({ domain, service })
+              .events()
+              .map(({ headers }) => headers.root)
+          ),
+        ];
+        if (order === "asc" || after !== undefined || limit !== undefined) {
+          roots.sort();
+        }
+        if (after !== undefined) {
+          roots = roots.filter((root) => root > after);
+        }
+        if (limit !== undefined) {
+          roots = roots.slice(0, limit);
+        }
         for (const root of roots) await fn({ root });
       },
       // One for each replay, from the view store, before any root is read.
       generationFn: live.generationFn,
+      enqueueReplayFn: ({ generation, storeIndex, after, chunkSize }) =>
+        queue({
+          kind: "replay",
+          root: `${storeIndex}:${after ?? ""}`,
+          run: () =>
+            call(env, replayed, {
+              body: { generation, storeIndex, after, chunkSize },
+            }),
+        }),
       playFn: ({ root, domain, service, generation }) =>
         queue({
           kind: "play",
@@ -757,9 +777,10 @@ export default async ({
           },
         }),
       // A replay: every root of the stores it replays is queued to be
-      // played. Answers the replay's status.
-      replay: () =>
-        call(env, replayed, {}).then(
+      // played (or chunked via continuation tasks when supported). Answers the
+      // replay's status.
+      replay: (body = {}) =>
+        call(env, replayed, { body }).then(
           ({ statusCode }) => ({ statusCode }),
           (error) => ({ statusCode: error.statusCode, error })
         ),

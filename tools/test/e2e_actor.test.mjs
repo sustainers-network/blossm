@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  actor,
   address,
   applySetCookies,
   begin,
@@ -86,4 +87,33 @@ test("each address has its own actors, in a directory that does not spell it", (
   assert.notEqual(stateDir("some.network", "someone+2@example.com", home), dir);
   // With no address, the network's own directory, as before.
   assert.equal(stateDir("some.network", undefined, home), network);
+});
+
+test("actor stores Bearer accessToken from JSON responses and sends it on subsequent calls", async () => {
+  const seen = [];
+  const fakeFetch = async (url, opts) => {
+    seen.push({ url, headers: opts.headers });
+    const body =
+      seen.length === 1
+        ? JSON.stringify({ accessToken: "tok-1", expiresIn: 900, tokenType: "Bearer" })
+        : JSON.stringify({ ok: true });
+    return {
+      status: 200,
+      headers: {
+        getSetCookie: () =>
+          seen.length === 1
+            ? ["refresh=s_1_secret; HttpOnly; Secure; SameSite=Strict"]
+            : [],
+      },
+      text: async () => body,
+    };
+  };
+  const a = actor("alice", { network: "some.network", fetchFn: fakeFetch });
+  await a.command("session.core", "start", {});
+  assert.equal(a.token("access"), "tok-1");
+  assert.equal(a.token("refresh"), "s_1_secret");
+
+  await a.view("session", "sessions");
+  assert.equal(seen[1].headers.authorization, "Bearer tok-1");
+  assert.match(seen[1].headers.cookie, /refresh=s_1_secret/);
 });

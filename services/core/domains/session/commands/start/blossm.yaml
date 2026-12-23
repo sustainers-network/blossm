@@ -28,16 +28,18 @@ payload:
           - mobile
           - desktop
           - tablet
+          - agent
       platform:
         type: string
         in:
           - ios
           - android
           - browser
+          - api
       agent: string
 
 dependencies:
-  "@blossm/jwt": "0.0.77"
+  "@blossm/jwt": "0.0.78"
   "@blossm/duration-consts": "0.0.7"
 
 # What the build runs against this command before deploying it.
@@ -137,9 +139,12 @@ testing:
             type: mobile
             platform: ios
             agent: some-agent
+        accessToken:
+        expiresIn: 900
+        tokenType: Bearer
       tokens:
         - network:
-          type: access
+          type: refresh
           value:
       code: 202
     # A start from a session on this network: 202, and nothing is checked.
@@ -153,9 +158,12 @@ testing:
       response:
         context:
           network: local.network
+        accessToken:
+        expiresIn: 900
+        tokenType: Bearer
       tokens:
         - network: local.network
-          type: access
+          type: refresh
           value:
       code: 202
     # A start from a node's connection, whose key is good: 202, for the
@@ -222,9 +230,12 @@ testing:
           network: some.network
           origin:
             root: some-key-root
+        accessToken:
+        expiresIn: 900
+        tokenType: Bearer
       tokens:
         - network: some.network
-          type: access
+          type: refresh
           value:
       code: 202
     # A start from a session that such a start made, which names the key as
@@ -247,9 +258,12 @@ testing:
           network: some.network
           origin:
             root: some-key-root
+        accessToken:
+        expiresIn: 900
+        tokenType: Bearer
       tokens:
         - network: some.network
-          type: access
+          type: refresh
           value:
       code: 202
     # A start from another network's session that names no origin: 401.

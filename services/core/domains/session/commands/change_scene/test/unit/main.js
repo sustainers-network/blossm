@@ -51,11 +51,13 @@ const role = (id, root = group.root, domain = "group") => ({
   id,
   subject: { root, domain, service, network },
 });
+const now = new Date("2026-12-23T00:00:00.000Z");
+const nowSec = Math.floor(now.getTime() / 1000);
 const claims = {
-  iss: "some-iss",
-  aud: "some-aud",
+  iss: `https://f.${network}`,
+  aud: [network],
   sub: "some-sub",
-  exp: "2030-01-01T00:00:00.000Z",
+  exp: nowSec + 600,
 };
 
 // The session, the scene and the caller's principal.
@@ -68,12 +70,12 @@ const stores = ({
     domain == "scene"
       ? { state: { subject, group, ...scene } }
       : domain == "principal"
-      ? roles && { state: { roles } }
-      : { state: sessionState, lastEventNumber: 4 }
+        ? roles && { state: { roles } }
+        : { state: sessionState, lastEventNumber: 4 },
   );
 const signing = () => {
   const signFake = fake();
-  const signerFake = fake.resolves({ keyId: "some-key-version", signFn: signFake });
+  const signerFake = fake.resolves({ keyId: "access-2", signFn: signFake });
   replace(deps, "signer", signerFake);
   const createJwtFake = fake.returns(token);
   replace(deps, "createJwt", createJwtFake);
@@ -82,7 +84,12 @@ const signing = () => {
 const refused = async (options, ctx = context) => {
   const { createJwtFake } = signing();
   try {
-    await main({ payload, context: { ...ctx }, claims, aggregateFn: stores(options) });
+    await main({
+      payload,
+      context: { ...ctx },
+      claims,
+      aggregateFn: stores(options),
+    });
   } catch (e) {
     expect(createJwtFake).to.not.have.been.called;
     return e;
@@ -93,13 +100,13 @@ const refused = async (options, ctx = context) => {
 
 describe("Command handler unit tests", () => {
   beforeEach(() => {
-    clock = useFakeTimers(Date.now());
+    clock = useFakeTimers(now.getTime());
   });
   afterEach(() => {
     clock.restore();
     restore();
   });
-  it("should issue a token for the scene, its subject and its group", async () => {
+  it("should issue a short-lived Bearer token for the scene, its subject and its group", async () => {
     const { signFake, signerFake, createJwtFake } = signing();
     const aggregateFn = stores();
 
@@ -110,6 +117,20 @@ describe("Command handler unit tests", () => {
       aggregateFn,
     });
 
+    const expectedContext = {
+      account: context.account,
+      session,
+      principal,
+      scene: { root: payload.scene, service, network },
+      group,
+      domain: subject.domain,
+      [subject.domain]: {
+        root: subject.root,
+        service: subject.service,
+        network: subject.network,
+      },
+    };
+
     expect(result).to.deep.equal({
       events: [
         {
@@ -119,8 +140,14 @@ describe("Command handler unit tests", () => {
           root: session.root,
         },
       ],
-      tokens: [{ network, type: "access", value: token }],
+      response: {
+        context: expectedContext,
+        accessToken: token,
+        expiresIn: 600,
+        tokenType: "Bearer",
+      },
     });
+    expect(result).to.not.have.property("tokens");
     expect(aggregateFn).to.have.been.calledWith(session.root);
     expect(aggregateFn).to.have.been.calledWith(payload.scene, {
       domain: "scene",
@@ -131,28 +158,15 @@ describe("Command handler unit tests", () => {
     });
     expect(createJwtFake).to.have.been.calledWith({
       options: {
-        issuer: claims.iss,
+        issuer: `https://f.${network}`,
         subject: claims.sub,
         audience: claims.aud,
         expiresAt: claims.exp,
       },
       payload: {
-        context: {
-          account: context.account,
-          session,
-          principal,
-          scene: { root: payload.scene, service, network },
-          // The new scene's group, not the one of the scene left.
-          group,
-          domain: subject.domain,
-          [subject.domain]: {
-            root: subject.root,
-            service: subject.service,
-            network: subject.network,
-          },
-        },
+        context: expectedContext,
       },
-      keyId: "some-key-version",
+      keyId: "access-2",
       signFn: match(
         (fn) =>
           fn == signFake &&
@@ -161,29 +175,15 @@ describe("Command handler unit tests", () => {
             key: "access",
             location: "global",
             project,
-          })
+          }),
       ),
     });
-  });
-  it("should issue the token for the network in the context", async () => {
-    signing();
-    const result = await main({
-      payload,
-      context: { ...context, network: "some.context-network" },
-      claims,
-      aggregateFn: stores(),
-    });
-
-    expect(result.tokens).to.deep.equal([
-      { network: "some.context-network", type: "access", value: token },
-    ]);
   });
   it("should refuse a principal with no role in the scene's group", async () => {
     for (const roles of [
       null,
       [],
       [role("GroupAdmin", "some-other-group-root")],
-      // The group of the scene being left.
       [role("GroupAdmin", context.group.root)],
       [role("AccountAdmin", group.root, "account")],
     ])
@@ -191,10 +191,10 @@ describe("Command handler unit tests", () => {
   });
   it("should refuse a deleted scene and a terminated session", async () => {
     expect(
-      (await refused({ scene: { deleted: "some-date" } })).message
+      (await refused({ scene: { deleted: "some-date" } })).message,
     ).to.equal("This scene has been deleted.");
     expect(
-      (await refused({ sessionState: { terminated: "some-date" } })).message
+      (await refused({ sessionState: { terminated: "some-date" } })).message,
     ).to.equal("This session is terminated.");
   });
   it("should refuse a context whose principal or account does not match the stored session", async () => {
@@ -209,9 +209,7 @@ describe("Command handler unit tests", () => {
       expect(error.message).to.equal("This context isn't the session's.");
     }
   });
-  it("should keep the old expiry however long signing takes", async () => {
-    // The real token maker, with a key fetch and a signature that each take
-    // ten seconds.
+  it("should fix expiresAt before signing however long signing takes", async () => {
     const slowly = (value) => async () => {
       clock.tick(10000);
       return value;
@@ -220,30 +218,33 @@ describe("Command handler unit tests", () => {
       deps,
       "signer",
       slowly({
-        keyId: "some-key-version",
+        keyId: "access-2",
         signFn: slowly(Buffer.from("some-signature").toString("base64")),
-      })
+      }),
     );
-    const exp = new Date(Date.now() + 5000).toISOString();
+    const createJwtFake = fake.resolves(token);
+    replace(deps, "createJwt", createJwtFake);
+    const exp = nowSec + 5;
 
-    const {
-      tokens: [{ value }],
-    } = await main({
+    await main({
       payload,
       context: { ...context },
       claims: { ...claims, exp },
       aggregateFn: stores(),
     });
 
-    expect(
-      JSON.parse(Buffer.from(value.split(".")[1], "base64url")).exp
-    ).to.equal(exp);
+    expect(createJwtFake.firstCall.args[0].options.expiresAt).to.equal(exp);
   });
   it("should throw what signing throws", async () => {
     replace(deps, "signer", fake.resolves({}));
     replace(deps, "createJwt", fake.rejects("some-error"));
     try {
-      await main({ payload, context: { ...context }, claims, aggregateFn: stores() });
+      await main({
+        payload,
+        context: { ...context },
+        claims,
+        aggregateFn: stores(),
+      });
       expect.fail("should have thrown");
     } catch (e) {
       expect(e.message).to.equal("some-error");
@@ -268,7 +269,7 @@ describe("Command handler unit tests", () => {
           scene: { subject: { domain, root: "some-chosen-root" } },
           sessionState: { principal },
         },
-        { session, principal, held, network }
+        { session, principal, held, network },
       );
       expect(e.statusCode, domain).to.equal(400);
     }
@@ -288,8 +289,10 @@ describe("Command handler unit tests", () => {
       aggregateFn: stores({ sessionState: { principal } }),
     });
     expect(
-      createJwtFake.firstCall.args[0].payload.context[subject.domain].root
+      createJwtFake.firstCall.args[0].payload.context[subject.domain].root,
     ).to.equal(subject.root);
-    expect(inputContext[subject.domain]).to.deep.equal({ root: "some-old-root" });
+    expect(inputContext[subject.domain]).to.deep.equal({
+      root: "some-old-root",
+    });
   });
 });

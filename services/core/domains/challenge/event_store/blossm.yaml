@@ -148,10 +148,10 @@ schema:
         service: String
         network: String
   claims:
-    exp: Date
+    exp: Number
     iss: String
     sub: String
-    aud: String
+    aud: Object
 
 # What the build runs against this store before deploying it.
 testing:
@@ -187,10 +187,11 @@ testing:
         events:
           - anything: goes
         claims:
-          exp: 2020-01-03T00:02:15.000Z
-          aud: some-audience
+          exp: 1578009735
+          aud:
+            - some-audience
           sub: some-subject
-          iss: 2020-01-03T00:02:15.000Z
+          iss: https://f.some-network
     # The challenge answered, on the same root. The state must hold the time,
     # the answer's number, the event recording an authenticator code's use
     # and the hash of that code.
@@ -276,10 +277,11 @@ testing:
             events:
               - any: thing
             claims:
-              exp: 2020-01-03T00:02:15.000Z
-              aud: some-audience
+              exp: 1578009735
+              aud:
+                - some-audience
               sub: some-subject
-              iss: 2020-01-03T00:02:15.000Z
+              iss: https://f.some-network
     - action: answer
       examples:
         # An answer with no state before it: the state is the payload.

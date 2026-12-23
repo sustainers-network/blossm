@@ -7,37 +7,25 @@ it is closed.
 
 ## Updates
 
-- **The `updates.channel` fact takes only plain names.** A context, view name
+- **The updates `channel` route takes only plain names.** A context, view name
   or key must be letters, digits, `-` and `_`. A view keyed by something with
   a dot or a colon in it could not be subscribed to. Root ids and the names in
   this repository hold neither.
 - **A subscriber and a publisher meet only if both spell the view's network
   the same way.** A view served from one network and subscribed to from
   another has not been tried.
-- **A push is a hint, not a delivery.** Pushpin holds subscriptions in memory
-  and keeps no messages. A push sent while a client is disconnected, or while
-  the Pushpin VM restarts, is gone, and a projection logs a failed push and
-  carries on. A client must read the view again after it connects or
-  reconnects. A view that must never be stale needs a client that also
-  rereads on a timer.
-- **A deleted view sends no push.** The command accepts `type: delete`, but
-  projections do not call it when they delete.
-- **A stream can outlive its token.** The gateway checks the `updates` token
-  when the stream opens. Pushpin then holds the stream with no further check,
-  so a client keeps hearing that a view changed, not what changed, after the
-  token expires, until it disconnects. Nothing ends a held stream today.
-- **No client has subscribed in the cloud.** The publish path and the public
-  route are checked; a real subscription waits for a deployed view store. How
-  a browser presents the token (it cannot set a header on an `EventSource`)
-  is undecided.
-- **The publish port has no authentication.** The firewall of the `updates`
-  network is the whole control: see `docs/UPDATES.md`. Anything else placed
-  in subnet `updates-push`, or a wider firewall rule, could push false
-  "changed" hints to any channel. It could not read or change a view.
-- **The updates host has no rate limit.** It is one small VM behind no load
-  balancer. Anyone can open connections to it until it runs out; requests
-  without a token are refused by the gateway but still cost a connection.
-  The gateway sees the VM's address as the caller for every request.
+- **A push is a hint, not a delivery.** The updates gateway holds open SSE
+  streams in memory and keeps no backlog. A push sent while a client is
+  disconnected, or while a Cloud Run instance drains, is gone, and a projection
+  logs a failed push and carries on. A client must read the view again after it
+  connects or reconnects (including after the 5-minute TTL `reconnect` event).
+- **PostgreSQL NOTIFY has an 8,000-byte payload ceiling.** `updates.push`
+  chunks channel batches under 7,500 UTF-8 bytes and strips oversized `view`
+  bodies down to invalidation hints so subscribers re-fetch cleanly. Higher
+  fan-out scale can switch to Redis Pub/Sub by setting `REDIS_CONNECTION`.
+- **No client has subscribed in the cloud yet.** Unit tests cover the native
+  SSE hub, bus fan-out, 5-minute TTL, graceful drain, and session/key
+  revocation closure; live end-to-end subscription waits for deployed views.
 
 
 ## Key and connection

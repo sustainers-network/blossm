@@ -1891,9 +1891,14 @@ test("session.start: a connection and the sessions that come from it start sessi
   const started = await begin(connection);
   assert.equal(started.statusCode, 202);
   assert.equal(started.body.context.network, "some.node-network");
-  assert.deepEqual(started.body._tokens, [
-    { network: "some.node-network", type: "access", value: "some-session-token" },
-  ]);
+  assert.equal(started.body.accessToken, "some-session-token");
+  assert.equal(started.body.tokenType, "Bearer");
+  assert.equal(started.body.expiresIn, 900);
+  assert.equal(started.body._tokens.length, 1);
+  assert.equal(started.body._tokens[0].network, "some.node-network");
+  assert.equal(started.body._tokens[0].type, "refresh");
+  assert.equal(started.body._tokens[0].sameSite, "strict");
+  assert.match(started.body._tokens[0].value, /^s_/);
   assert.equal(sessions(), before + 1);
 
   // The session's token names the key's root as its origin and nothing else
@@ -2719,9 +2724,9 @@ test("a username and password for an account that asks for a second proof: the p
     ...signedIn,
     challenge: first.body.receipt.challenge,
   });
-  assert.deepEqual(reply.body._tokens, [
-    { network, type: "access", value: "some-signed-token" },
-  ]);
+  assert.equal(reply.body.accessToken, "some-signed-token");
+  assert.equal(reply.body.tokenType, "Bearer");
+  assert.equal(reply.body._tokens, undefined);
   assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
   assert.deepEqual(outcomes(r).slice(-1), ["completed"]);
   nothingPlain(r, "some-password");
@@ -3246,9 +3251,9 @@ test("a username and password for an account with an authenticator app: the pass
     ...signedIn,
     challenge: first.body.receipt.challenge,
   });
-  assert.deepEqual(reply.body._tokens, [
-    { network, type: "access", value: "some-signed-token" },
-  ]);
+  assert.equal(reply.body.accessToken, "some-signed-token");
+  assert.equal(reply.body.tokenType, "Bearer");
+  assert.equal(reply.body._tokens, undefined);
   assert.deepEqual(await held(r), { account: usernameAccount, upgrades: 1 });
   assert.deepEqual(outcomes(r).slice(-1), ["completed"]);
   // The code's step is the account's, written once.
