@@ -1,8 +1,17 @@
 import deps from "./deps.js";
 
+const ACCESS_TTL_SECONDS = 15 * 60;
+
 // Two references name the same thing, or neither is there.
 const same = (a, b) =>
   a?.root == b?.root && a?.service == b?.service && a?.network == b?.network;
+
+const expirySeconds = (exp) => {
+  if (typeof exp == "number" && Number.isFinite(exp)) return Math.floor(exp);
+  if (typeof exp == "string" && Number.isFinite(Date.parse(exp)))
+    return Math.floor(Date.parse(exp) / 1000);
+  return undefined;
+};
 
 // Token context keys that belong to the session itself and can never be
 // overwritten or deleted as a scene subject domain.
@@ -18,7 +27,7 @@ const RESERVED_KEYS = new Set([
   "connection",
 ]);
 
-export default async ({ payload, context, claims, aggregateFn }) => {
+export default async ({ payload, context, claims = {}, aggregateFn }) => {
   // Get aggregates for the principal, this session, and the context to be switched in to.
   const [sessionAggregate, sceneAggregate, principalAggregate] =
     await Promise.all([
@@ -32,14 +41,14 @@ export default async ({ payload, context, claims, aggregateFn }) => {
       }),
     ]);
 
-  // Make sure the session hasn't already been terminated.
-  if (sessionAggregate.state.terminated)
+  // Make sure the session hasn't already been terminated or compromised.
+  if (sessionAggregate.state.terminated || sessionAggregate.state.compromised)
     throw deps.badRequestError.message("This session is terminated.");
 
   // Sign only for the principal and account the session actually holds.
   if (
     !["principal", "account"].every((key) =>
-      same(context[key], sessionAggregate.state[key])
+      same(context[key], sessionAggregate.state[key]),
     )
   )
     throw deps.forbiddenError.message("This context isn't the session's.");
@@ -53,7 +62,7 @@ export default async ({ payload, context, claims, aggregateFn }) => {
         role.subject.domain == "group" &&
         role.subject.root == group.root &&
         role.subject.service == group.service &&
-        role.subject.network == group.network
+        role.subject.network == group.network,
     )
   )
     throw deps.forbiddenError.message("This scene isn't accessible.", {
@@ -76,45 +85,54 @@ export default async ({ payload, context, claims, aggregateFn }) => {
   const taken = sceneAggregate.state.subject.domain;
   if (taken in nextContext || RESERVED_KEYS.has(taken))
     throw deps.badRequestError.message(
-      "This scene can't be entered: its subject's name is used by the token."
+      "This scene can't be entered: its subject's name is used by the token.",
     );
 
-  // Create a new token inheriting from the current session.
+  const tokenContext = {
+    // Add the routing information of the new scene: what the scene is
+    // of. Nothing below has its name, see above.
+    [sceneAggregate.state.subject.domain]: {
+      root: sceneAggregate.state.subject.root,
+      service: sceneAggregate.state.subject.service,
+      network: sceneAggregate.state.subject.network,
+    },
+    // Inherit the current session's context.
+    ...nextContext,
+    // Add the scene.
+    scene: {
+      root: payload.scene,
+      service: process.env.SERVICE,
+      network: process.env.NETWORK,
+    },
+    // Add the scene's group. Gateways weigh the caller's roles in it:
+    // what someone may do in a scene is what their group role allows.
+    group: {
+      root: group.root,
+      service: group.service,
+      network: group.network,
+    },
+    // Add the domain of the new scene.
+    domain: sceneAggregate.state.subject.domain,
+  };
+
+  // Cap expiry to 15 minutes from now and never later than the caller's token.
+  const nowSec = Math.floor(Date.now() / 1000);
+  const callerExp = expirySeconds(claims.exp);
+  const expSec =
+    callerExp !== undefined
+      ? Math.min(callerExp, nowSec + ACCESS_TTL_SECONDS)
+      : nowSec + ACCESS_TTL_SECONDS;
+
+  // Create a new short-lived Bearer token inheriting from the current session.
   const token = await deps.createJwt({
     options: {
-      issuer: claims.iss,
-      subject: claims.sub,
-      audience: claims.aud,
-      // The old token's own expiry, so this one can't outlive it.
-      expiresAt: claims.exp,
+      issuer: `https://f.${process.env.NETWORK}`,
+      subject: claims.sub || context.principal?.root,
+      audience: claims.aud || [process.env.NETWORK],
+      expiresAt: expSec,
     },
     payload: {
-      context: {
-        // Add the routing information of the new scene: what the scene is
-        // of. Nothing below has its name, see above.
-        [sceneAggregate.state.subject.domain]: {
-          root: sceneAggregate.state.subject.root,
-          service: sceneAggregate.state.subject.service,
-          network: sceneAggregate.state.subject.network,
-        },
-        // Inherit the current session's context.
-        ...nextContext,
-        // Add the scene.
-        scene: {
-          root: payload.scene,
-          service: process.env.SERVICE,
-          network: process.env.NETWORK,
-        },
-        // Add the scene's group. Gateways weigh the caller's roles in it:
-        // what someone may do in a scene is what their group role allows.
-        group: {
-          root: group.root,
-          service: group.service,
-          network: group.network,
-        },
-        // Add the domain of the new scene.
-        domain: sceneAggregate.state.subject.domain,
-      },
+      context: tokenContext,
     },
     // The newest enabled version of the key, named in the token.
     ...(await deps.signer({
@@ -143,13 +161,11 @@ export default async ({ payload, context, claims, aggregateFn }) => {
         },
       },
     ],
-    tokens: [
-      {
-        // The token can access the network specified in the context, or this service's network.
-        network: context.network || process.env.NETWORK,
-        type: "access",
-        value: token,
-      },
-    ],
+    response: {
+      context: tokenContext,
+      accessToken: token,
+      expiresIn: Math.max(0, expSec - nowSec),
+      tokenType: "Bearer",
+    },
   };
 };

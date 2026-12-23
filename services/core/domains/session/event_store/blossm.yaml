@@ -11,12 +11,23 @@ actions:
   - start
   - upgrade
   - change-scene
+  - rotate-refresh
+  - compromise
   - terminate
 
 # The fields a state can hold and the type of each. The store refuses an event
 # whose payload gives one of them a value of the wrong type.
 schema:
   terminated: Date
+  compromised: Date
+  network: String
+  origin:
+    root: String
+  refreshHash: String
+  refreshExpires: Date
+  refreshGeneration: Number
+  previousRefreshHashes:
+    - String
   scene:
     root: String
     service: String
@@ -48,9 +59,13 @@ testing:
   # and must be refused.
   examples:
     # A session started on a device. Stored, and the state must then hold the
-    # device.
+    # device and initial refresh token metadata.
     - action: start
       payload:
+        network: local.network
+        refreshHash: some-refresh-hash-0
+        refreshExpires: 2021-03-31T00:00:00.000Z
+        refreshGeneration: 0
         device:
           type: mobile
           platform: ios
@@ -61,6 +76,8 @@ testing:
     - action: start
       payload:
         previous: some-previous-session-root
+        origin:
+          root: some-key-root
         scene:
           root: some-scene-root
           service: some-scene-service
@@ -70,6 +87,8 @@ testing:
           platform: browser
           agent: some-other-agent
       result:
+        origin:
+          root: some-key-root
         scene:
           root: some-scene-root
           service: some-scene-service
@@ -77,11 +96,25 @@ testing:
           type: desktop
           platform: browser
           agent: some-other-agent
-    # A termination, third in order. The state must hold the time.
+    # A refresh rotation, third in order. The state must hold the new hash,
+    # expiry, generation and previous hash list.
+    - action: rotate-refresh
+      payload:
+        refreshHash: some-refresh-hash-1
+        refreshExpires: 2021-04-30T00:00:00.000Z
+        refreshGeneration: 1
+        previousRefreshHashes:
+          - some-refresh-hash-0
+    # A compromise on reuse detection, fourth in order.
+    - action: compromise
+      payload:
+        compromised: 2020-12-30T00:00:00.000Z
+        terminated: 2020-12-30T00:00:00.000Z
+    # A termination, fifth in order. The state must hold the time.
     - action: terminate
       payload:
         terminated: 2020-12-31T00:00:00.000Z
-    # A change of scene, fourth in order. `context` is not in the schema, so the
+    # A change of scene, sixth in order. `context` is not in the schema, so the
     # store drops it and the state is unchanged. `result` gives the scene to
     # expect: still the one of the second example.
     - action: change-scene
@@ -200,6 +233,34 @@ testing:
               root: some-root
               service: some-service
               network: some-network
+    - action: rotate-refresh
+      examples:
+        # A rotation replaces the active refresh hash and records prior hashes.
+        - state:
+            refreshHash: old-hash
+            refreshGeneration: 0
+          payload:
+            refreshHash: new-hash
+            refreshExpires: 2021-04-30T00:00:00.000Z
+            refreshGeneration: 1
+            previousRefreshHashes:
+              - old-hash
+          result:
+            refreshHash: new-hash
+            refreshExpires: 2021-04-30T00:00:00.000Z
+            refreshGeneration: 1
+            previousRefreshHashes:
+              - old-hash
+    - action: compromise
+      examples:
+        # A compromise marks both compromised and terminated timestamps.
+        - state: {}
+          payload:
+            compromised: 2021-01-03T00:02:15.000Z
+            terminated: 2021-01-03T00:02:15.000Z
+          result:
+            compromised: 2021-01-03T00:02:15.000Z
+            terminated: 2021-01-03T00:02:15.000Z
     - action: terminate
       examples:
         # A termination: the state holds the time.

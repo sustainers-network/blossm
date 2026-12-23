@@ -11,6 +11,14 @@ export default {
     ...payload,
     // ...(payload.principal && { principal: payload.principal }),
   }),
+  "rotate-refresh": (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
+  compromise: (state, payload) => ({
+    ...state,
+    ...payload,
+  }),
   terminate: (state, payload) => ({
     ...state,
     ...payload,

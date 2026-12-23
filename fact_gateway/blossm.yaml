@@ -1,15 +1,21 @@
-# The facts this gateway serves, each at GET /<name>. `protection: none` asks
-# for no token, so anyone can read the public key. The build calls the route
-# once with no token and expects neither 401 (unauthenticated) nor 500 and up.
+# The facts this gateway serves. `protection: none` asks for no token, so
+# anyone can read the OpenID discovery document and the active ML-DSA-65 JWKS.
+# The build calls each route once with no token and expects neither 401
+# (unauthenticated) nor 500 and up.
 facts:
-  # GET /public-key: no token asked.
-  - name: public-key
+  # GET /.well-known/openid-configuration: OIDC discovery metadata, no token asked.
+  - name: openid-configuration
+    path: /.well-known/openid-configuration
+    protection: none
+  # GET /.well-known/jwks.json: active ML-DSA-65 AKP public keys, no token asked.
+  - name: jwks
+    path: /.well-known/jwks.json
     protection: none
 
 #don't change
 procedure: fact-gateway
 
 # Runtime identity of this service only, see docs/SESSION_START_DEPLOYMENT.md.
-# Invokes the public-key fact. No key or database access.
+# Invokes the openid-configuration and jwks facts. No key or database access.
 runtimeServiceAccounts:
   development: blossm-public-key-gateway@blossm-network-development.iam.gserviceaccount.com

@@ -7,7 +7,7 @@ export default async ({ context, aggregateFn }) => {
   // Make sure the session isn't already terminated.
   if (sessionAggregate.state.terminated)
     throw deps.badRequestError.message(
-      "This session has already been terminated."
+      "This session has already been terminated.",
     );
 
   return {
@@ -22,9 +22,13 @@ export default async ({ context, aggregateFn }) => {
         payload: { terminated: deps.stringDate() },
       },
     ],
-    // Revoke the session's access to the network.
+    // Revoke the session's refresh cookie on the network.
     revoke: [
-      { type: "access", network: context.network || process.env.NETWORK },
+      {
+        type: "refresh",
+        network: context.network || process.env.NETWORK,
+        sameSite: "strict",
+      },
     ],
   };
 };

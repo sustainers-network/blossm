@@ -132,15 +132,21 @@ exceptions:
   - on: command-gateway.core.session#start
     rule: token
     text: The route start asks for no token. One is read when it is sent.
+  - on: command-gateway.core.session#refresh
+    rule: token
+    text: The route refresh carries a single-use opaque refresh token to the command without JWT validation.
   - on: command-gateway.core.session#terminate
     rule: token
     text: The route terminate does not ask for a token or check that the session is live. The command refuses a request with no session in its token.
   - on: command-gateway.core.session#change-scene
     rule: token
     text: The route change-scene does not ask for a token or check that the session is live. The command refuses a request with no session and principal in its token.
-  - on: fact-gateway#public-key
+  - on: fact-gateway#openid-configuration
     rule: token
-    text: The route public-key reads no token. Anyone may ask.
+    text: The route openid-configuration reads no token. Anyone may ask.
+  - on: fact-gateway#jwks
+    rule: token
+    text: The route jwks reads no token. Anyone may ask.
   - on: fact-gateway.system.key#valid
     rule: token
     text: The route valid asks for no token. One that is sent is read for the key its session came from, and the answer is only whether that key still stands.
@@ -156,6 +162,9 @@ exceptions:
   - on: C.core.session.access
     rule: writes-events
     text: Writes no event. It signs the context it is sent, after checking that the session is not terminated and that the context's account and principal are the session's.
+  - on: C.core.session.delegate
+    rule: writes-events
+    text: Writes no event. It signs an attenuated RFC 8693 delegated agent access token after checking the session and caller bounds.
   - on: C.system.connection.open
     rule: writes-events
     text: Writes no event. It signs a connection token.
@@ -174,9 +183,12 @@ exceptions:
   - on: C.core.challenge.issue-factor
     rule: writes-events
     text: Writes no event itself. For a challenge that is not there yet it asks challenge.requests to count it and, when that is allowed, challenge.issue to make it. For one that is there and not used up it asks challenge.issue alone, for another token. One that is used up it refuses.
-  - on: F.public-key
+  - on: F.openid-configuration
     rule: reads-events
-    text: Reads no events. It answers with the public key of a version of the key that signs access tokens.
+    text: Reads no events. It answers with the network's OpenID discovery metadata.
+  - on: F.jwks
+    rule: reads-events
+    text: Reads no events. It answers with the enabled ML-DSA-65 AKP public keys that verify access and updates tokens.
   - on: F.system.key.valid
     rule: reads-events
     text: Reads no events itself. It asks the key's state fact, which reads them and decides whether a key is good, and answers only yes or no.

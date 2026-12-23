@@ -190,7 +190,7 @@ export default async ({
       type: "challenge",
       value: await deps.createJwt({
         options: {
-          issuer: `${process.env.DOMAIN}.${process.env.SERVICE}.${process.env.NETWORK}/issue`,
+          issuer: `https://f.${process.env.NETWORK}`,
           audience: process.env.NETWORK,
           expiresIn: ONE_HOUR,
         },

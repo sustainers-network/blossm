@@ -7,12 +7,14 @@ service: core
 # made-up token. The first must not come back 401 (unauthenticated) or 500 and
 # up; the other two must come back 401.
 facts:
-  # GET /roles: any valid access token, no privilege asked.
+  # GET /roles: any valid access token (including delegated), no privilege asked.
   - name: roles
     privileges: none
-  # GET /groups: any valid access token, no privilege asked.
+    delegatedCheck: true
+  # GET /groups: any valid access token (including delegated), no privilege asked.
   - name: groups
     privileges: none
+    delegatedCheck: true
 
 #don't change
 procedure: fact-gateway

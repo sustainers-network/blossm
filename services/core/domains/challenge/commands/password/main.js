@@ -310,7 +310,13 @@ const attempt = async ({
         // written, so asking again signs another for the same session and
         // expiry.
         const {
-          body: { _tokens, context: newContext },
+          body: {
+            _tokens,
+            context: newContext,
+            accessToken,
+            expiresIn,
+            tokenType,
+          },
         } = await commandFn({
           domain: "session",
           name: "access",
@@ -318,8 +324,12 @@ const attempt = async ({
         });
 
         return {
-          response: { receipt: { account }, context: newContext },
-          tokens: _tokens,
+          response: {
+            receipt: { account },
+            context: newContext,
+            ...(accessToken && { accessToken, expiresIn, tokenType }),
+          },
+          ...(_tokens && { tokens: _tokens }),
         };
       },
     };

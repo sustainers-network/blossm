@@ -6,7 +6,7 @@ code does today, read from the code, names the tests that bear on it, and
 marks what none of them proves.
 
 - **Scope.** `services/core`, `services/system`, `services/comms/domains/email`,
-  `views`, and the `public-key` fact with its gateway. Not `services/wallet`,
+  `views`, and the `openid-configuration` and `jwks` facts with their gateway. Not `services/wallet`,
   `services/jb`, `services/shop` or the SMS command.
 - **`ASSUMED`** marks behaviour that follows from the code and that no test
   proves. `Tests: ASSUMED` means the row has no test at all. The `Assumed` part
@@ -210,13 +210,12 @@ the caller sees for such an error is unknown.
   deleted or its principal put out of the group are run with the real
   commands and facts in `tools/test/concurrent_runs.test.mjs`.
 - Result: 202. Body: `context` (network, session, device, and for another
-  network `origin`: the checked key's root and nothing else) and
-  `receipt.session`. Every command that signs a token for the session
-  afterwards (`session.access`, `session.change-scene`, `challenge.issue`,
-  `updates.create-token`) signs the context it was sent with its own
-  additions, so the origin stays for as long as the session's tokens do. Cookie `access`: a token good for 90 days, signed with the
-  newest enabled version of `jwt/access`, for this network and the sent
-  token's network if that is another.
+  network `origin`: the checked key's root and nothing else),
+  `receipt.session`, `accessToken` (15-minute ML-DSA-65 Bearer JWT signed with
+  the newest enabled version of `jwt/access`, issuer `https://f.<network>`),
+  `expiresIn` (`900`), `tokenType` (`Bearer`), and `refreshToken` for
+  non-browser devices. Cookie `refresh`: a single-use 90-day opaque secret
+  (`HttpOnly`, `Secure`, `SameSite=Strict`), stored only as its SHA-256 hash.
 - Events: `start` on a new session root, numbered 0, in core.session.
 - Timing: the event is written before the answer. The `sessions` view shows
   the session through its projection, within 30 seconds in the e2e run.
@@ -338,8 +337,8 @@ the caller sees for such an error is unknown.
   that 403.
 - Input: none.
 - Preconditions: the session is not terminated, or 400.
-- Result: 202. The `access` cookie is cleared. From the next request every
-  strict route refuses the old token with 401.
+- Result: 202. The `refresh` cookie (`SameSite=Strict`) is cleared. From the
+  next request every strict route refuses the old token with 401.
 - Events: `terminate` on the session root, numbered, in core.session.
 - Timing: written before the answer.
 - Idempotency: none. The payload holds the time, so a repeat is a new event.
@@ -364,10 +363,11 @@ the caller sees for such an error is unknown.
   scene is not deleted and the session not terminated, or 400. The scene's
   subject is not called by a name the token already uses, nor `scene`, `group`
   or `domain`, or 400. A scene that does not exist is 404.
-- Result: 202. Cookie `access` replaced by a token for the same session that
-  names the scene, its group, its subject under the subject's domain name, and
-  `domain`. The scene left behind is taken out. It expires exactly when the
-  old token did, however long signing takes.
+- Result: 202. Body: `context` (naming the scene, its group, its subject under
+  the subject's domain name, and `domain`, with the old scene taken out),
+  `accessToken` (15-minute capped ML-DSA-65 Bearer JWT), `expiresIn`, and
+  `tokenType` (`Bearer`). No cookie is set. It expires no later than the old
+  token or 15 minutes from now, fixed before signing.
 - Events: `change-scene` on the session root, numbered, in core.session.
 - Timing: written before the answer.
 - Idempotency: none in effect. A repeat with the same `headers.idempotency`
@@ -436,10 +436,9 @@ the caller sees for such an error is unknown.
   the `account` in the context are each the one the stored session holds, by
   root, service and network, and neither is there when the session holds
   none, or 403.
-- Result: 200. Body: the `context` as sent. Token `access` with that context,
-  the issuer and audience of the claims, and exactly their `exp`, however
-  long signing takes. Its subject is the claims' subject, or the context's
-  principal's root.
+- Result: 200. Body: `context`, `accessToken` (short-lived ML-DSA-65 Bearer
+  JWT capped to 15 minutes and never outliving the caller's `exp`),
+  `expiresIn`, and `tokenType` (`Bearer`). No cookie is set.
 - Events: none. It writes nothing.
 - Timing: nothing is written. The session is read once, before signing.
 - Idempotency: a repeat is answered with a new token for the same context
@@ -453,6 +452,65 @@ the caller sees for such an error is unknown.
   build runs. Claims whose `exp` has passed are signed as they are, and the
   token is refused wherever it is used.
 - Risks: `services/core/RISKS.md` (Session)
+
+### C.core.session.refresh
+
+- Procedure: `services/core/domains/session/commands/refresh`
+- Route: `services/core/domains/session/command_gateway#refresh`
+- Caller: a session holding a single-use opaque refresh token (`protection: opaque`,
+  `key: refresh`), delivered via `SameSite=Strict` cookie or `Authorization: Bearer`.
+- Input: none in payload. Token arrives as `s_<sessionRoot>_<secret>`.
+- Preconditions: token matches `s_<root>_<secret>`, session exists and is
+  neither terminated nor compromised, refresh token is not expired, and its
+  SHA-256 hash matches `state.refreshHash` (401 otherwise). If the hash matches
+  an entry in `state.previousRefreshHashes`, reuse is detected: `compromise`
+  (setting both `compromised` and `terminated`) is written numbered and 401 is
+  thrown. Sessions with an `origin` key re-check `key.valid`.
+- Result: 202. Body: reconstructed `context` (including active non-deleted
+  scene metadata), fresh 15-minute ML-DSA-65 `accessToken`, `expiresIn` (`900`),
+  `tokenType` (`Bearer`), and `refreshToken` when `tokenSource` is not `cookie`.
+  Cookie `refresh` is rotated (`SameSite=Strict`, 90-day TTL).
+- Events: `rotate-refresh` (or `compromise` on reuse detection) on the session
+  root, numbered, in core.session.
+- Timing: written before the answer.
+- Idempotency: none; each call rotates the refresh secret. A concurrent second
+  call with the same secret gets 412 or triggers reuse detection after rotation.
+- Concurrency: numbered against `lastEventNumber + 1`; two concurrent refreshes
+  with the same token cannot both succeed.
+- Failure: signing failure throws before writing. Store failure throws and keeps
+  the prior token active.
+- Tests: `services/core/domains/session/commands/refresh/test/unit/main.js`,
+  `services/core/domains/session/commands/refresh/blossm.yaml`
+- Assumed: live refresh rotation through the gateway end to end.
+- Risks: `services/core/RISKS.md` (Session, Token signing keys)
+
+### C.core.session.delegate
+
+- Procedure: `services/core/domains/session/commands/delegate`
+- Route: `services/core/domains/session/command_gateway#delegate`
+- Caller: an authenticated session with a principal (`strict`, `privileges: none`,
+  needs `session` and `principal` in the token).
+- Input: `agent` (non-empty string up to 256 chars), `scopes` (non-empty array
+  of scope strings), optional `allowedRoots` (array of root IDs), optional
+  `maxCost` (non-negative number), optional `expiresIn` (seconds, default 300,
+  max 900).
+- Preconditions: session is not terminated or compromised (400), context
+  principal and account match the session store (403), RFC 8693 `act` chain
+  depth is under 4 (403), and any caller `scopes`, `allowedRoots`, `maxCost`
+  and `exp` are strictly attenuated (403 on escalation).
+- Result: 200. Body: `accessToken` (short-lived ML-DSA-65 Bearer JWT carrying
+  `act`, `scopes`, optional `allowedRoots` and `maxCost`), `expiresIn`,
+  `tokenType` (`Bearer`), `act`, `scopes`, and any effective `allowedRoots` and
+  `maxCost`. No cookie is set.
+- Events: none. It writes nothing.
+- Timing: reads the session aggregate once before signing.
+- Idempotency: a repeat signs a fresh short-lived delegated token.
+- Concurrency: none of its own.
+- Failure: signing failure throws before answering.
+- Tests: `services/core/domains/session/commands/delegate/test/unit/main.js`,
+  `services/core/domains/session/commands/delegate/blossm.yaml`
+- Assumed: live gateway scope and root enforcement on delegated calls.
+- Risks: `services/core/RISKS.md` (Session, Token signing keys)
 
 ### F.core.session.terminated
 
@@ -474,9 +532,11 @@ the caller sees for such an error is unknown.
 - Procedure: `services/core/domains/session/event_store`
 - Caller: the session commands and the facts that read sessions, inside the
   deployment. On no gateway.
-- Input: actions `start`, `upgrade`, `change-scene`, `terminate`. Payload
-  fields outside the schema (`terminated`, `scene`, `principal`, `account`,
-  `device`) are dropped.
+- Input: actions `start`, `upgrade`, `change-scene`, `rotate-refresh`,
+  `compromise`, `terminate`. Payload fields outside the schema (`terminated`,
+  `compromised`, `network`, `origin`, `refreshHash`, `refreshExpires`,
+  `refreshGeneration`, `previousRefreshHashes`, `scene`, `principal`,
+  `account`, `device`) are dropped.
 - Result: each action's payload is merged over the state.
 - Failure: a number already taken is 412. An event whose key is held is
   dropped and answered as a duplicate.
@@ -2666,20 +2726,35 @@ the caller sees for such an error is unknown.
 
 ## Token keys
 
-### F.public-key
+### F.openid-configuration
 
-- Procedure: `facts/public_key`
-- Route: `fact_gateway#public-key`
-- Caller: anyone. `protection: none`.
-- Input: `query.version` (a version number of `jwt/access`).
-- Result: 200 with `key`, the version's public key as PEM. 404 for a version
-  that does not exist, is not enabled or is not ML-DSA.
-- Failure: a KMS failure is thrown. Each instance remembers 100 answers for
-  five minutes.
-- Tests: `facts/public_key/test/unit/main.js`,
-  `tools/e2e/scenarios/1_visitor.mjs`
-- Assumed: many requests for versions that name nothing. A version disabled
-  within the five minutes.
+- Procedure: `facts/openid_configuration`
+- Route: `fact_gateway#openid-configuration`
+- Caller: anyone. `protection: none`, served at `/.well-known/openid-configuration`.
+- Input: none.
+- Result: 200 with OIDC discovery metadata (`issuer`, `jwks_uri`,
+  `token_endpoint`, `id_token_signing_alg_values_supported: ["ML-DSA-65"]`,
+  `grant_types_supported`) and `Cache-Control: public, max-age=300`.
+- Failure: none; built from `process.env.NETWORK`.
+- Tests: `facts/openid_configuration/test/unit/main.js`,
+  `facts/openid_configuration/blossm.yaml`
+- Assumed: custom path routing at `/.well-known/openid-configuration` on the
+  deployed gateway.
+- Risks: none recorded
+
+### F.jwks
+
+- Procedure: `facts/jwks`
+- Route: `fact_gateway#jwks`
+- Caller: anyone. `protection: none`, served at `/.well-known/jwks.json`.
+- Input: optional `query.key` (`access` or `updates`). Any other value is 404.
+- Result: 200 with `{ keys }` (RFC 7517 JWKS of enabled ML-DSA-65 AKP JWKs with
+  namespaced kids `access-<version>` and `updates-<version>`) and
+  `Cache-Control: public, max-age=300`.
+- Failure: a KMS failure is thrown. Each instance caches enabled versions and
+  public keys for five minutes.
+- Tests: `facts/jwks/test/unit/main.js`, `facts/jwks/blossm.yaml`
+- Assumed: a version disabled within the five-minute cache window.
 - Risks: `services/core/RISKS.md` (Token signing keys)
 
 ## Views

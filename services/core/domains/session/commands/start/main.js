@@ -1,9 +1,19 @@
-import { MILLISECONDS_IN_DAY } from "@blossm/duration-consts";
+import {
+  MILLISECONDS_IN_DAY,
+  MILLISECONDS_IN_MINUTE,
+  SECONDS_IN_MINUTE,
+} from "@blossm/duration-consts";
 
-const NINETY_DAYS = 90 * MILLISECONDS_IN_DAY;
+const ACCESS_TTL_MINUTES = 15;
+const ACCESS_TTL_MS = ACCESS_TTL_MINUTES * MILLISECONDS_IN_MINUTE;
+const ACCESS_TTL_SECONDS = ACCESS_TTL_MINUTES * SECONDS_IN_MINUTE;
+const REFRESH_TTL_MS = 90 * MILLISECONDS_IN_DAY;
 const MAX_AGENT_LENGTH = 512;
 
 import deps from "./deps.js";
+
+const sha256 = (value) =>
+  deps.createHash("sha256").update(value).digest("hex");
 
 export default async ({ payload, context = {}, readFactFn }) => {
   if (
@@ -18,8 +28,9 @@ export default async ({ payload, context = {}, readFactFn }) => {
   // `origin`. This route asks for no token, so none of a strict route's
   // checks have run: the key is checked here, on every such start, with
   // nothing remembered. `key.valid` owns what a good key is and answers only
-  // that, about the `origin` of the context it is sent. A token for another network that names neither is checked the
-  // same, and has no key to be good. One answer for every start refused.
+  // that, about the `origin` of the context it is sent. A token for another
+  // network that names neither is checked the same, and has no key to be good.
+  // One answer for every start refused.
   const inherits = context.network && context.network != process.env.NETWORK;
   const key = "key" in context ? context.key : context.origin;
   if ("key" in context || inherits) {
@@ -35,39 +46,41 @@ export default async ({ payload, context = {}, readFactFn }) => {
 
   // Create the root for this session.
   const root = deps.uuid();
-  
-  // This context will be attached to the session token.
+  const sessionNetwork = context.network || process.env.NETWORK;
+  const origin = inherits ? { root: key.root } : undefined;
+
+  // This context will be attached to the short-lived access token.
   const newContext = {
-    // If the current session has a network, use it in continuation of that session. Else use this service's network.
-    network: context.network || process.env.NETWORK,
-    // This session will be attached to the context..
+    network: sessionNetwork,
     session: {
       root,
       service: process.env.SERVICE,
       network: process.env.NETWORK,
     },
-    // The device will be attached to the context.
     device: payload.device,
     // The key another network's session comes from: its root and nothing
-    // else. Every token signed for this session carries it on, and a start
-    // from one of them checks it again. Not called `key`, which would make
-    // a person's token read as a node's.
-    ...(inherits && { origin: { root: key.root } }),
+    // else. Every token signed for this session carries it on, and a start or
+    // refresh from one of them checks it again. Not called `key`, which would
+    // make a person's token read as a node's.
+    ...(origin && { origin }),
   };
 
-  // Create a long-lived token that'll last 90 days.
+  // Single-use opaque refresh secret, stored only as its SHA-256 hash.
+  const refreshSecret = deps.randomBytes(32).toString("base64url");
+  const refreshToken = `s_${root}_${refreshSecret}`;
+  const refreshHash = sha256(refreshToken);
+  const refreshExpires = new Date(Date.now() + REFRESH_TTL_MS).toISOString();
+
+  // Create a short-lived ML-DSA-65 Bearer access token (15 minutes).
   const token = await deps.createJwt({
     options: {
-      // The issuer is this service.
-      issuer: `${process.env.DOMAIN}.${process.env.SERVICE}.${process.env.NETWORK}/start`,
-      // The audience that the token is valid for is this service's network and the network of the current session if it exists.
-      // This allows the token to access `core` services as well as application services if they're on a different network.
+      issuer: `https://f.${process.env.NETWORK}`,
+      // Valid for this core network and the application network if different.
       audience: [
-        // The network of this service.
         process.env.NETWORK,
         ...(inherits ? [context.network] : []),
       ],
-      expiresIn: NINETY_DAYS,
+      expiresIn: ACCESS_TTL_MS,
     },
     payload: {
       context: newContext,
@@ -86,7 +99,14 @@ export default async ({ payload, context = {}, readFactFn }) => {
       {
         root,
         action: "start",
-        payload,
+        payload: {
+          ...payload,
+          network: sessionNetwork,
+          ...(origin && { origin }),
+          refreshHash,
+          refreshExpires,
+          refreshGeneration: 0,
+        },
         correctNumber: 0,
       },
     ],
@@ -99,14 +119,21 @@ export default async ({ payload, context = {}, readFactFn }) => {
           network: process.env.NETWORK,
         },
       },
+      accessToken: token,
+      expiresIn: ACCESS_TTL_SECONDS,
+      tokenType: "Bearer",
+      // Browsers hold the refresh token strictly in an HttpOnly SameSite=Strict
+      // cookie; non-browser clients (mobile, API, AI agents) receive it in JSON.
+      ...(payload.device?.platform !== "browser" && { refreshToken }),
     },
-    // Set the access token.
+    // Set the opaque refresh token cookie (SameSite=Strict, 90-day TTL).
     tokens: [
       {
-        // The network will be the `domain` of the access token. Browsers use the `domain` to only send cookies to the same domain.
-        network: context.network || process.env.NETWORK,
-        type: "access",
-        value: token,
+        network: sessionNetwork,
+        type: "refresh",
+        value: refreshToken,
+        expires: refreshExpires,
+        sameSite: "strict",
       },
     ],
   };

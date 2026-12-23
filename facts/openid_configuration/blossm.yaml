@@ -1,0 +1,21 @@
+name: openid-configuration
+
+# What the build runs against this fact before deploying it.
+testing:
+  # Requests the build sends to the running fact, in order. Each step says what
+  # to send and the answer expected.
+  steps:
+    # Reads the OpenID discovery document for this network.
+    - response:
+        issuer:
+        jwks_uri:
+        token_endpoint:
+      code: 200
+
+#don't change
+procedure: fact
+
+# Runtime identity of this service only. Serves static network metadata with no
+# key or database access.
+runtimeServiceAccounts:
+  development: blossm-openid-config@blossm-network-development.iam.gserviceaccount.com

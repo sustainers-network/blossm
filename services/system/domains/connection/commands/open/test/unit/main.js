@@ -72,7 +72,7 @@ describe("Command handler unit tests", () => {
     expect(createJwtFake).to.have.been.calledWith({
       options: {
         subject: principalRoot,
-        issuer: `${domain}.${service}.${network}/open`,
+        issuer: `https://f.${network}`,
         audience: network,
         expiresIn: 7776000000,
       },

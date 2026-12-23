@@ -1,0 +1,56 @@
+name: refresh
+domain: session
+service: core
+
+# Runtime identity of this service only. Signs jwt/access, reads and updates
+# the session store, reads scene when the session is in one, and asks key.valid
+# when the session came from another network.
+runtimeServiceAccounts:
+  development: blossm-session-refresh@blossm-network-development.iam.gserviceaccount.com
+
+# Granted to the runtime identity by the deployment.
+keys:
+  - ring: jwt
+    name: access
+    use: sign
+
+# Takes no payload fields. The opaque refresh token arrives via cookie or
+# Authorization: Bearer header carried by the gateway.
+payload: {}
+
+dependencies:
+  "@blossm/jwt": "0.0.77"
+  "@blossm/duration-consts": "0.0.7"
+
+# What the build runs against this command before deploying it.
+testing:
+  # Procedures the build starts beside this command.
+  dependencies:
+    # Checked when the refreshed session has an origin key from another network.
+    - name: valid
+      domain: key
+      service: system
+      procedure: fact
+
+  # Payloads for the validation made from `payload` above.
+  validate:
+    # Each of these must pass validation.
+    ok:
+      # An empty payload.
+      - {}
+
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
+  normalize:
+    # An empty payload stays empty.
+    - payload: {}
+      normalized: {}
+
+  # Posts the build sends to the running command.
+  steps:
+    # Missing refresh token is refused with 401.
+    - payload: {}
+      code: 401
+
+#don't change
+procedure: command
