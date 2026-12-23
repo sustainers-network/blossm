@@ -41,12 +41,21 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parse } from "yaml";
 import { actor, tokenClaims } from "./e2e/actor.mjs";
 import { errorName } from "./e2e/shown.mjs";
 
-// The one network this tool may be pointed at. ponytail: one name, as the
-// stress canary pins it; make it a list when there is a second environment.
+const REPO = fileURLToPath(new URL("..", import.meta.url));
 export const CORE = "development.blossm.network";
+
+const configuredCoreNetwork = (env = "development") => {
+  const configFile = path.join(REPO, "config.yaml");
+  if (!fs.existsSync(configFile)) return env === "development" ? CORE : undefined;
+  const app = parse(fs.readFileSync(configFile, "utf8")) || {};
+  const prefix = app.environmentPrefixes?.[env];
+  if (prefix === undefined || !app.network) return undefined;
+  return `${prefix}${app.network}`;
+};
 
 const device = { type: "desktop", platform: "browser", agent: "blossm-register-node" };
 
@@ -61,6 +70,8 @@ const refuse = (message, code = 1) => {
 };
 
 const FLAGS = {
+  "-e": 1,
+  "--env": 1,
   "--core-network": 1,
   "--node-network": 1,
   "--email": 1,
@@ -71,8 +82,8 @@ const FLAGS = {
   "--no-wait": 0,
 };
 const USAGE =
-  "Usage: register-node --core-network <network> --node-network <domain> --email <address> --out <absolute path> --key-name <label> [--scene <root>] [--no-wait]\n" +
-  "       register-node --core-network <network> --node-network <domain> --out <the kept file> --prove <the key's root>";
+  "Usage: register-node [-e <env>] --core-network <network> --node-network <domain> --email <address> --out <absolute path> --key-name <label> [--scene <root>] [--no-wait]\n" +
+  "       register-node [-e <env>] --core-network <network> --node-network <domain> --out <the kept file> --prove <the key's root>";
 
 const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const ROOT = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -89,16 +100,24 @@ export const options = (argv) => {
     else given[name] = argv[++i];
   }
   const proving = "--prove" in given;
+  const env = given["-e"] ?? given["--env"] ?? "development";
+  if ("-e" in given && "--env" in given) refuse(USAGE, 2);
+  const envFlags = ["-e", "--env"];
   const needed = proving
     ? ["--core-network", "--node-network", "--out", "--prove"]
     : ["--core-network", "--node-network", "--email", "--out", "--key-name"];
-  const allowed = proving ? needed : [...needed, "--scene", "--no-wait"];
+  const allowed = proving
+    ? [...needed, ...envFlags]
+    : [...needed, ...envFlags, "--scene", "--no-wait"];
   if (needed.some((name) => !(name in given)) || Object.keys(given).some((name) => !allowed.includes(name)))
     refuse(USAGE, 2);
-  if (given["--core-network"] != CORE)
-    refuse(`This tool registers nodes on ${CORE} only: --core-network has to be that.`, 2);
+  const coreNetwork = configuredCoreNetwork(env);
+  if (!coreNetwork)
+    refuse(`No core network is configured in config.yaml for environment "${env}".`, 2);
+  if (given["--core-network"] != coreNetwork)
+    refuse(`This tool registers nodes on ${coreNetwork} only: --core-network has to be that.`, 2);
   const nodeNetwork = given["--node-network"];
-  if (!DOMAIN.test(nodeNetwork) || nodeNetwork == CORE || nodeNetwork.endsWith(`.${CORE}`))
+  if (!DOMAIN.test(nodeNetwork) || nodeNetwork == coreNetwork || nodeNetwork.endsWith(`.${coreNetwork}`))
     refuse("--node-network has to be another network's domain, in lower case.", 2);
   for (const name of ["--scene", "--prove"])
     if (name in given && !ROOT.test(given[name])) refuse(`${name} takes a root, as an earlier run printed it.`, 2);
@@ -106,6 +125,8 @@ export const options = (argv) => {
     refuse("--email takes an address.", 2);
   if (!proving && !given["--key-name"].trim()) refuse("--key-name takes a label.", 2);
   return {
+    env,
+    coreNetwork,
     nodeNetwork,
     email: given["--email"],
     out: given["--out"],
@@ -283,9 +304,9 @@ const UNANSWERED = ["TimeoutError", "AbortError", "TypeError"];
 // only. A redirect is refused: nothing this tool sends is sent on to
 // somewhere else. A request that gets no answer is `{ unanswered }` with
 // the error's name when it is a known one, and never its message.
-const caller = ({ fetchFn, timeout }) => {
+const caller = ({ network, fetchFn, timeout }) => {
   const person = actor("owner", {
-    network: CORE,
+    network,
     timeout,
     fetchFn: (url, init) => fetchFn(url, { ...init, redirect: "error" }),
   });
@@ -327,8 +348,8 @@ export const work = async ({
   sleep = (ms) => new Promise((go) => setTimeout(go, ms)),
   write = fs.writeSync,
 }) => {
-  const { nodeNetwork, email, out, keyName, scene, prove: proving, wait } = options(argv);
-  const person = caller({ fetchFn, timeout });
+  const { coreNetwork, nodeNetwork, email, out, keyName, scene, prove: proving, wait } = options(argv);
+  const person = caller({ network: coreNetwork, fetchFn, timeout });
 
   if (proving) {
     const failed = await prove({ person, root: proving, secret: kept(out), nodeNetwork });
@@ -464,7 +485,7 @@ export const work = async ({
   if (failed)
     refuse(
       `The key ${root} did not open a connection: ${failed}. The file is kept: ${file}\n` +
-        `Check it again with: --core-network ${CORE} --node-network ${nodeNetwork} --out ${file} --prove ${root}`
+        `Check it again with: --core-network ${coreNetwork} --node-network ${nodeNetwork} --out ${file} --prove ${root}`
     );
   print(`The key ${root} opens a connection for ${nodeNetwork}. Done.`);
   return 0;

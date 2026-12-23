@@ -178,6 +178,13 @@ export const check = (
           );
         continue;
       }
+      // A local route served directly in the gateway process with no separate
+      // procedure directory is owned by the gateway itself.
+      if (!to && route.local) {
+        owned.set(g.dir, g.config);
+        routes.set(key, g.dir);
+        continue;
+      }
       routes.set(key, to && to[0]);
     }
   }

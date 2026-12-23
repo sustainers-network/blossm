@@ -14,7 +14,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { read, sourcesOf, work } from "../dead_letters.mjs";
+import { parseEnv, read, sourcesOf, work } from "../dead_letters.mjs";
 import { plan } from "../deploy_all.mjs";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
@@ -589,7 +589,7 @@ test("loading the module runs no command", () => {
   );
   const { status, stdout, stderr } = node(loader);
   assert.equal(stderr, "");
-  assert.deepEqual([status, stdout], [0, "read,sourcesOf,work\n"]);
+  assert.deepEqual([status, stdout], [0, "parseEnv,read,sourcesOf,work\n"]);
   assert.ok(!fs.existsSync(ran));
 });
 
@@ -622,4 +622,11 @@ test("the command exits 0, 1 or 2, runs gcloud against the configured project, a
   denied.unmake();
   const none = denied.cli("check");
   assert.deepEqual([none.status, none.stdout, none.stderr], [2, "", "gcloud could not pull the dead letters: gcloud is not installed, or is not on the PATH\n"]);
+});
+
+test("parseEnv extracts optional -e/--env and defaults to development", () => {
+  assert.deepEqual(parseEnv(["list"]), { env: "development", rest: ["list"] });
+  assert.deepEqual(parseEnv(["-e", "staging", "check"]), { env: "staging", rest: ["check"] });
+  assert.deepEqual(parseEnv(["list", "--env", "production"]), { env: "production", rest: ["list"] });
+  assert.throws(() => parseEnv(["-e"]), /Expected an environment name/);
 });

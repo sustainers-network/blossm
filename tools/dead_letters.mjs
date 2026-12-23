@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 import { deadLetters as DEAD_LETTERS } from "@blossm/merge-cli-template/src/event_rules.js";
 
 import { plan, replayQueues, subscriptions } from "./deploy_all.mjs";
-import { Refusal, placeOf, refuse, run, whyFailed } from "./gcloud.mjs";
+import { Refusal, placeFor, refuse, run, whyFailed } from "./gcloud.mjs";
 
 // The most dead letters one run pulls.
 const BATCH = 50;
@@ -367,12 +367,33 @@ export const work = async ({ args, sources, project, run, print }) => {
   return exit;
 };
 
+// Splits optional `-e <env>` / `--env <env>` from the dead-letters arguments.
+export const parseEnv = (argv) => {
+  let env = "development";
+  const rest = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "-e" || argv[i] === "--env") {
+      const value = argv[++i];
+      if (!value || value.startsWith("-"))
+        refuse("Expected an environment name after -e/--env");
+      env = value;
+    } else {
+      rest.push(argv[i]);
+    }
+  }
+  return { env, rest };
+};
+
 const main = async () => {
-  const { app, procedures } = plan(fileURLToPath(new URL("..", import.meta.url)));
+  const { env, rest } = parseEnv(process.argv.slice(2));
+  const { app, procedures } = plan(
+    fileURLToPath(new URL("..", import.meta.url)),
+    env,
+  );
   process.exitCode = await work({
-    args: process.argv.slice(2),
+    args: rest,
     sources: sourcesOf(procedures),
-    project: placeOf(app).project,
+    project: placeFor(app, env).project,
     run,
     print: (line) => console.log(line),
   });

@@ -173,7 +173,7 @@ exceptions:
     text: Writes no event. It signs an updates token.
   - on: C.system.updates.push
     rule: writes-events
-    text: Writes no event. It hands a notice to Pushpin for the streams held on a channel.
+    text: Writes no event. It publishes invalidation hints and session/key close frames onto the PostgreSQL NOTIFY (or optional Redis Pub/Sub) updates bus.
   - on: C.core.group.add-principals
     rule: writes-events
     text: Writes no event itself. It checks the list it is sent and asks group.change-principals to add them, which writes the events.
@@ -192,6 +192,3 @@ exceptions:
   - on: F.system.key.valid
     rule: reads-events
     text: Reads no events itself. It asks the key's state fact, which reads them and decides whether a key is good, and answers only yes or no.
-  - on: F.system.updates.channel
-    rule: reads-events
-    text: Reads no events. It answers with a stream that is held open on a view's channel.

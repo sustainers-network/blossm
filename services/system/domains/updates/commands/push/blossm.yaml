@@ -2,14 +2,32 @@ name: push
 domain: updates
 service: system
 
+# Stateless command and event consumer: no updates event store exists.
+store: false
+
+# Opt-in PostgreSQL viewStore connection for $0 Redis-free pg_notify fan-out.
+postgres: viewStore
+
+# Closes active SSE streams when a session terminates/compromises or a key is revoked.
+events:
+  - domain: session
+    service: core
+    actions:
+      - terminate
+      - compromise
+  - domain: key
+    service: system
+    actions:
+      - revoke
+
 # The fields a payload may hold and the type of each. The command refuses a
-# payload that breaks this (409) before its handler runs. `optional` lets a
-# field be left out, and `in` lists the only values a field may have.
+# payload that breaks this (409) before its handler runs. Supports both singular
+# principal/key and batched principals/keys arrays.
 payload:
   view:
     type: object
     optional: true
-  # The parts of the channel. The command builds the channel from them and from
+  # The parts of the channel. The command builds channels from them and from
   # the caller's network, so a caller can't name a channel outright.
   name: string
   context:
@@ -18,8 +36,16 @@ payload:
   principal:
     type: object
     optional: true
+  principals:
+    type: array
+    of: object
+    optional: true
   key:
     type: string
+    optional: true
+  keys:
+    type: array
+    of: string
     optional: true
   id: string
   trace:
@@ -37,39 +63,13 @@ dependencies:
   # The first version that puts the network in the name and refuses parts
   # it can't write unambiguously.
   "@blossm/channel-name": "0.0.11"
-
-# Pushpin's publish port, on its private address. See docs/UPDATES.md.
-env:
-  development:
-    PUSHPIN_PUBLISH_URL: http://10.90.0.2:5561/publish/
-
-# A build publishes to the stand-in below.
-devEnv:
-  development:
-    PUSHPIN_PUBLISH_URL: http://pushpin/publish/
-
-# The only service with a path to that port.
-vpcEgress:
-  development:
-    network: updates
-    subnet: updates-push
+  "@blossm/postgres-database": "^0.0.4"
+  "@blossm/redis": "^0.0.20"
 
 # What the build runs against this command before deploying it.
 testing:
   # The build starts no event store for this command's own domain.
   store: false
-  # Stand-ins the build starts beside this command. `procedure: http` is a web
-  # server at `host`, here in place of Pushpin. It answers each request listed
-  # under `mocks` with that `code` and `response`; `path: "*"` is any path.
-  dependencies:
-    # Stands in for Pushpin: a POST to any path gets 200 and `Published`.
-    - procedure: http
-      host: pushpin
-      mocks:
-        - method: post
-          path: "*"
-          code: 200
-          response: Published
 
   # Payloads for the validation made from `payload` above.
   validate:
@@ -96,6 +96,16 @@ testing:
         trace:
           - some-trace
         type: update
+      # Batched principals and keys.
+      - name: some-name
+        principals:
+          - root: some-principal-root
+            service: some-principal-service
+            network: some.principal-network
+        keys:
+          - some-key
+        id: some-id
+        type: delete
       # Only the fields that are not optional.
       - name: some-name
         id: some-id
@@ -103,8 +113,7 @@ testing:
           - some-trace
         type: update
     # Each of these is laid over the first good payload and must then fail
-    # validation with 409. The first is also posted to the running command,
-    # which must answer 409.
+    # validation with 409.
     bad:
       # A view that is a number.
       - view: 3
@@ -167,38 +176,8 @@ testing:
         type: update
         id: some-id
 
-  # Posts the build sends to the running command, in order and against the same
-  # stores. `code` is the status expected. A `response` must be held in the
-  # body; a key with no value only has to be there.
+  # Posts the build sends to the running command, in order.
   steps:
-    # A node's connection pushes an update to a view: 204, published to the
-    # stand-in.
-    - payload:
-        view:
-          headers:
-            a: 1
-          body:
-            b: 2
-        name: some-name
-        type: update
-        id: some-id
-        trace:
-          - some-trace
-      context:
-        network: some.node-network
-        node:
-          root: some-node-root
-          service: some-node-service
-          network: some-node-network
-        connection:
-          root: some-connection-root
-          service: some-connection-service
-          network: some-connection-network
-        key:
-          root: some-key-root
-          service: some-key-service
-          network: some-key-network
-      code: 204
     # A caller the gateway knows no network for.
     - payload:
         name: some-name

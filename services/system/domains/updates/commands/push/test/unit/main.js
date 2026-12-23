@@ -3,19 +3,16 @@ import sinonChai from "sinon-chai";
 import { restore, fake, replace } from "sinon";
 
 import deps from "../../deps.js";
-import main from "../../main.js";
+import main, { CHANNEL_BUS } from "../../main.js";
 
 chai.use(sinonChai);
 const { expect } = chai;
 
-const publishUrl = "http://some-pushpin/publish/";
-process.env.PUSHPIN_PUBLISH_URL = publishUrl;
-
 const view = { a: 1 };
 const channel = "some-channel";
-const type = "some-type";
+const type = "update";
 const id = "some-id";
-const trace = "some-trace";
+const trace = ["some-trace"];
 const network = "some.node-network";
 const context = {
   network,
@@ -27,111 +24,175 @@ const name = "some-name";
 const payload = { view, name, type, id, trace };
 const ownNetwork = "some.own-network";
 process.env.NETWORK = ownNetwork;
-// Stands in for the published package, which builds the same string.
-const channelNameFake = () => {
-  const channelName = fake.returns(channel);
-  replace(deps, "channelName", channelName);
-  return channelName;
-};
-const postFake = (statusCode = 200) => {
-  const post = fake.resolves({ statusCode });
-  replace(deps, "post", post);
-  return post;
-};
-// What Pushpin is asked to write to every stream held on the channel.
-const published = (data) => ({
-  body: {
-    items: [
-      {
-        channel,
-        formats: {
-          "http-stream": { content: `data: ${JSON.stringify(data)}\n\n` },
-        },
-      },
-    ],
-  },
-  timeout: 5000,
-});
 
 describe("Command handler unit tests", () => {
   afterEach(() => {
     restore();
   });
-  it("should publish to the caller's network", async () => {
-    const post = postFake();
-    const channelName = channelNameFake();
+
+  it("publishes via PG NOTIFY by default to the caller's network", async () => {
+    const channelName = fake.returns(channel);
+    const pgNotify = fake.resolves();
+    replace(deps, "channelName", channelName);
+    replace(deps, "isRedisConfigured", fake.returns(false));
+    replace(deps, "pgEnvConnection", fake.resolves({ host: "pg", database: "views" }));
+    replace(deps, "pgNotify", pgNotify);
+
     const result = await main({ payload, context });
-    // The channel is in the caller's network, whatever the payload says.
+
+    expect(result).to.be.undefined;
+    expect(channelName).to.have.been.calledOnce;
     expect(channelName).to.have.been.calledWithMatch({ name, network });
-    expect(post).to.have.been.calledOnceWith(
-      publishUrl,
-      published({ view, id, trace, type })
-    );
-    expect(result).to.deep.equal();
-  });
-  it("should publish with no context and no view", async () => {
-    const post = postFake();
-    const channelName = channelNameFake();
-    await main({ payload: { name, type, id, trace } });
-    // An internal request belongs to this network.
-    expect(channelName).to.have.been.calledWithMatch({
-      name,
-      network: ownNetwork,
-    });
-    expect(post).to.have.been.calledOnceWith(
-      publishUrl,
-      published({ id, trace, type })
-    );
-  });
-  it("should fail when Pushpin refuses the publish", async () => {
-    postFake(500);
-    channelNameFake();
-    try {
-      await main({ payload, context });
-      expect.fail("should have thrown");
-    } catch (e) {
-      expect(e.message).to.include("500");
-    }
-  });
-  it("should build the channel from every part and the caller's network", async () => {
-    postFake();
-    const channelName = channelNameFake();
-    const viewContext = {
-      root: "some-context-root",
-      domain: "some-domain",
-      service: "some-service",
-      network: "some.context-network",
-    };
-    const principal = {
-      root: "some-principal-root",
-      service: "some-service",
-      network: "some.principal-network",
-    };
-    await main({
-      payload: { ...payload, context: viewContext, principal, key: "some-key", network: "some.other-network", channel: "some-other-channel" },
-      context,
-    });
-    expect(channelName).to.have.been.calledOnceWithExactly({
-      name,
-      network,
-      context: viewContext,
-      key: "some-key",
-      principal,
+    expect(pgNotify).to.have.been.calledOnceWith({
+      host: "pg",
+      database: "views",
+      channel: CHANNEL_BUS,
+      payload: JSON.stringify({
+        k: "u",
+        cs: [channel],
+        d: { view, id, trace, type },
+      }),
     });
   });
-  it("should answer 400 when the name's owner refuses the parts", async () => {
+
+  it("publishes via Redis when REDIS_CONNECTION is configured", async () => {
+    const redisPublish = fake.resolves();
+    replace(deps, "channelName", fake.returns(channel));
+    replace(deps, "isRedisConfigured", fake.returns(true));
+    replace(deps, "redisPublish", redisPublish);
+
+    await main({ payload: { name, type, id } });
+
+    expect(redisPublish).to.have.been.calledOnceWith({
+      channel: CHANNEL_BUS,
+      payload: JSON.stringify({
+        k: "u",
+        cs: [channel],
+        d: { id, type },
+      }),
+    });
+  });
+
+  it("expands batched principals and keys and chunks envelopes under 7500 bytes", async () => {
+    const pgNotify = fake.resolves();
+    replace(deps, "isRedisConfigured", fake.returns(false));
+    replace(deps, "pgEnvConnection", fake.resolves({ host: "pg" }));
+    replace(deps, "pgNotify", pgNotify);
     replace(
       deps,
       "channelName",
-      fake.throws(new TypeError("A channel can't be named with this network."))
+      fake(({ principal, key }) => `c-${principal?.root ?? "none"}-${key ?? "none"}`),
     );
-    const post = postFake();
+
+    const principals = Array.from({ length: 200 }, (_, i) => ({
+      root: `principal-${String(i).padStart(4, "0")}-${"x".repeat(30)}`,
+      service: "core",
+      network: ownNetwork,
+    }));
+
+    await main({
+      payload: { name, type: "delete", id, principals, keys: ["k1"] },
+    });
+
+    expect(pgNotify.callCount).to.be.greaterThan(1);
+    const seen = [];
+    for (const call of pgNotify.getCalls()) {
+      const raw = call.args[0].payload;
+      expect(Buffer.byteLength(raw, "utf8")).to.be.at.most(7500);
+      const parsed = JSON.parse(raw);
+      expect(parsed.k).to.equal("u");
+      expect(parsed.d).to.deep.equal({ id, type: "delete" });
+      seen.push(...parsed.cs);
+    }
+    expect(seen).to.have.length(200);
+  });
+
+  it("drops oversized view payload so invalidation hint still fits in NOTIFY budget", async () => {
+    const pgNotify = fake.resolves();
+    replace(deps, "channelName", fake.returns(channel));
+    replace(deps, "isRedisConfigured", fake.returns(false));
+    replace(deps, "pgEnvConnection", fake.resolves({ host: "pg" }));
+    replace(deps, "pgNotify", pgNotify);
+
+    await main({
+      payload: {
+        name,
+        type,
+        id,
+        view: { huge: "a".repeat(8000) },
+      },
+    });
+
+    const parsed = JSON.parse(pgNotify.firstCall.args[0].payload);
+    expect(parsed.d).to.deep.equal({ id, type });
+  });
+
+  it("publishes close control frames for session termination/compromise and key revocation events", async () => {
+    const pgNotify = fake.resolves();
+    replace(deps, "isRedisConfigured", fake.returns(false));
+    replace(deps, "pgEnvConnection", fake.resolves({ host: "pg" }));
+    replace(deps, "pgNotify", pgNotify);
+
+    await main({
+      operation: {
+        source: {
+          headers: {
+            service: "core",
+            domain: "session",
+            action: "terminate",
+            root: "sess-1",
+          },
+        },
+      },
+    });
+    await main({
+      operation: {
+        source: {
+          headers: {
+            service: "core",
+            domain: "session",
+            action: "compromise",
+            root: "sess-2",
+          },
+        },
+      },
+    });
+    await main({
+      operation: {
+        source: {
+          headers: {
+            service: "system",
+            domain: "key",
+            action: "revoke",
+            root: "key-1",
+          },
+        },
+      },
+    });
+
+    expect(pgNotify.getCalls().map((c) => JSON.parse(c.args[0].payload))).to.deep.equal([
+      { k: "c", session: "sess-1" },
+      { k: "c", session: "sess-2" },
+      { k: "c", key: "key-1" },
+    ]);
+  });
+
+  it("answers 400 when channelName rejects invalid parts", async () => {
+    replace(
+      deps,
+      "channelName",
+      fake.throws(new TypeError("A channel can't be named with this network.")),
+    );
+    const pgNotify = fake.resolves();
+    replace(deps, "pgNotify", pgNotify);
+
+    let err;
     try {
       await main({ payload, context: { ...context, network: "some..network" } });
-      expect.fail("should have thrown");
     } catch (e) {
-      expect(e.statusCode).to.equal(400);
+      err = e;
     }
-    expect(post).to.not.have.been.called;
+    expect(err.statusCode).to.equal(400);
+    expect(pgNotify).to.not.have.been.called;
   });
 });

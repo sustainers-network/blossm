@@ -1,16 +1,27 @@
 domain: updates
 service: system
 
-# The facts this gateway serves, each at GET /<name>. `privileges: none` asks
-# for a valid token and no privilege. `key: updates` checks the token against
-# the updates key instead of the access key. The build calls the route with an
-# access token it makes, with no token and with a made-up token, and all three
-# must come back 401: an access token is not signed by the updates key.
+# The facts this gateway serves. `channel` runs locally in this gateway process
+# (`local: true`) as a native Cloud Run SSE endpoint backed by PostgreSQL
+# LISTEN/NOTIFY (or optional Redis Pub/Sub when REDIS_CONNECTION is configured).
 facts:
-  # GET /channel: a valid token signed by the updates key, no privilege asked.
+  # GET /channel: native SSE stream authenticated by jwt/updates.
   - name: channel
+    local: true
     privileges: none
     key: updates
+
+# Long-lived SSE streams: 1-hour Cloud Run request timeout and high concurrency.
+timeout: 3600s
+# Serve up to 500 concurrent SSE streams per Cloud Run instance.
+concurrency: 500
+
+# Opt-in PostgreSQL viewStore connection for $0 Redis-free LISTEN/NOTIFY fan-out.
+postgres: viewStore
+
+dependencies:
+  "@blossm/postgres-database": "^0.0.4"
+  "@blossm/redis": "^0.0.20"
 
 # The origins a browser may call this gateway from. `*` is any origin, since an
 # updates channel is read from other networks' pages.
@@ -24,8 +35,8 @@ procedure: fact-gateway
 runtimeServiceAccounts:
   development: blossm-updates-fact-gateway@blossm-network-development.iam.gserviceaccount.com
 
-# Granted to the runtime identity by the deployment. The channel fact is kept
-# by this key, so the gateway reads its public half to check each token.
+# Granted to the runtime identity by the deployment. The channel route checks
+# tokens signed by jwt/updates.
 keys:
   - ring: jwt
     name: updates

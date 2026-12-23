@@ -1,59 +1,128 @@
 import deps from "./deps.js";
 
-// The channel is built here, never taken from the caller. A request through
-// the gateway carries the context of a node's key, and can only reach channels
-// of the network that key was made for. Internal requests have no context and
-// belong to this network.
-//
-// The name's format has one owner, which refuses parts it can't write
-// unambiguously: a comma, a dot, a missing network. Those are the caller's
-// mistake.
-const channelFor = ({ payload, context }) => {
+export const CHANNEL_BUS = "blossm_updates";
+// PostgreSQL NOTIFY limit is 8000 bytes; keep a 500-byte safety margin.
+const MAX_ENVELOPE_BYTES = 7500;
+
+const channelsFor = ({ payload, context }) => {
+  const network = context ? context.network : process.env.NETWORK;
+  const principals = payload.principals?.length
+    ? payload.principals
+    : payload.principal
+      ? [payload.principal]
+      : [undefined];
+  const keys = payload.keys?.length
+    ? payload.keys
+    : payload.key
+      ? [payload.key]
+      : [undefined];
+
+  const channels = new Set();
   try {
-    return deps.channelName({
-      name: payload.name,
-      network: context ? context.network : process.env.NETWORK,
-      context: payload.context,
-      key: payload.key,
-      principal: payload.principal,
-    });
+    for (const principal of principals) {
+      for (const key of keys) {
+        channels.add(
+          deps.channelName({
+            name: payload.name,
+            network,
+            context: payload.context,
+            ...(key !== undefined && { key }),
+            ...(principal !== undefined && { principal }),
+          }),
+        );
+      }
+    }
   } catch (error) {
     if (error instanceof TypeError)
       throw deps.badRequestError.message("This channel isn't valid.");
     throw error;
   }
+  return [...channels];
 };
 
-// Pushpin answers a publish at once: it only queues the item.
-const PUBLISH_TIMEOUT = 5000;
+const publishFrame = async (frame) => {
+  const text = JSON.stringify(frame);
+  if (deps.isRedisConfigured()) {
+    await deps.redisPublish({ channel: CHANNEL_BUS, payload: text });
+  } else {
+    await deps.pgNotify({
+      ...(await deps.pgEnvConnection()),
+      channel: CHANNEL_BUS,
+      payload: text,
+    });
+  }
+};
 
-export default async ({ payload, context }) => {
-  const channel = channelFor({ payload, context });
+// Chunk channels so every NOTIFY/PubSub envelope stays <= MAX_ENVELOPE_BYTES.
+// If even a 1-channel envelope with `view` exceeds the budget, strip `view` so
+// subscribers still receive the invalidation hint and re-fetch.
+const buildEnvelopes = (channels, data) => {
+  let effectiveData = data;
+  if (
+    effectiveData.view !== undefined &&
+    Buffer.byteLength(
+      JSON.stringify({ k: "u", cs: [channels[0]], d: effectiveData }),
+      "utf8",
+    ) > MAX_ENVELOPE_BYTES
+  ) {
+    const { view: _dropped, ...hint } = effectiveData;
+    effectiveData = hint;
+  }
 
-  // Pushpin writes the content, as it is, to every stream held on the
-  // channel. It keeps nothing: a client that isn't connected misses it.
-  const { statusCode } = await deps.post(process.env.PUSHPIN_PUBLISH_URL, {
-    body: {
-      items: [
-        {
-          channel,
-          formats: {
-            "http-stream": {
-              content: `data: ${JSON.stringify({
-                ...(payload.view && { view: payload.view }),
-                id: payload.id,
-                trace: payload.trace,
-                type: payload.type,
-              })}\n\n`,
-            },
-          },
-        },
-      ],
-    },
-    timeout: PUBLISH_TIMEOUT,
-  });
+  const envelopes = [];
+  let batch = [];
+  for (const ch of channels) {
+    const candidate = [...batch, ch];
+    const size = Buffer.byteLength(
+      JSON.stringify({ k: "u", cs: candidate, d: effectiveData }),
+      "utf8",
+    );
+    if (batch.length > 0 && size > MAX_ENVELOPE_BYTES) {
+      envelopes.push({ k: "u", cs: batch, d: effectiveData });
+      batch = [ch];
+    } else {
+      batch = candidate;
+    }
+  }
+  if (batch.length > 0) {
+    envelopes.push({ k: "u", cs: batch, d: effectiveData });
+  }
+  return envelopes;
+};
 
-  // The request library hands back a refusal instead of throwing it.
-  if (statusCode < 200 || statusCode >= 300)
-    throw new Error(`Pushpin refused the publish with ${statusCode}.`);
+export default async ({ operation, payload, context }) => {
+  // Stateless Pub/Sub event consumer: emit SSE close control frames on session
+  // termination/compromise or key revocation.
+  if (operation) {
+    const { domain, service, action, root } = operation.source?.headers || {};
+    if (
+      service === "core" &&
+      domain === "session" &&
+      (action === "terminate" || action === "compromise") &&
+      root
+    ) {
+      await publishFrame({ k: "c", session: root });
+    } else if (
+      service === "system" &&
+      domain === "key" &&
+      action === "revoke" &&
+      root
+    ) {
+      await publishFrame({ k: "c", key: root });
+    }
+    return;
+  }
+
+  const channels = channelsFor({ payload, context });
+  const data = {
+    ...(payload.view && { view: payload.view }),
+    id: payload.id,
+    ...(payload.trace && { trace: payload.trace }),
+    type: payload.type,
+  };
+
+  const envelopes = buildEnvelopes(channels, data);
+  for (const envelope of envelopes) {
+    await publishFrame(envelope);
+  }
 };

@@ -126,7 +126,7 @@ export default async ({ payload, context, claims = {}, aggregateFn }) => {
   // Create a new short-lived Bearer token inheriting from the current session.
   const token = await deps.createJwt({
     options: {
-      issuer: `https://f.${process.env.NETWORK}`,
+      issuer: `https://${`f.${process.env.NETWORK}`}`,
       subject: claims.sub || context.principal?.root,
       audience: claims.aud || [process.env.NETWORK],
       expiresAt: expSec,

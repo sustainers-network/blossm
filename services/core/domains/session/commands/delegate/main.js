@@ -137,7 +137,7 @@ export default async ({ payload, context, claims = {}, aggregateFn }) => {
 
   const accessToken = await deps.createJwt({
     options: {
-      issuer: `https://f.${process.env.NETWORK}`,
+      issuer: `https://${`f.${process.env.NETWORK}`}`,
       subject: claims.sub || context.principal.root,
       audience: claims.aud || [process.env.NETWORK],
       expiresIn: ttlSeconds * 1000,

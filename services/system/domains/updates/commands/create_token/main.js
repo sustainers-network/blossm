@@ -21,7 +21,7 @@ export default async ({ context, claims = {} }) => {
     response: {
       token: await deps.createJwt({
         options: {
-          issuer: claims.iss || `https://f.${process.env.NETWORK}`,
+          issuer: claims.iss || `https://${`f.${process.env.NETWORK}`}`,
           subject: claims.sub,
           audience: claims.aud,
           // An hour, unless the access token's own expiry is sooner, so

@@ -74,7 +74,7 @@ export default async ({ payload, context = {}, readFactFn }) => {
   // Create a short-lived ML-DSA-65 Bearer access token (15 minutes).
   const token = await deps.createJwt({
     options: {
-      issuer: `https://f.${process.env.NETWORK}`,
+      issuer: `https://${`f.${process.env.NETWORK}`}`,
       // Valid for this core network and the application network if different.
       audience: [
         process.env.NETWORK,

@@ -212,7 +212,7 @@ the caller sees for such an error is unknown.
 - Result: 202. Body: `context` (network, session, device, and for another
   network `origin`: the checked key's root and nothing else),
   `receipt.session`, `accessToken` (15-minute ML-DSA-65 Bearer JWT signed with
-  the newest enabled version of `jwt/access`, issuer `https://f.<network>`),
+  the newest enabled version of `jwt/access`, issuer `f.<network>` over HTTPS),
   `expiresIn` (`900`), `tokenType` (`Bearer`), and `refreshToken` for
   non-browser devices. Cookie `refresh`: a single-use 90-day opaque secret
   (`HttpOnly`, `Secure`, `SameSite=Strict`), stored only as its SHA-256 hash.
@@ -2628,38 +2628,49 @@ the caller sees for such an error is unknown.
 - Route: `services/system/domains/updates/command_gateway#push`
 - Caller: through the route (`strict`, `context: node`, `privileges: create`):
   a node's connection, which reaches only channels of its own network. Inside
-  the deployment, with no context: projections, for this network.
+  the deployment, with no context: projections, for this network (batched via
+  Cloud Tasks). Also invoked by Pub/Sub on `terminate.session.core`,
+  `compromise.session.core` and `revoke.key.system` (`store: false`).
 - Input: `name` (the view), `id`, `type` (create, update, delete), and
-  optionally `view`, `context`, `principal`, `key` and `trace`.
-- Preconditions: the parts make a channel name, or 400.
-- Result: 204. Pushpin writes the item to every stream held on the channel
-  and keeps nothing.
-- Events: none.
-- Timing: one publish to Pushpin, waited for at most five seconds.
+  optionally `view`, `context`, `principal` or `principals`, `key` or `keys`,
+  and `trace`. For event notices: the source event's root and headers.
+- Preconditions: the parts make valid channel names, or 400.
+- Result: 204. Publishes chunked update envelopes (under 7,500 UTF-8 bytes,
+  dropping oversized `view` payloads as invalidation hints) or session/key close
+  control frames onto `blossm_updates` via PostgreSQL `pg_notify` (default) or
+  Redis `PUBLISH` (when `REDIS_CONNECTION` is set).
+- Events: none (`store: false`).
+- Timing: writes to PostgreSQL `pg_notify` or Redis `PUBLISH` directly.
 - Idempotency: none. A repeat pushes again.
 - Concurrency: does not arise.
-- Failure: a refusal or a timeout from Pushpin is thrown. A projection logs
-  it and carries on: the view stays written and the hint is lost.
+- Failure: a bus failure is thrown. A projection logs it and carries on: the
+  view stays written and the hint is lost.
 - Tests: `services/system/domains/updates/commands/push/test/unit/main.js`,
+  `services/system/domains/updates/commands/push/blossm.yaml`,
   `tools/e2e/scenarios/5_node.mjs`
-- Assumed: a client receiving the push. No client has subscribed in the cloud.
+- Assumed: a client receiving the push in the cloud.
 - Risks: `services/system/RISKS.md` (Updates)
 
-### F.system.updates.channel
+### fact-gateway.system.updates
 
-- Procedure: `services/system/domains/updates/facts/channel`
+- Procedure: `services/system/domains/updates/fact_gateway`
 - Route: `services/system/domains/updates/fact_gateway#channel`
 - Caller: whoever holds an updates token. `strict`, `privileges: none`,
-  `key: updates`. Any origin is allowed.
+  `key: updates`, `local: true`. Any origin is allowed.
 - Input: `query.network` (this network or the core network), `query.name`,
   and optionally `query.context` (a context the token holds) and `query.key`.
   Names are letters, digits, `-` and `_`. Anything else is 403.
-- Result: 200 as an event stream that Pushpin then holds open on the channel
-  the view gateway names, with a keep-alive every 20 seconds.
-- Failure: a view gateway that does not answer is thrown and no stream opens.
-- Tests: `services/system/domains/updates/facts/channel/test/unit/main.js`
-- Assumed: the route itself, and a stream held open: no e2e scenario
-  subscribes. A stream outliving its token, session, scene or key.
+- Result: 200 as a native Cloud Run SSE stream (`text/event-stream`) served
+  directly by the gateway (`timeout: 3600s`, `concurrency: 500`), backed by
+  PostgreSQL `LISTEN blossm_updates` (or optional Redis `SUBSCRIBE`), with a
+  25-second `: keep-alive` comment, a 5-minute TTL (`event: reconnect`),
+  clean `SIGTERM` drain, and immediate stream closure on session termination or
+  key/origin revocation.
+- Failure: a view gateway or bus failure is thrown and no stream opens. On
+  `LISTEN` reconnect, active streams receive `event: reconnect` and close so
+  clients re-fetch.
+- Tests: `services/system/domains/updates/fact_gateway/test/unit/services.js`
+- Assumed: live SSE fan-out across multiple Cloud Run instances in the cloud.
 - Risks: `services/system/RISKS.md` (Updates)
 
 ## Email

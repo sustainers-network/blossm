@@ -20,8 +20,9 @@ vendors:
       # The project number, used for deterministic Cloud Run URLs.
       computeUrlIds:
         development: 514604832519
-      # Cloud DNS managed zone name, passed as --zone by gateway deployments.
-      dnsZone: blossm-development
+      # Cloud DNS managed zone names per environment, passed as --zone by gateway deployments.
+      dnsZones:
+        development: blossm-development
       registries:
         development: us-east1-docker.pkg.dev/blossm-network-development/blossm
       buildServiceAccounts:
@@ -49,6 +50,14 @@ vendors:
         region: us-east1
         timeout: 120s
         memory: 512Mi
+      projectSetup:
+        development:
+          cloudSql:
+            cpu: 1
+            memory: 3840MiB
+            availability: zonal
+            storageSize: 10
+            backupStartTime: "04:00"
   eventStore:
     postgres:
       connections:

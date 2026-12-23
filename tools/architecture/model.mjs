@@ -53,7 +53,7 @@ const ROUTES = {
 const DEPLOYMENT_KEYS = [
   "projects",
   "computeUrlIds",
-  "dnsZone",
+  "dnsZones",
   "registries",
   "secretsBuckets",
   "rolesBuckets",

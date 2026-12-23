@@ -34,6 +34,26 @@ export const placeOf = (config) => {
   return { project, location };
 };
 
+// Multi-environment resolver for operator scripts supporting `-e <env>`.
+export const placeFor = (config, env = "development") => {
+  const gcp = config?.vendors?.cloud?.gcp;
+  const prefix = config?.environmentPrefixes?.[env];
+  const project = gcp?.projects?.[env];
+  const location = gcp?.defaults?.region;
+  if (prefix === undefined || !config?.network)
+    refuse(`config.yaml has no network configured for environment "${env}"`);
+  if (!project)
+    refuse(`config.yaml has no GCP project configured for environment "${env}"`);
+  if (!location)
+    refuse("config.yaml has no default GCP region configured");
+  return {
+    env,
+    network: `${prefix}${config.network}`,
+    project,
+    location,
+  };
+};
+
 // Why a command or a request failed, as one of four kinds. What gcloud
 // printed and what a service answered are looked at for the kind and never
 // repeated: either can hold the address of the account signed in.

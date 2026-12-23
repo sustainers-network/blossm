@@ -83,14 +83,8 @@ export const actor = (
       ...(body && { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(timeout),
     });
-    const text = await response.text();
-    let parsed = text;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      // Not JSON: keep the text.
-    }
-    // Only a request made as the actor changes what the actor holds.
+    // Apply response cookies as soon as headers arrive, even if the body later
+    // stalls or times out. Only a request made as the actor updates its state.
     if (isDefault) {
       const nextCookies = applySetCookies(
         state.cookies,
@@ -100,9 +94,22 @@ export const actor = (
         delete state.accessToken;
       }
       state.cookies = nextCookies;
-      if (parsed && typeof parsed == "object" && typeof parsed.accessToken == "string") {
-        state.accessToken = parsed.accessToken;
-      }
+      save();
+    }
+    const text = await response.text();
+    let parsed = text;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // Not JSON: keep the text.
+    }
+    if (
+      isDefault &&
+      parsed &&
+      typeof parsed == "object" &&
+      typeof parsed.accessToken == "string"
+    ) {
+      state.accessToken = parsed.accessToken;
       save();
     }
     // `cookies` are the ones this reply set, whoever they were kept by.

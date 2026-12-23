@@ -15,7 +15,7 @@ export default async ({ context }) => {
   const token = await deps.createJwt({
     options: {
       subject: context.principal.root,
-      issuer: `https://f.${process.env.NETWORK}`,
+      issuer: `https://${`f.${process.env.NETWORK}`}`,
       audience: process.env.NETWORK,
       expiresIn: NINETY_DAYS,
     },

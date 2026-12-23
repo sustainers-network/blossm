@@ -146,7 +146,7 @@ export default async ({
   // Mint fresh 15-minute ML-DSA-65 Bearer access token.
   const accessToken = await deps.createJwt({
     options: {
-      issuer: `https://f.${process.env.NETWORK}`,
+      issuer: `https://${`f.${process.env.NETWORK}`}`,
       ...(state.principal?.root && { subject: state.principal.root }),
       audience: [
         process.env.NETWORK,

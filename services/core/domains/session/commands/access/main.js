@@ -44,7 +44,7 @@ export default async ({ context, claims = {}, aggregateFn }) => {
 
   const token = await deps.createJwt({
     options: {
-      issuer: `https://f.${process.env.NETWORK}`,
+      issuer: `https://${`f.${process.env.NETWORK}`}`,
       // The current subject, or the session's principal when there is none.
       subject: claims.sub || context.principal?.root,
       audience: claims.aud || [process.env.NETWORK],
