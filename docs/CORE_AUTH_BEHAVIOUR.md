@@ -2354,12 +2354,14 @@ the caller sees for such an error is unknown.
   the number its `complete` is written at. The DNS of the node's network
   holds `_blossm.<network> TXT "blossm-node=<node root>"`, or 400 with the
   record that is needed. No DNS is asked when `NODE_ENV` is `local`.
-- Result: 202, or 200 for a node already verified. Body, both times:
+- Result: 202, or 200 for a node already verified and healthy (not failing
+  re-verification or suspended). Body, both times:
   `network`, the network the node was registered for, and nothing else. It
   is the network the 400 names in its record.
-- Events: `verify` on the node root, numbered, in system.node.
+- Events: `verify` on the node root, numbered, in system.node (clears any
+  `verificationFailingSince` or `suspended` state).
 - Timing: written before the answer.
-- Idempotency: a repeat finds the node verified and answers 200.
+- Idempotency: a repeat finds a healthy node verified and answers 200.
 - Concurrency: of two at once, one writes `verify` and is answered 202. The
   other reads the node again, finds it verified and is answered 200. A
   third refusal of the number is answered 412. Run at one moment in
@@ -2368,22 +2370,55 @@ the caller sees for such an error is unknown.
 - Tests: `services/system/domains/node/commands/verify/test/unit/main.js`,
   `services/system/domains/node/commands/verify/blossm.yaml`,
   `tools/e2e/scenarios/5_node.mjs`, `tools/e2e/scenarios/7_scenes.mjs`
-- Assumed: a domain that changes hands after it verified. An admin demoted
-  within the gateway's five minutes.
+- Assumed: a domain that changes hands is caught on the next daily
+  `node.reverify` cycle and suspended after the 7-day grace period. An admin
+  demoted within the gateway's five minutes.
 - Risks: `services/system/RISKS.md` (Node), `services/core/RISKS.md` (Principal)
+
+### C.system.node.reverify
+
+- Procedure: `services/system/domains/node/commands/reverify`
+- Caller: Cloud Scheduler daily cron (OIDC service account) or internal
+  operator trigger. On no gateway.
+- Input: none (`payload: {}`).
+- Preconditions: queries all `system.node` aggregates and processes every node
+  that holds `verified` and `network`.
+- Result: 200 (or 500 if any unexpected per-node storage write fails, while
+  continuing through remaining nodes). Body: `{ checked, recovered, failing,
+  suspended, errors }`.
+- Events: `record-verification-failure` on first failed DNS check, `suspend`
+  once continuous failure reaches 7 days (`GRACE_PERIOD_MS`), or `verify` when
+  a failing or suspended node restores its `_blossm.<network>` TXT record. All
+  numbered on the node root in `system.node`.
+- Timing: written per node during the sweep before the summary response.
+- Idempotency: re-running within the grace window or after suspension writes no
+  duplicate failure or suspension events; healthy nodes write nothing.
+- Concurrency: retries 412 number conflicts up to 3 times and re-reads current
+  state before deciding each write.
+- Failure: DNS lookup failures or timeouts (5s) count as invalid DNS; storage
+  errors increment `errors` without aborting remaining nodes.
+- Tests: `services/system/domains/node/commands/reverify/test/unit/main.js`,
+  `services/system/domains/node/commands/reverify/blossm.yaml`
+- Assumed: daily Cloud Scheduler trigger is configured in the target GCP
+  environment.
+- Risks: `services/system/RISKS.md` (Node)
 
 ### S.system.node
 
 - Procedure: `services/system/domains/node/event_store`
-- Caller: the node commands and `key.create`, inside the deployment. On no
-  gateway. Each `register` event's notice is pushed to `node.register`.
-- Input: actions `register`, `complete`, `verify`. State is `network`, after
+- Caller: the node commands (`register`, `verify`, `reverify`), `key.create`,
+  and `key.state`, inside the deployment. On no gateway. Each `register`
+  event's notice is pushed to `node.register`, and each `suspend` notice is
+  pushed to `updates.push`.
+- Input: actions `register`, `complete`, `verify`,
+  `record-verification-failure`, `suspend`. State is `network`, after
   `complete` its `source` (the hash of the `register` event), `node`,
   `scene`, `group` and `principal` (the one made for a session that had
-  none), and `verified`. A node registered before `complete` existed holds
-  its `scene` from `register`.
-- Result: each action's payload is merged over the state. The store keeps
-  one `complete` per `register` event for the command.
+  none), `verified`, and optional `verificationFailingSince` and `suspended`.
+  A fresh `verify` clears `verificationFailingSince` and `suspended`.
+- Result: each action's payload is merged over the state (`verify` clears
+  failure and suspension keys). The store keeps one `complete` per `register`
+  event for the command.
 - Failure: a number already taken is 412. `register` is numbered 0 and
   `complete` 1, so both are written before `node.register` answers.
 - Tests: `services/system/domains/node/event_store/blossm.yaml`
@@ -2400,8 +2435,8 @@ the caller sees for such an error is unknown.
   `context: group`, `subject: node`, `privileges: create`. Needs `node` and
   `group` in the token.
 - Input: `name` (string), `roles` (NodeNetwork).
-- Preconditions: the token's scene is of a node, and the node is verified, or
-  403.
+- Preconditions: the token's scene is of a node, and the node is verified and
+  not suspended, or 403.
 - Result: 202. Body: the key's `root`, its `secret` (40 characters, shown this
   once and kept only as a hash) and `receipt.key`. Answered only once the
   key, its principal's roles and `complete` are written, so the key works for
@@ -2722,12 +2757,43 @@ the caller sees for such an error is unknown.
   arrives. What the mail server keeps of the recipient.
 - Risks: `services/core/RISKS.md` (Challenge)
 
+### C.comms.email.send-security-alert
+
+- Procedure: `services/comms/domains/email/commands/send-security-alert`
+- Caller: Pub/Sub push for `core.account` (`set-password`, `enable-two-factor`,
+  `disable-two-factor`, `enable-authenticator`, `use-recovery-code`,
+  `regenerate-recovery-codes`, `set-email`) and `core.session` (`compromise`).
+  On no gateway; direct HTTP requests without an event operation are refused
+  with 400.
+- Input: the stored security event in `operation.source`.
+- Preconditions: resolves the account's encrypted email address (directly or
+  via the session aggregate on `session.compromise`). If the account has no
+  email, records `no-email` without decrypting or sending.
+- Result: 204 once the alert email is accepted by SMTP (or skipped as
+  `no-email`) and `complete` is stored in `comms.email`.
+- Events: `complete` on `operation.id`, numbered 0, in `comms.email`, holding
+  only `{ source, outcome }` with no PII or SMTP details.
+- Timing: read aggregate, decrypt email, send via pooled Mailgun SMTP (Ethereal
+  in `NODE_ENV=local`), then store `complete`.
+- Idempotency: by source event hash (`operation.id`); redelivery after
+  `complete` sends nothing.
+- Concurrency: concurrent deliveries before `complete` is stored may send the
+  same alert twice.
+- Failure: resets pooled SMTP transport and throws a redacted error carrying
+  only `error.code` so Pub/Sub retries until dead-lettering.
+- Tests: `services/comms/domains/email/commands/send-security-alert/test/unit/main.js`,
+  `services/comms/domains/email/commands/send-security-alert/blossm.yaml`
+- Assumed: Pub/Sub delivery, Mailgun credentials, and SMTP delivery latency.
+- Risks: `services/core/RISKS.md` (Account), `services/core/RISKS.md` (Challenge)
+
 ### S.comms.email
 
 - Procedure: `services/comms/domains/email/event_store`
-- Caller: `send-auth-code`, inside the deployment. On no gateway.
-- Input: action `complete`. State is `source`, the hash of the `issue` event
-  the mail was for, and `outcome`, `accepted` or `no-delivery`.
+- Caller: `send-auth-code` and `send-security-alert`, inside the deployment. On
+  no gateway.
+- Input: action `complete`. State is `source`, the hash of the triggering event
+  the mail was for, and `outcome` (`accepted`, `no-delivery`, `no-email`, or
+  `ignored`).
 - Result: the payload is merged over the state. The store keeps one
   `complete` per source event for the command.
 - Failure: a number already taken is 412. Nothing else reads this store.

@@ -311,11 +311,11 @@ it is closed.
   code, encrypted with the `email/address` key. Whoever can read the challenge
   store and decrypt with that key can read old codes and who they were sent
   to. `challenge.issue`, `session.save` and `account.add-email` can only
-  encrypt with the key. Four procedures are granted decryption: the email
-  command, and `account.recover-password`, `challenge.issue-factor` and
+  encrypt with the key. Five procedures are granted decryption: `send-auth-code`,
+  `send-security-alert`, `account.recover-password`, `challenge.issue-factor` and
   `account.enable-email-factor`, each of which reads the one address its
-  account holds, to have a code mailed to it, and stores nothing. The email
-  command is granted
+  account holds, to have a code or security alert mailed to it, and stores
+  nothing. The email commands are granted
   encryption too, which it does not use: its build encrypts a test delivery
   as the build identity, and a key's use cannot be declared for the build
   alone.
@@ -484,8 +484,11 @@ it is closed.
   between its two proofs is asked for what it had then: a second
   challenge for an app that is now off refuses every code, and the
   sign-in is started again.
-- **Nothing tells the account's owner that an app was set up, turned off
-  or that a recovery code was used.** No mail is sent for any of them.
+- **Security alerts are sent asynchronously via `comms.email.send-security-alert`.**
+  Password changes/recoveries, 2FA enable/disable, authenticator enrollment,
+  recovery code use/regeneration, email addition, and refresh token compromise
+  emit Pub/Sub events that send email alerts when the account has an email
+  address. Username-only accounts without an email receive no alert.
 - **`twoFactor.enabled` is a Boolean in the account store's schema**,
   the first there. That a store built from it keeps `false` is read from
   the schema's handling and not run here; the generated steps of
@@ -495,8 +498,15 @@ it is closed.
   password.** `set-password` acts on the account in the caller's token and
   rate-limits current-password checks to 5 tries in 15 minutes per account; a
   forgotten password is replaced through `account.recover-password`.
-- **Replacing a password ends no session.** One signed in before the change
-  stays signed in until it expires or is ended.
+- **Credential changes revoke sibling sessions via `account.credentialVersion`.**
+  `set-password`, `enable-two-factor`, `disable-two-factor`,
+  `enable-authenticator`, and `regenerate-recovery-codes` increment a monotonic
+  `credentialVersion` on `core.account` and record the acting session (if any).
+  `session.terminated`, `session.refresh`, `session.change-scene`, and
+  `session.access` reject any sibling session whose recorded version lags
+  `account.credentialVersion`, and `updates.push` immediately closes sibling
+  SSE streams. Password recovery clears the acting-session exemption so all
+  pre-existing sessions are revoked.
 - **A forgotten password is replaced only through the account's email.**
   `recover-password` mails a code to the address `add-email` gave the
   account. Whoever reads that mailbox can replace the password and is
