@@ -107,6 +107,10 @@ schema:
   # setup ended.
   source: String
   outcome: String
+  # Monotonic credential version bumped on password and 2FA changes, plus the
+  # acting session root exempted from sibling session revocation.
+  credentialVersion: Number
+  credentialVersionSession: String
   # Only on a count of registrations, see handlers.js.
   requested: Date
   requestId: String
@@ -230,17 +234,30 @@ testing:
           root: some-email-claim
           service: some-account-service
           network: some.account-network
-    # A second proof turned on, ninth in order: the state must hold it.
+    # A second proof turned on, ninth in order: the state must hold it and bump
+    # credentialVersion.
     - action: enable-two-factor
       payload:
         twoFactor:
           method: email
           enabled: true
-    # And turned off, tenth in order: the state must hold that it is off.
+        credentialVersionSession: some-session-root
+      result:
+        twoFactor:
+          method: email
+          enabled: true
+        credentialVersion: 1
+        credentialVersionSession: some-session-root
+    # And turned off, tenth in order: the state must hold that it is off and
+    # bump credentialVersion.
     - action: disable-two-factor
       payload:
         twoFactor:
           enabled: false
+      result:
+        twoFactor:
+          enabled: false
+        credentialVersion: 2
     # An authenticator app's secret waiting for its first code, eleventh in
     # order: the state must hold it.
     - action: begin-authenticator
@@ -248,8 +265,8 @@ testing:
         authenticatorId: some-authenticator-id
         authenticatorPending: some-encrypted-pending-secret
     # The app confirmed, twelfth in order: the state must hold the secret,
-    # the step of the code that confirmed it, the recovery codes and that
-    # the second proof is on.
+    # the step of the code that confirmed it, the recovery codes, that the
+    # second proof is on and the bumped credentialVersion.
     - action: enable-authenticator
       payload:
         twoFactor:
@@ -260,6 +277,16 @@ testing:
         recoveryCodes:
           - some-salt:some-digest
           - some-other-salt:some-other-digest
+      result:
+        twoFactor:
+          method: app
+          enabled: true
+        authenticatorSecret: some-encrypted-secret
+        totpStep: 58000000
+        recoveryCodes:
+          - some-salt:some-digest
+          - some-other-salt:some-other-digest
+        credentialVersion: 3
     # A code accepted, thirteenth in order: the state must hold its step.
     - action: record-totp-step
       payload:
@@ -274,13 +301,18 @@ testing:
       result:
         recoveryCodes:
           - some-other-salt:some-other-digest
-    # New recovery codes, fifteenth in order: the state must hold them and
-    # the step of the code that asked for them.
+    # New recovery codes, fifteenth in order: the state must hold them,
+    # the step of the code that asked for them and the bumped credentialVersion.
     - action: regenerate-recovery-codes
       payload:
         totpStep: 58000002
         recoveryCodes:
           - some-new-salt:some-new-digest
+      result:
+        totpStep: 58000002
+        recoveryCodes:
+          - some-new-salt:some-new-digest
+        credentialVersion: 4
     # A registration counted, sixteenth in order. The handler keeps the time in
     # a list, so `result` gives the state to expect.
     - action: request
@@ -329,6 +361,7 @@ testing:
           result:
             username: some-username
             password: new-password-hash
+            credentialVersion: 1
             account:
               root: some-account-root
               service: some-account-service
@@ -454,10 +487,11 @@ testing:
             twoFactor:
               method: email
               enabled: true
+            credentialVersion: 1
     - action: disable-two-factor
       examples:
         # A second proof turned off: what the account asked for is replaced
-        # whole, so no method is left, and the rest is kept.
+        # whole, so no method is left, credentialVersion bumps, and the rest is kept.
         - state:
             username: some-username
             password: some-password-hash
@@ -472,6 +506,7 @@ testing:
             password: some-password-hash
             twoFactor:
               enabled: false
+            credentialVersion: 1
         # An authenticator app turned off: what it was known by, its secret,
         # the step of its last code and its recovery codes go with it.
         - state:
@@ -491,6 +526,7 @@ testing:
             username: some-username
             twoFactor:
               enabled: false
+            credentialVersion: 1
     - action: begin-authenticator
       examples:
         # A secret waiting for its first code: it is added and the rest is
@@ -529,6 +565,7 @@ testing:
             totpStep: 58000000
             recoveryCodes:
               - some-salt:some-digest
+            credentialVersion: 1
     - action: record-totp-step
       examples:
         # A code accepted: its step replaces the one before and the rest is
@@ -585,6 +622,7 @@ testing:
             totpStep: 58000002
             recoveryCodes:
               - some-new-salt:some-new-digest
+            credentialVersion: 1
     - action: request
       examples:
         # A first registration: its time starts the list.

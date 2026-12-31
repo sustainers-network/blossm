@@ -14,6 +14,11 @@ testing:
     - procedure: event-store
       domain: key
       service: system
+    # The node store: read when the key belongs to a node to enforce DNS
+    # re-verification suspension.
+    - procedure: event-store
+      domain: node
+      service: system
     # The fact that says whether the key's scene is deleted and whether the
     # key's principal is still in its group. Through it come the scene and
     # principal stores, which the steps below write to.
@@ -194,6 +199,45 @@ testing:
               network: local.network
             network: some-network
       root: some-sceneless-key-root
+      code: 401
+    # Nor one whose node has been suspended after DNS re-verification failure.
+    - pre:
+        # A registered and suspended node.
+        - domain: node
+          service: system
+          root: some-suspended-node-root
+          action: register
+          payload:
+            network: suspended.network
+        # Its suspension.
+        - domain: node
+          service: system
+          root: some-suspended-node-root
+          action: suspend
+          payload:
+            suspended: 2026-12-09T00:00:00.000Z
+        # A key owned by the suspended node.
+        - domain: key
+          service: system
+          root: some-suspended-node-key-root
+          action: create
+          payload:
+            principal:
+              root: some-principal-root
+              service: core
+              network: local.network
+            secret: some-secret
+            scene:
+              root: some-scene-root
+              service: core
+              network: local.network
+            domain:
+              name: node
+              root: some-suspended-node-root
+              service: system
+              network: local.network
+            network: suspended.network
+      root: some-suspended-node-key-root
       code: 401
 
 #don't change

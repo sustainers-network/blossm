@@ -64,6 +64,9 @@ describe("Command handler unit tests", () => {
       if (opts?.domain === "scene") {
         return { state: { group, subject } };
       }
+      if (opts?.domain === "account") {
+        return { state: { credentialVersion: 0 } };
+      }
       return {
         lastEventNumber: 2,
         state: {
@@ -99,6 +102,7 @@ describe("Command handler unit tests", () => {
           refreshExpires: nextExpires,
           refreshGeneration: 2,
           previousRefreshHashes: [oldHash, currentHash],
+          credentialVersion: 0,
         },
       },
     ]);
@@ -276,5 +280,70 @@ describe("Command handler unit tests", () => {
       originErr = e;
     }
     expect(originErr.statusCode).to.equal(401);
+  });
+
+  it("rejects sibling sessions whose credentialVersion lags account.credentialVersion, while allowing the acting session and syncing its version", async () => {
+    replace(deps, "signer", fake.resolves({ keyId: "access-1", signFn: fake() }));
+    replace(deps, "createJwt", fake.resolves("fresh-jwt"));
+
+    // Sibling session (v0 vs account v1, changed by another session) -> 401.
+    let siblingErr;
+    try {
+      await main({
+        token: currentToken,
+        aggregateFn: fake(async (root, opts) => {
+          if (opts?.domain === "account") {
+            return {
+              state: {
+                credentialVersion: 1,
+                credentialVersionSession: "other-session-root",
+              },
+            };
+          }
+          return {
+            lastEventNumber: 1,
+            state: {
+              network,
+              account,
+              credentialVersion: 0,
+              refreshHash: currentHash,
+              refreshExpires: new Date(now.getTime() + 10000).toISOString(),
+            },
+          };
+        }),
+        logEventsFn: fake(),
+      });
+    } catch (e) {
+      siblingErr = e;
+    }
+    expect(siblingErr.statusCode).to.equal(401);
+
+    // Acting session (v0 vs account v1, credentialVersionSession === sessionRoot) -> allowed and synced to v1.
+    const result = await main({
+      token: currentToken,
+      options: { tokenSource: "bearer" },
+      aggregateFn: fake(async (root, opts) => {
+        if (opts?.domain === "account") {
+          return {
+            state: {
+              credentialVersion: 1,
+              credentialVersionSession: sessionRoot,
+            },
+          };
+        }
+        return {
+          lastEventNumber: 1,
+          state: {
+            network,
+            account,
+            credentialVersion: 0,
+            refreshHash: currentHash,
+            refreshExpires: new Date(now.getTime() + 10000).toISOString(),
+          },
+        };
+      }),
+      logEventsFn: fake(),
+    });
+    expect(result.events[0].payload.credentialVersion).to.equal(1);
   });
 });

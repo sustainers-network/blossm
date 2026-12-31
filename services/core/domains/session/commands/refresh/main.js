@@ -94,6 +94,28 @@ export default async ({
       throw deps.invalidCredentialsError.message("This key isn't valid.");
   }
 
+  // If the session belongs to an account, verify its credentialVersion has not
+  // been superseded by a password or 2FA change in another session.
+  let accountCredentialVersion;
+  if (state.account?.root) {
+    const accountAggregate = await aggregateFn(state.account.root, {
+      domain: "account",
+      service: state.account.service,
+      network: state.account.network,
+      notFoundThrows: false,
+    });
+    const currentVersion = accountAggregate?.state?.credentialVersion ?? 0;
+    const sessionVersion = state.credentialVersion ?? 0;
+    if (
+      sessionVersion < currentVersion &&
+      sessionRoot !== accountAggregate?.state?.credentialVersionSession
+    )
+      throw deps.invalidCredentialsError.message(
+        "This session is no longer active.",
+      );
+    accountCredentialVersion = currentVersion;
+  }
+
   // Reconstruct full session context from stored state (and scene if active).
   const nextContext = {
     network: sessionNetwork,
@@ -176,6 +198,9 @@ export default async ({
           refreshExpires: nextRefreshExpires,
           refreshGeneration: nextGeneration,
           previousRefreshHashes: nextPrevious,
+          ...(accountCredentialVersion !== undefined && {
+            credentialVersion: accountCredentialVersion,
+          }),
         },
       },
     ],

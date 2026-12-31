@@ -31,6 +31,11 @@ testing:
       domain: key
       service: system
       procedure: fact
+    # Checked when the refreshed session belongs to an account so sibling
+    # sessions revoked by a credential change cannot renew.
+    - domain: account
+      service: core
+      procedure: event-store
 
   # Payloads for the validation made from `payload` above.
   validate:

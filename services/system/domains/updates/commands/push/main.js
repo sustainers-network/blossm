@@ -90,9 +90,18 @@ const buildEnvelopes = (channels, data) => {
   return envelopes;
 };
 
-export default async ({ operation, payload, context }) => {
+const ACCOUNT_CREDENTIAL_ACTIONS = new Set([
+  "set-password",
+  "enable-two-factor",
+  "disable-two-factor",
+  "enable-authenticator",
+  "regenerate-recovery-codes",
+]);
+
+export default async ({ operation, payload, context, queryAggregatesFn }) => {
   // Stateless Pub/Sub event consumer: emit SSE close control frames on session
-  // termination/compromise or key revocation.
+  // termination/compromise, account credential rotation, key revocation, or
+  // node suspension.
   if (operation) {
     const { domain, service, action, root } = operation.source?.headers || {};
     if (
@@ -103,12 +112,40 @@ export default async ({ operation, payload, context }) => {
     ) {
       await publishFrame({ k: "c", session: root });
     } else if (
+      service === "core" &&
+      domain === "account" &&
+      ACCOUNT_CREDENTIAL_ACTIONS.has(action) &&
+      root
+    ) {
+      const exceptSession = operation.source?.payload?.credentialVersionSession;
+      await publishFrame({
+        k: "c",
+        account: root,
+        ...(exceptSession && { exceptSession }),
+      });
+    } else if (
       service === "system" &&
       domain === "key" &&
       action === "revoke" &&
       root
     ) {
       await publishFrame({ k: "c", key: root });
+    } else if (
+      service === "system" &&
+      domain === "node" &&
+      action === "suspend" &&
+      root &&
+      queryAggregatesFn
+    ) {
+      const keys = await queryAggregatesFn({
+        domain: "key",
+        service: "system",
+        queryPairs: [{ key: "domain.root", value: root }],
+      });
+      for (const entry of keys || []) {
+        const keyRoot = entry?.headers?.root || entry?.root;
+        if (keyRoot) await publishFrame({ k: "c", key: keyRoot });
+      }
     }
     return;
   }

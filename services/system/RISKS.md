@@ -263,9 +263,15 @@ it is closed.
   refusal already names the DNS record to, and the record that names the
   node is public under that network. Nobody else is told, and nothing but
   the network is.
-- **A node's verification never expires.** `node.verify` checks the DNS
-  record once. A domain that changes hands keeps its old node verified, and
-  that node keeps making keys, until someone removes it.
+- **Node DNS verification is re-checked periodically with a 7-day grace window.**
+  `node.reverify` re-checks `_blossm.<network>` TXT records for verified nodes
+  on a daily Cloud Scheduler run, records `record-verification-failure` on the
+  first failure, and emits `suspend` after 7 continuous days of failure.
+  Suspended nodes cannot mint new keys (`key.create`), their existing keys fail
+  `key.state` and `key.valid`, and `updates.push` closes their SSE streams
+  until DNS is restored and `node.verify` (or the next `node.reverify` sweep)
+  clears the suspension. Up to 7 days of grace remain if a domain changes hands
+  between checks.
 - **A network name is lowercased and otherwise kept as written.**
   `example.com` and `example.com.` can each be registered, and each verifies
   against the same domain's DNS. Only that domain's owner can publish the

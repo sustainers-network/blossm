@@ -1,0 +1,118 @@
+name: send-security-alert
+domain: email
+service: comms
+
+# The events this command runs on. It takes no direct HTTP request: it is run
+# once for each security-sensitive account event or session compromise event
+# and is pushed that event's notice until its work is stored as done.
+events:
+  - domain: account
+    service: core
+    actions:
+      - set-password
+      - enable-two-factor
+      - disable-two-factor
+      - enable-authenticator
+      - use-recovery-code
+      - regenerate-recovery-codes
+      - set-email
+  - domain: session
+    service: core
+    actions:
+      - compromise
+
+dependencies:
+  "nodemailer": "7.0.4"
+
+# What the build runs against this command before deploying it.
+testing:
+  # Each step saves the event it states to that event's store, started beside
+  # the command, and pushes its notice to the command as Pub/Sub does: once,
+  # once more, then twice at the same time. Each must be answered `code`, and
+  # none after the first may add an event to any store. The work is then run
+  # again with its stored completion hidden, and must write nothing new.
+  steps:
+    # A password change on an account that has an encrypted email: 204 once the
+    # alert is sent to the test mail service and `complete` is stored.
+    - pre:
+        # Seed the account with an encrypted email address.
+        - domain: account
+          service: core
+          root: some-alert-account-root
+          action: set-email
+          payload:
+            emailEncrypted:
+              type: encrypt
+              message: "some@email.com"
+              key: address
+              ring: email
+              format: base64
+      event:
+        action: set-password
+        domain: account
+        service: core
+      root: some-alert-account-root
+      payload:
+        password: some-hashed-password
+      context:
+        network: some.network
+      code: 204
+    # A password change on a username-only account with no email: 204 once
+    # `complete` is stored with outcome `no-email`. Nothing is mailed.
+    - event:
+        action: set-password
+        domain: account
+        service: core
+      root: some-no-email-account-root
+      payload:
+        password: some-hashed-password
+      context:
+        network: some.network
+      code: 204
+    # A compromised session belonging to an account with no email: 204 once
+    # `complete` is stored with outcome `no-email`.
+    - pre:
+        # Seed the session with an account reference.
+        - domain: session
+          service: core
+          root: some-compromised-session-root
+          action: upgrade
+          payload:
+            account:
+              root: some-no-email-account-root
+              service: core
+              network: some.network
+      event:
+        action: compromise
+        domain: session
+        service: core
+      root: some-compromised-session-root
+      payload:
+        compromised: "2026-12-23T00:00:00.000Z"
+        terminated: "2026-12-23T00:00:00.000Z"
+      context:
+        network: some.network
+      code: 204
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-email-security-alert@blossm-network-development.iam.gserviceaccount.com
+
+# Granted to the runtime identity by the deployment.
+keys:
+  # The command decrypts the account's encrypted email address.
+  - ring: email
+    name: address
+    use: decrypt
+  # For the build: its suite encrypts the email of the `pre` event it saves
+  # (`type: encrypt` above), as the build identity.
+  - ring: email
+    name: address
+    use: encrypt
+  # The Mailgun SMTP password secret used to authenticate outbound email.
+  - ring: secrets-bucket
+    name: mailgun-smtp-password
+    use: decrypt

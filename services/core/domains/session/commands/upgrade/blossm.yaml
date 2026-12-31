@@ -69,6 +69,11 @@ testing:
     - domain: principal
       procedure: event-store
       service: core
+    # The account store, read when upgrading a session with an account so the
+    # session records the account's current credentialVersion.
+    - domain: account
+      procedure: event-store
+      service: core
 
   # Posts the build sends to the running command, in order and against the same
   # stores. `pre` first writes the listed events to their stores. A context

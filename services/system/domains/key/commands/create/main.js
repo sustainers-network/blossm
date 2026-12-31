@@ -113,10 +113,14 @@ export default async ({
   ]);
 
   // A key carries the node's network into every token it earns, so the node
-  // has to have proven that network first. See the node verify command.
+  // has to have proven that network first and must not be suspended.
   if (!nodeAggregate.state.verified)
     throw deps.forbiddenError.message(
       "This node's network hasn't been verified."
+    );
+  if (nodeAggregate.state.suspended)
+    throw deps.forbiddenError.message(
+      "This node's network verification is suspended."
     );
 
   const keyRoot = deps.uuid();

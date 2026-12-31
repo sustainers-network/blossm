@@ -47,8 +47,15 @@ export default async ({ context, aggregateFn, logEventsFn }) => {
 
     const response = { network: nodeAggregate.state.network };
 
-    // If the node has already been verified, there is nothing to write.
-    if (nodeAggregate.state.verified) return { response };
+    // If the node is already verified and healthy (not failing re-verification
+    // or suspended), there is nothing to write. If it is in the grace period
+    // or suspended, re-check DNS so restoring the TXT record recovers it.
+    if (
+      nodeAggregate.state.verified &&
+      !nodeAggregate.state.verificationFailingSince &&
+      !nodeAggregate.state.suspended
+    )
+      return { response };
 
     // A node that `node.register` has written and not yet finished can't be
     // verified: its `complete` is numbered right after its `register`, and a

@@ -103,4 +103,45 @@ describe("Fact unit tests", () => {
       ).to.equal(error);
     }
   });
+  it("should refuse a key whose node is suspended or missing, and allow an active node", async () => {
+    const nodeDomain = {
+      name: "node",
+      root: "node-1",
+      service: "system",
+      network,
+    };
+    const readFactFake = fake.resolves({ body: false });
+
+    // Active node -> allowed.
+    const activeAgg = fake(async (id, opts) => {
+      if (opts.domain === "node") return { state: { verified: "2026-01-01T00:00:00.000Z" } };
+      return { state: { secret, scene, principal, network, domain: nodeDomain } };
+    });
+    const ok = await main({
+      root,
+      aggregateFn: activeAgg,
+      readFactFn: readFactFake,
+    });
+    expect(ok.response.domain).to.deep.equal(nodeDomain);
+
+    // Suspended node -> 401 without calling scene.deleted.
+    const suspendedRead = fake();
+    const suspendedAgg = fake(async (id, opts) => {
+      if (opts.domain === "node") return { state: { suspended: "2026-12-09T00:00:00.000Z" } };
+      return { state: { secret, scene, principal, network, domain: nodeDomain } };
+    });
+    expect(
+      (await thrown({ aggregateFn: suspendedAgg, readFactFn: suspendedRead })).toJSON()
+    ).to.deep.equal(refused);
+    expect(suspendedRead).to.not.have.been.called;
+
+    // Missing node -> 401 fail-closed.
+    const missingAgg = fake(async (id, opts) => {
+      if (opts.domain === "node") return null;
+      return { state: { secret, scene, principal, network, domain: nodeDomain } };
+    });
+    expect(
+      (await thrown({ aggregateFn: missingAgg, readFactFn: fake() })).toJSON()
+    ).to.deep.equal(refused);
+  });
 });

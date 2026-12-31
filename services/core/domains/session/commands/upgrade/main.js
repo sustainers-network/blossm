@@ -64,6 +64,22 @@ export default async ({ payload, context, aggregateFn, logEventsFn }) => {
         info: { reason: "session-terminated" },
       });
 
+    // Record the account's current credentialVersion on the session when an
+    // account is attached so later password or 2FA changes revoke sibling sessions.
+    let eventPayload = payload;
+    if (payload.account?.root) {
+      const accountAggregate = await aggregateFn(payload.account.root, {
+        domain: "account",
+        service: payload.account.service,
+        network: payload.account.network,
+        notFoundThrows: false,
+      });
+      eventPayload = {
+        ...payload,
+        credentialVersion: accountAggregate?.state?.credentialVersion ?? 0,
+      };
+    }
+
     try {
       await logEventsFn([
         {
@@ -72,7 +88,7 @@ export default async ({ payload, context, aggregateFn, logEventsFn }) => {
           // Numbered, like every session event, so the session's count is
           // never behind when the next command numbers its own.
           correctNumber: lastEventNumber + 1,
-          payload,
+          payload: eventPayload,
         },
       ]);
       break;

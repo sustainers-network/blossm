@@ -119,8 +119,13 @@ export default async ({
         // Numbered, so of two replacements at once one is refused, and
         // neither is written over an account that changed since it was read.
         correctNumber: account.lastEventNumber + 1,
-        // The hash only.
-        payload: { password: await deps.hash(password) },
+        // The hash only, plus the acting session so sibling sessions are revoked.
+        payload: {
+          password: await deps.hash(password),
+          ...(context.session?.root && {
+            credentialVersionSession: context.session.root,
+          }),
+        },
       },
     ],
     response: {

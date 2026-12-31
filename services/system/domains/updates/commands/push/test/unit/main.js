@@ -161,6 +161,21 @@ describe("Command handler unit tests", () => {
       operation: {
         source: {
           headers: {
+            service: "core",
+            domain: "account",
+            action: "set-password",
+            root: "acc-1",
+          },
+          payload: {
+            credentialVersionSession: "sess-acting",
+          },
+        },
+      },
+    });
+    await main({
+      operation: {
+        source: {
+          headers: {
             service: "system",
             domain: "key",
             action: "revoke",
@@ -169,11 +184,30 @@ describe("Command handler unit tests", () => {
         },
       },
     });
+    await main({
+      operation: {
+        source: {
+          headers: {
+            service: "system",
+            domain: "node",
+            action: "suspend",
+            root: "node-1",
+          },
+        },
+      },
+      queryAggregatesFn: fake.resolves([
+        { headers: { root: "key-from-node-1" } },
+        { headers: { root: "key-from-node-2" } },
+      ]),
+    });
 
     expect(pgNotify.getCalls().map((c) => JSON.parse(c.args[0].payload))).to.deep.equal([
       { k: "c", session: "sess-1" },
       { k: "c", session: "sess-2" },
+      { k: "c", account: "acc-1", exceptSession: "sess-acting" },
       { k: "c", key: "key-1" },
+      { k: "c", key: "key-from-node-1" },
+      { k: "c", key: "key-from-node-2" },
     ]);
   });
 
