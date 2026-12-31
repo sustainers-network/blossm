@@ -8,13 +8,22 @@ store: false
 # Opt-in PostgreSQL viewStore connection for $0 Redis-free pg_notify fan-out.
 postgres: viewStore
 
-# Closes active SSE streams when a session terminates/compromises or a key is revoked.
+# Closes active SSE streams when a session terminates/compromises, an account
+# credential changes, or a key is revoked.
 events:
   - domain: session
     service: core
     actions:
       - terminate
       - compromise
+  - domain: account
+    service: core
+    actions:
+      - set-password
+      - enable-two-factor
+      - disable-two-factor
+      - enable-authenticator
+      - regenerate-recovery-codes
   - domain: key
     service: system
     actions:

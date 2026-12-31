@@ -28,6 +28,7 @@ schema:
   refreshGeneration: Number
   previousRefreshHashes:
     - String
+  credentialVersion: Number
   scene:
     root: String
     service: String

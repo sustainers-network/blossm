@@ -90,9 +90,17 @@ const buildEnvelopes = (channels, data) => {
   return envelopes;
 };
 
+const ACCOUNT_CREDENTIAL_ACTIONS = new Set([
+  "set-password",
+  "enable-two-factor",
+  "disable-two-factor",
+  "enable-authenticator",
+  "regenerate-recovery-codes",
+]);
+
 export default async ({ operation, payload, context }) => {
   // Stateless Pub/Sub event consumer: emit SSE close control frames on session
-  // termination/compromise or key revocation.
+  // termination/compromise, account credential rotation, or key revocation.
   if (operation) {
     const { domain, service, action, root } = operation.source?.headers || {};
     if (
@@ -102,6 +110,18 @@ export default async ({ operation, payload, context }) => {
       root
     ) {
       await publishFrame({ k: "c", session: root });
+    } else if (
+      service === "core" &&
+      domain === "account" &&
+      ACCOUNT_CREDENTIAL_ACTIONS.has(action) &&
+      root
+    ) {
+      const exceptSession = operation.source?.payload?.credentialVersionSession;
+      await publishFrame({
+        k: "c",
+        account: root,
+        ...(exceptSession && { exceptSession }),
+      });
     } else if (
       service === "system" &&
       domain === "key" &&

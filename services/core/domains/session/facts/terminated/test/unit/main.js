@@ -48,4 +48,54 @@ describe("Fact unit tests", () => {
     expect(aggregateFake).to.have.been.calledWith(sessionRoot);
     expect(result).to.deep.equal({ response: false });
   });
+  it("should return true for a sibling session superseded by account.credentialVersion", async () => {
+    const aggregateFake = fake((root, opts) => {
+      if (opts?.domain === "account") {
+        return {
+          state: {
+            credentialVersion: 2,
+            credentialVersionSession: "other-session-root",
+          },
+        };
+      }
+      return {
+        state: {
+          account: { root: "acc-1", service: "core", network: "some.network" },
+          credentialVersion: 1,
+        },
+      };
+    });
+
+    const result = await main({
+      context: { session },
+      aggregateFn: aggregateFake,
+    });
+
+    expect(result).to.deep.equal({ response: true });
+  });
+  it("should return false for the acting session that bumped account.credentialVersion", async () => {
+    const aggregateFake = fake((root, opts) => {
+      if (opts?.domain === "account") {
+        return {
+          state: {
+            credentialVersion: 2,
+            credentialVersionSession: sessionRoot,
+          },
+        };
+      }
+      return {
+        state: {
+          account: { root: "acc-1", service: "core", network: "some.network" },
+          credentialVersion: 1,
+        },
+      };
+    });
+
+    const result = await main({
+      context: { session },
+      aggregateFn: aggregateFake,
+    });
+
+    expect(result).to.deep.equal({ response: false });
+  });
 });

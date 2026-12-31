@@ -33,6 +33,12 @@ export default async ({ payload, context, aggregateFn, commandFn }) => {
     events: [
       {
         ...proof,
+        payload: {
+          ...proof.payload,
+          ...(context.session?.root && {
+            credentialVersionSession: context.session.root,
+          }),
+        },
         root: context.account.root,
         // Numbered from the account as the code was checked against it, so
         // of two requests at once one is refused, and the codes it was

@@ -231,22 +231,30 @@ describe("Command handler unit tests", () => {
   });
   it("should refuse an account that another writer gave the session while its number was taken", async () => {
     const logEventsFnFake = fake.rejects(stale());
+    let sessionReads = 0;
 
     const error = await thrownBy(() =>
       main({
         payload: { account },
         context,
-        aggregateFn: stub()
-          .onFirstCall()
-          .returns({ lastEventNumber: 4, state: {} })
-          .onSecondCall()
-          .returns({ lastEventNumber: 5, state: { account: another } }),
+        aggregateFn: fake((readRoot, opts) => {
+          if (opts?.domain === "account")
+            return { state: { credentialVersion: 2 } };
+          sessionReads++;
+          return sessionReads === 1
+            ? { lastEventNumber: 4, state: {} }
+            : { lastEventNumber: 5, state: { account: another } };
+        }),
         logEventsFn: logEventsFnFake,
       })
     );
 
     expect(error.toJSON().info.reason).to.equal("session-has-account");
     expect(logEventsFnFake).to.have.been.calledOnce;
+    expect(logEventsFnFake.firstCall.args[0][0].payload).to.deep.equal({
+      account,
+      credentialVersion: 2,
+    });
   });
   it("should answer without a second write when the writer that took its number wrote the same", async () => {
     const logEventsFnFake = fake.rejects(stale());

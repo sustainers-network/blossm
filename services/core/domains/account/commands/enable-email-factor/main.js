@@ -63,7 +63,12 @@ export default async ({ context, commandFn, aggregateFn }) => {
           // two codes answered, or one answered after the account changed,
           // the later is refused.
           correctNumber: account.lastEventNumber + 1,
-          payload: { twoFactor: { method: "email", enabled: true } },
+          payload: {
+            twoFactor: { method: "email", enabled: true },
+            ...(context.session?.root && {
+              credentialVersionSession: context.session.root,
+            }),
+          },
         },
       ],
     },

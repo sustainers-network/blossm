@@ -42,6 +42,7 @@ export const createHub = ({
 } = {}) => {
   const byChannel = new Map();
   const bySession = new Map();
+  const byAccount = new Map();
   const byKey = new Map();
   const allClients = new Set();
 
@@ -58,6 +59,7 @@ export const createHub = ({
     allClients.delete(client);
     removeFromIndex(byChannel, client.channel, client);
     removeFromIndex(bySession, client.sessionRoot, client);
+    removeFromIndex(byAccount, client.accountRoot, client);
     for (const keyRoot of client.keyRoots) {
       removeFromIndex(byKey, keyRoot, client);
     }
@@ -113,6 +115,16 @@ export const createHub = ({
         if (clients) {
           for (const client of [...clients]) {
             closeClient(client, "closed", { reason: "session_terminated" });
+          }
+        }
+      }
+      if (msg.account) {
+        const clients = byAccount.get(msg.account);
+        if (clients) {
+          for (const client of [...clients]) {
+            if (msg.exceptSession && client.sessionRoot === msg.exceptSession)
+              continue;
+            closeClient(client, "closed", { reason: "credentials_changed" });
           }
         }
       }
@@ -245,6 +257,7 @@ export const createHub = ({
       res,
       channel,
       sessionRoot: context.session?.root,
+      accountRoot: context.account?.root,
       keyRoots,
       closed: false,
       heartbeat: null,
@@ -264,6 +277,7 @@ export const createHub = ({
     allClients.add(client);
     addToIndex(byChannel, channel, client);
     addToIndex(bySession, client.sessionRoot, client);
+    addToIndex(byAccount, client.accountRoot, client);
     for (const keyRoot of keyRoots) {
       addToIndex(byKey, keyRoot, client);
     }
@@ -282,6 +296,7 @@ export const createHub = ({
       clients: allClients.size,
       channels: byChannel.size,
       sessions: bySession.size,
+      accounts: byAccount.size,
       keys: byKey.size,
     }),
   };

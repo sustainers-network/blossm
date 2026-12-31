@@ -129,7 +129,12 @@ export default async ({
         // Numbered, so of two requests at once one is refused, and neither
         // is written over an account that changed since it was read.
         correctNumber: account.lastEventNumber + 1,
-        payload: { twoFactor: { enabled: false } },
+        payload: {
+          twoFactor: { enabled: false },
+          ...(context.session?.root && {
+            credentialVersionSession: context.session.root,
+          }),
+        },
       },
     ],
     response: {

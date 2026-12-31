@@ -109,7 +109,13 @@ describe("Updates fact gateway native SSE service", () => {
     expect(res1.statusCode).to.equal(200);
     expect(res1.headers["Content-Type"]).to.equal("text/event-stream; charset=utf-8");
     expect(res1.chunks[0]).to.equal(": connected\n\n");
-    expect(hub.stats()).to.deep.equal({ clients: 1, channels: 1, sessions: 1, keys: 1 });
+    expect(hub.stats()).to.deep.equal({
+      clients: 1,
+      channels: 1,
+      sessions: 1,
+      accounts: 0,
+      keys: 1,
+    });
 
     // Fan-out update frame.
     capturedOnMessage(
@@ -182,5 +188,51 @@ describe("Updates fact gateway native SSE service", () => {
     expect(resB.writableEnded).to.equal(true);
     expect(resB.chunks.at(-1)).to.equal("event: reconnect\ndata: {}\n\n");
     expect(closeBusFake).to.have.been.calledOnce;
+  });
+
+  it("closes sibling account SSE streams on account credential change while keeping the acting session open", async () => {
+    let capturedOnMessage;
+    replace(deps, "get", fake.resolves({ body: "chan-acc" }));
+    replace(deps, "isRedisConfigured", fake.returns(false));
+    replace(deps, "pgEnvConnection", fake.resolves({ host: "pg" }));
+    replace(
+      deps,
+      "pgListen",
+      fake(async ({ onMessage }) => {
+        capturedOnMessage = onMessage;
+        return { close: fake.resolves() };
+      }),
+    );
+    replace(deps, "onDrain", fake.resolves(() => {}));
+
+    const hub = createHub({ heartbeatMs: 1000, streamTtlMs: 5000, idleDisconnectMs: 2000 });
+    const handler = hub.handler();
+
+    const reqActing = new EventEmitter();
+    reqActing.query = { network: "some.network", name: "scenes" };
+    reqActing.context = { session: { root: "sess-acting" }, account: { root: "acc-1" } };
+    reqActing.token = "tok";
+    const resActing = mockRes();
+    await handler(reqActing, resActing);
+
+    const reqSibling = new EventEmitter();
+    reqSibling.query = { network: "some.network", name: "scenes" };
+    reqSibling.context = { session: { root: "sess-sibling" }, account: { root: "acc-1" } };
+    reqSibling.token = "tok";
+    const resSibling = mockRes();
+    await handler(reqSibling, resSibling);
+
+    capturedOnMessage(
+      JSON.stringify({ k: "c", account: "acc-1", exceptSession: "sess-acting" }),
+    );
+    expect(resSibling.writableEnded).to.equal(true);
+    expect(resSibling.chunks.at(-1)).to.equal(
+      'event: closed\ndata: {"reason":"credentials_changed"}\n\n',
+    );
+    expect(resActing.writableEnded).to.equal(false);
+
+    // Without exceptSession (e.g. password recovery), all sessions for the account close.
+    capturedOnMessage(JSON.stringify({ k: "c", account: "acc-1" }));
+    expect(resActing.writableEnded).to.equal(true);
   });
 });

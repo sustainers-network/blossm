@@ -23,6 +23,23 @@ export default async ({ context, claims = {}, aggregateFn }) => {
   if (state.terminated || state.compromised)
     throw deps.badRequestError.message("This session is terminated.");
 
+  // Reject sibling sessions revoked by a password or 2FA change on the account.
+  if (state.account?.root) {
+    const accountAggregate = await aggregateFn(state.account.root, {
+      domain: "account",
+      service: state.account.service,
+      network: state.account.network,
+      notFoundThrows: false,
+    });
+    const currentVersion = accountAggregate?.state?.credentialVersion ?? 0;
+    const sessionVersion = state.credentialVersion ?? 0;
+    if (
+      sessionVersion < currentVersion &&
+      context.session.root !== accountAggregate?.state?.credentialVersionSession
+    )
+      throw deps.badRequestError.message("This session is terminated.");
+  }
+
   // Sign only for the principal and account the session holds.
   if (!["principal", "account"].every((key) => same(context[key], state[key])))
     throw deps.forbiddenError.message("This context isn't the session's.");

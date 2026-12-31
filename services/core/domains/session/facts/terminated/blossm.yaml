@@ -15,6 +15,11 @@ testing:
     - domain: session
       procedure: event-store
       service: core
+    # The account store, read when the session holds an account to enforce
+    # sibling session revocation after password or 2FA changes.
+    - domain: account
+      procedure: event-store
+      service: core
 
   # Requests the build sends to the running fact, in order. `pre` first writes
   # the listed events to their stores. `root` goes in the path and `query` and
