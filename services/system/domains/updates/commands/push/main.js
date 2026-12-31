@@ -98,9 +98,10 @@ const ACCOUNT_CREDENTIAL_ACTIONS = new Set([
   "regenerate-recovery-codes",
 ]);
 
-export default async ({ operation, payload, context }) => {
+export default async ({ operation, payload, context, queryAggregatesFn }) => {
   // Stateless Pub/Sub event consumer: emit SSE close control frames on session
-  // termination/compromise, account credential rotation, or key revocation.
+  // termination/compromise, account credential rotation, key revocation, or
+  // node suspension.
   if (operation) {
     const { domain, service, action, root } = operation.source?.headers || {};
     if (
@@ -129,6 +130,22 @@ export default async ({ operation, payload, context }) => {
       root
     ) {
       await publishFrame({ k: "c", key: root });
+    } else if (
+      service === "system" &&
+      domain === "node" &&
+      action === "suspend" &&
+      root &&
+      queryAggregatesFn
+    ) {
+      const keys = await queryAggregatesFn({
+        domain: "key",
+        service: "system",
+        queryPairs: [{ key: "domain.root", value: root }],
+      });
+      for (const entry of keys || []) {
+        const keyRoot = entry?.headers?.root || entry?.root;
+        if (keyRoot) await publishFrame({ k: "c", key: keyRoot });
+      }
     }
     return;
   }

@@ -169,4 +169,16 @@ describe("Command handler unit tests", () => {
     expect(error.statusCode).to.equal(400);
     expect(logEventsFn).to.not.have.been.called;
   });
+  it("should re-verify DNS and emit verify for a suspended or grace-period failing node", async () => {
+    const { result, logEventsFn } = await run([["blossm-node=some-node-root"]], {
+      state: {
+        verified: "2026-12-01T00:00:00.000Z",
+        verificationFailingSince: "2026-12-02T00:00:00.000Z",
+        suspended: "2026-12-10T00:00:00.000Z",
+      },
+    });
+    expect(result.statusCode).to.equal(202);
+    expect(logEventsFn).to.have.been.calledOnce;
+    expect(logEventsFn.firstCall.args[0][0].action).to.equal("verify");
+  });
 });

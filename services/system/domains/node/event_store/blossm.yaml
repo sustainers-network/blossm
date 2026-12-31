@@ -13,12 +13,22 @@ actions:
   # after it.
   - complete
   - verify
+  # Recorded by periodic DNS re-verification when the TXT record is missing or
+  # failing, starting the 7-day grace period before suspension.
+  - record-verification-failure
+  # Written once DNS re-verification fails continuously past the 7-day grace
+  # period; blocks all node keys until DNS is restored and re-verified.
+  - suspend
 
 # The fields a state can hold and the type of each. The store refuses an event
 # whose payload gives one of them a value of the wrong type.
 schema:
   network: String
   verified: Date
+  # Timestamp when periodic DNS re-verification first observed a failure.
+  verificationFailingSince: Date
+  # Timestamp when the node was suspended after exceeding the DNS grace window.
+  suspended: Date
   # Set by `complete`, as are the four below.
   scene:
     root: String
@@ -81,6 +91,19 @@ testing:
           root: some-principal-root
           service: some-principal-service
           network: some.principal-network
+    # A DNS verification failure recorded, fourth in order.
+    - action: record-verification-failure
+      payload:
+        verificationFailingSince: 2026-12-01T00:00:00.000Z
+    # A suspension after exceeding the grace period, fifth in order.
+    - action: suspend
+      payload:
+        suspended: 2026-12-09T00:00:00.000Z
+    # A fresh verification, sixth in order: records verified and clears failure
+    # and suspension state.
+    - action: verify
+      payload:
+        verified: 2026-12-10T00:00:00.000Z
 
   # Unit cases for handlers.js. Each example calls the handler of its `action`
   # with `state` (empty when left out) and `payload`. The answer must equal
@@ -115,14 +138,43 @@ testing:
               network: some.scene-network
     - action: verify
       examples:
-        # A verification: the time is added and the network is kept.
+        # A verification: the time is added, failure/suspension state is cleared,
+        # and the network is kept.
         - state:
             network: some.network
+            verificationFailingSince: 2026-12-01T00:00:00.000Z
+            suspended: 2026-12-09T00:00:00.000Z
           payload:
             verified: 2020-01-01T00:00:00.000Z
           result:
             network: some.network
             verified: 2020-01-01T00:00:00.000Z
+    - action: record-verification-failure
+      examples:
+        # Records the first failure timestamp while keeping existing fields.
+        - state:
+            network: some.network
+            verified: 2020-01-01T00:00:00.000Z
+          payload:
+            verificationFailingSince: 2026-12-01T00:00:00.000Z
+          result:
+            network: some.network
+            verified: 2020-01-01T00:00:00.000Z
+            verificationFailingSince: 2026-12-01T00:00:00.000Z
+    - action: suspend
+      examples:
+        # Records suspension timestamp while keeping existing fields.
+        - state:
+            network: some.network
+            verified: 2020-01-01T00:00:00.000Z
+            verificationFailingSince: 2026-12-01T00:00:00.000Z
+          payload:
+            suspended: 2026-12-09T00:00:00.000Z
+          result:
+            network: some.network
+            verified: 2020-01-01T00:00:00.000Z
+            verificationFailingSince: 2026-12-01T00:00:00.000Z
+            suspended: 2026-12-09T00:00:00.000Z
 
 #don't change
 procedure: event-store

@@ -1,0 +1,64 @@
+name: reverify
+domain: node
+service: system
+
+# Internal scheduled command (not exposed on command_gateway). Invoked daily by
+# Cloud Scheduler to re-check `_blossm.<network>` TXT records for verified
+# nodes, enforce a 7-day grace window, and suspend nodes whose DNS proof lapses.
+payload: {}
+
+# What the build runs against this command before deploying it.
+testing:
+  # Payloads for the validation made from `payload` above.
+  validate:
+    # Each of these must pass validation.
+    ok:
+      # An empty payload.
+      - {}
+
+  # Each `payload`, with a made-up extra field added, goes through normalize.js
+  # and must come out as `normalized`.
+  normalize:
+    # An empty payload stays empty.
+    - payload: {}
+      normalized: {}
+
+  # Posts the build sends to the running command, in order and against the same
+  # stores. `pre` first writes the listed events to their stores.
+  steps:
+    # A verified node checked in local mode passes with zero failures.
+    - pre:
+        # Register a node.
+        - domain: node
+          service: system
+          root: some-reverify-node-root
+          action: register
+          payload:
+            network: some.reverify-network
+        # Complete the node registration.
+        - domain: node
+          service: system
+          root: some-reverify-node-root
+          action: complete
+          payload:
+            source: some-source-hash
+        # Mark the node verified.
+        - domain: node
+          service: system
+          root: some-reverify-node-root
+          action: verify
+          payload:
+            verified: "2026-12-01T00:00:00.000Z"
+      payload: {}
+      code: 200
+      response:
+        checked: 1
+        failing: 0
+        suspended: 0
+
+#don't change
+procedure: command
+
+# Runtime identity of this service only.
+runtimeServiceAccounts:
+  development: blossm-node-reverify@blossm-network-development.iam.gserviceaccount.com
