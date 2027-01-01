@@ -42,9 +42,9 @@ move to the new release's source.
 - [Toolbox release](#toolbox-release): the pinned CLI and how to install
   it.
 - [Database role](#database-role).
-- [Dead letters](#dead-letters): `yarn dead-letters`.
+- [Dead letters](#dead-letters): `npm run dead-letters`.
 - [Registering another network's node](#registering-another-networks-node):
-  `yarn register-node` and the whole core registration sequence.
+  `npm run register-node` and the whole core registration sequence.
 - [Signing keys](#signing-keys).
 - What each procedure needs from the environment:
   [NEXT_SERVICES.md](NEXT_SERVICES.md). Real-time updates:
@@ -110,7 +110,7 @@ procedure and every procedure its deployment calls. It changes nothing and
 reads no secret:
 
 ```bash
-"$(yarn --silent bin blossm)" project check -e development \
+"$(npm root)/.bin/blossm" project check -e development \
   --for services/core/domains/session/event_store \
   --account "<OPERATOR_ACCOUNT>"
 ```
@@ -123,7 +123,7 @@ nothing:
 ```bash
 IFS= read -rs PROJECT_PARENT
 IFS= read -rs BILLING_ACCOUNT
-"$(yarn --silent bin blossm)" project check -e development \
+"$(npm root)/.bin/blossm" project check -e development \
   --for services/core/domains/session/event_store \
   --account "<OPERATOR_ACCOUNT>" \
   --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
@@ -132,32 +132,30 @@ unset PROJECT_PARENT BILLING_ACCOUNT
 
 `blossm project setup` takes the same flags with `--project`, and plans
 unless given `--apply --adopt <project>`: see
-[Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/d05525247d90a792c4222d1a8f7dbbe196aa4260/README.md#setting-up-a-projects-apis-registry-identities-and-buckets).
+[Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/6a8e9e3ae9c7a5c911e3fe50f28ec77ce43d2be2/README.md#setting-up-a-projects-apis-registry-identities-and-buckets).
 It has not been run against this project. The checks that have been run
 here, and what each ended with, are under
 [Project checks run here](#project-checks-run-here).
 
 ## Toolbox release
 
-`package.json` pins `@blossm/cli` to exactly `0.0.2016`, released from
-Toolbox source `d05525247d90a792c4222d1a8f7dbbe196aa4260`. Each earlier
+`package.json` pins `@blossm/cli` to exactly `0.0.2018`, released from
+Toolbox source `6a8e9e3ae9c7a5c911e3fe50f28ec77ce43d2be2`. Each earlier
 pin, and what changed for this repository with it, is under
 [Release history](#release-history).
 
-Install from the npm registry with Node 24.22.1, which the released CLI packages
-require and `package.json` `engines.node` enforces, and Yarn Classic 1.22.22:
+Install from the npm registry with Node 26.15.1, which the released CLI packages
+require and `package.json` `engines.node` enforces, and bundled npm 11.21.3:
 
 ```bash
-node --version    # expect v24.22.1
-yarn --version    # expect 1.22.22
-COREPACK_ENABLE_AUTO_PIN=0 yarn install --frozen-lockfile
-yarn list --pattern @blossm/cli    # expect the version package.json pins
+node --version    # expect v26.15.1
+npm --version     # expect 11.21.3
+npm ci
+npm ls @blossm/cli --depth=0    # expect the version package.json pins
 ```
 
-Start from a checkout with no `node_modules`. The tracked `yarn.lock` is the
-install authority, and `--frozen-lockfile` fails instead of rewriting it.
-`COREPACK_ENABLE_AUTO_PIN=0` stops a Corepack-provided Yarn from adding a
-`packageManager` field to `package.json`. It has no effect otherwise.
+Start from a checkout with no `node_modules`. The tracked `package-lock.json` is the
+install authority, and `npm ci` fails instead of rewriting it.
 
 Linking a local CLI checkout is not a substitute. The generated service declares
 `@blossm/postgres-event-store` as a registry dependency, and both the Cloud Build
@@ -170,16 +168,16 @@ at the versions that release resolved, from a frozen lock. A `blossm.yaml`
 lists only the packages it adds to those, each at an exact version, and
 leaves out every package the release already names, in either section: the
 build refuses one. The procedure then keeps, beside its `blossm.yaml`, the
-`yarn.lock` that `blossm lock` writes. A procedure that adds no package has
-no `yarn.lock` and installs from the release's. The rule is the Toolbox's,
-under [Setup CLI](https://github.com/blossm-network/toolbox/blob/d05525247d90a792c4222d1a8f7dbbe196aa4260/README.md#setup-cli).
+`package-lock.json` that `blossm lock` writes. A procedure that adds no package has
+no `package-lock.json` and installs from the release's. The rule is the Toolbox's,
+under [Setup CLI](https://github.com/blossm-network/toolbox/blob/6a8e9e3ae9c7a5c911e3fe50f28ec77ce43d2be2/README.md#setup-cli).
 
 After changing a procedure's packages, and after every move of the pin,
 remake its lock from the procedure's folder and commit it:
 
 ```bash
-"$(yarn --silent bin blossm)" lock
-"$(yarn --silent bin blossm)" lock --check    # writes nothing; fails when not current
+"$(npm root)/.bin/blossm" lock
+"$(npm root)/.bin/blossm" lock --check    # writes nothing; fails when not current
 ```
 
 `lock` reads the registry and nothing in the cloud. A deployment refuses a
@@ -188,15 +186,15 @@ the release's lock, and names the command, before it submits anything.
 
 An image installs the runtime packages of the release's base for the
 procedure's kind and the `dependencies` of its `blossm.yaml`, and what
-those ask for in turn, from the procedure's `yarn.lock` or else the
+those ask for in turn, from the procedure's `package-lock.json` or else the
 release's. Development packages are not in it. An import passes
-`yarn check-wiring` when that lock reaches its package from those runtime
+`npm run check-wiring` when that lock reaches its package from those runtime
 packages, so a release that stops asking for one is reported there.
 
 Some commands import packages that the release names only as development
 packages of a command, such as `@blossm/gcp-kms`, and so cannot declare
 them. Their image still holds them, because the release's runtime packages
-ask for them in turn and Yarn installs them at the top of `node_modules`. The
+ask for them in turn and npm installs them at the top of `node_modules`. The
 version such a command imports is the one the release's lock puts at the
 top, not one this repository chose.
 
@@ -260,17 +258,17 @@ looks: **after every deploy, and once a day**, until an alert does it.
 
 ```bash
 # Is anything there? Exits 0 when nothing was given, 1 when something was.
-yarn -s dead-letters check
+npm run -s dead-letters check
 
 # What is there: one line per notice, with its event's hash, its topic and
 # the subscription it came from.
-yarn -s dead-letters list
+npm run -s dead-letters list
 
 # A command's: send one event's notice again, and take its dead letter off.
-yarn -s dead-letters redrive <an event's hash>
+npm run -s dead-letters redrive <an event's hash>
 
 # A projection's: after replaying it, take its dead letters off.
-yarn -s dead-letters replayed <the projection's subscription, as list prints it>
+npm run -s dead-letters replayed <the projection's subscription, as list prints it>
 ```
 
 `tools/dead_letters.mjs` is for the owner to run and nobody else, an agent
@@ -310,10 +308,10 @@ nothing (`views/RISKS.md`). The owner does this, in this order:
 1. Mend what failed, and deploy the projection if its code changed. Let
    the new revision take everything before going on.
 2. Replay it, as the owner and from the projection's directory:
-   `cd views/stores/<name>/projection && "$(yarn --silent bin blossm)" replay -e development`.
+   `cd views/stores/<name>/projection && "$(npm root)/.bin/blossm" replay -e development`.
    The tool never starts a replay.
 3. Wait for the replay to be worked off, then run
-   `yarn -s dead-letters replayed <the subscription>`.
+   `npm run -s dead-letters replayed <the subscription>`.
 4. Look at the view, through its gateway, for the rows the dead letters
    were about. The tool cannot: see below.
 
@@ -441,7 +439,7 @@ lets a network in only when one of its admins adds it, with
 is each group's own decision, not part of attaching.
 
 Blocks between `owner-excerpt` markers are quoted word for word by the
-workspace guide. Change them here first; `yarn check-docs` keeps the
+workspace guide. Change them here first; `npm run check-docs` keeps the
 markers paired.
 
 ### Before the run
@@ -475,7 +473,7 @@ markers paired.
 Run from the root of this repository:
 
 ```bash
-yarn -s register-node \
+npm run -s register-node -- \
   --core-network <CORE_NETWORK> \
   --node-network <the satellite's domain, lower case> \
   --email <an address you can read> \
@@ -496,7 +494,7 @@ yarn -s register-node \
 Only the connection proof, for a key whose secret an earlier run kept:
 
 ```bash
-yarn -s register-node \
+npm run -s register-node -- \
   --core-network <CORE_NETWORK> \
   --node-network <the satellite's domain> \
   --out <the file that run wrote> \
@@ -594,7 +592,7 @@ workspace, from its root:
      gcloud auth application-default login --account=<the satellite operator's account>
      test -s "$SECRET_FILE"
      if env -u GOOGLE_APPLICATION_CREDENTIALS \
-       "$(yarn --silent bin blossm)" secret create <the secretName> -f "$SECRET_FILE" -e <env>; then
+       "$(npm root)/.bin/blossm" secret create <the secretName> -f "$SECRET_FILE" -e <env>; then
        rm -f "$SECRET_FILE"
      else
        echo "Not stored, or not known to be: the secret is kept in $SECRET_FILE. Store it from that file again." >&2
@@ -774,7 +772,7 @@ without a newline. The file is removed once the secret is stored:
   printf '%s' "$SECRET" > "$SECRET_FILE"
   grep -Eqx '[0-9a-f]{64}' "$SECRET_FILE"
   if env -u GOOGLE_APPLICATION_CREDENTIALS \
-    "$(yarn --silent bin blossm)" secret create caller-hmac-key -f "$SECRET_FILE" -e development; then
+    "$(npm root)/.bin/blossm" secret create caller-hmac-key -f "$SECRET_FILE" -e development; then
     rm -f "$SECRET_FILE"
   else
     echo "Not stored, or not known to be: the value is kept in $SECRET_FILE. Store it from that file again." >&2
@@ -796,7 +794,7 @@ The block runs in a subshell that stops at the first step that fails, in
   stored: run the block again.
 - An upload that fails, or whose outcome is not known, keeps the file and
   prints its path. Store the same value again from it with the same
-  `env -u GOOGLE_APPLICATION_CREDENTIALS "$(yarn --silent bin blossm)" secret create`
+  `env -u GOOGLE_APPLICATION_CREDENTIALS "$(npm root)/.bin/blossm" secret create`
   line, `-f` the kept file, then remove the file. The key is made only
   once, and the upload replaces what is there.
 
@@ -1026,13 +1024,23 @@ verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.2016` on
+`package.json` pins `@blossm/cli` to an exact version: `0.0.2018` on
+2027-01-01, after `0.0.2017` on 2026-12-31, after `0.0.2016` on
 2026-12-23, after `0.0.2015` on 2026-12-21, `0.0.2014`, `0.0.2013` and `0.0.2012` on 2026-12-17, `0.0.2011` on 2026-12-16, `0.0.2010`, `0.0.2009`, `0.0.2008`, `0.0.2007` and
 `0.0.2006` on 2026-12-15 and `0.0.2000`, `0.0.2002`, `0.0.2003`, `0.0.2004` and
 `0.0.2005` on 2026-12-14. `0.0.2010` adds a second optional switch, a
 fixed outbound address, off here, see [The cache](#the-cache). It was
 released with new versions of the CLI's own packages only, none that
 services run with.
+
+`0.0.2018` was released from Toolbox PRs 286 and 287 (`6a8e9e3ae9c7a5c911e3fe50f28ec77ce43d2be2`),
+migrating all 183 packages, generated builds, Dockerfiles, and release locks from
+Node `24.22.1` and Yarn Classic `1.22.22` to Node `26.15.1` LTS and bundled
+`npm 11.21.3` (`package-lock.json` lockfileVersion 3), and pruning cold Arborist
+`extraneous` entries from generated release locks. This repository's root
+lockfile, CI, tools, exact `@blossm/*` pins in `blossm.yaml` files, and all 30
+procedure lockfiles were migrated to `package-lock.json` and verified offline.
+No gcloud command ran, and nothing was deployed for the pin.
 
 `0.0.2016` was released from Toolbox PRs 283 and 284 (`d05525247d90a792c4222d1a8f7dbbe196aa4260`)
 with 96 updated packages covering Part 1 hardening (HTTP security headers,
@@ -1557,22 +1565,22 @@ done
 
 ##### 5. Dry run
 
-Requires steps 1, 3 and 4, and the Node 24.22.1 frozen Yarn install from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2015` is the
+Requires steps 1, 3 and 4, and the Node 26.15.1 frozen npm install (`npm ci`) from
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2018` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
 The CLI calls `gcloud builds submit` with the project but no account, so the
 active gcloud account is used. Setting it for the one command keeps the account
 explicit without changing the gcloud configuration.
-`"$(yarn --silent bin blossm)"` runs the CLI installed in this repository,
+`"$(npm root)/.bin/blossm"` runs the CLI installed in this repository,
 found from the procedure directory too, in that directory, and fails
 rather than run any other one.
 
 ```bash
 cd services/core/domains/session/event_store
 
-CLOUDSDK_CORE_ACCOUNT="$OPERATOR" "$(yarn --silent bin blossm)" deploy --dry-run -e development
+CLOUDSDK_CORE_ACCOUNT="$OPERATOR" "$(npm root)/.bin/blossm" deploy --dry-run -e development
 ```
 
 A dry run is not local. It submits a real Cloud Build that installs
@@ -1709,7 +1717,7 @@ from step 2, the keys from step 6 and the bindings from steps 7 and 8.
 ```bash
 cd services/core/domains/session/event_store
 
-CLOUDSDK_CORE_ACCOUNT="$OPERATOR" "$(yarn --silent bin blossm)" deploy -e development
+CLOUDSDK_CORE_ACCOUNT="$OPERATOR" "$(npm root)/.bin/blossm" deploy -e development
 ```
 
 ##### 10. After the first deployment

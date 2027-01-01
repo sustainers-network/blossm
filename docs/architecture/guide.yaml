@@ -1,5 +1,5 @@
 # The words of the architecture site's first page. Everything else on the site
-# is read from the source. `yarn check-architecture` fails when a procedure
+# is read from the source. `npm run check-architecture` fails when a procedure
 # kind or a domain that is in scope is missing from here, is here twice, or
 # when this file names one that does not exist. It cannot tell whether a
 # sentence is true: change it in the same pull request as the behaviour.
@@ -106,7 +106,7 @@ groups:
 # What breaks a rule above: each a line shown on the page of the thing named
 # by `on`, which is a domain, a procedure, or a gateway's route written as
 # `<gateway>#<route>`. A line with a `rule` is checked against the model, and
-# `yarn check-architecture` fails when a thing breaks that rule with no line
+# `npm run check-architecture` fails when a thing breaks that rule with no line
 # here or has a line and keeps the rule:
 #   event-store    a domain with no event store
 #   token          a route whose protection is not `strict` or that takes

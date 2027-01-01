@@ -85,7 +85,7 @@ and pushes its notice to the running command; that mail goes to Ethereal.
 
 Run them with:
 ```bash
-yarn test-units
+npm run test-units
 ```
 
 ## Security Notes

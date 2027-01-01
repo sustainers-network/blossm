@@ -14,7 +14,7 @@ marks what none of them proves.
 - **`unknown`** means the code read for this page does not settle it.
 - **What a row leaves open on purpose** is in the service's `RISKS.md`, named
   in the row's `Risks` part. This page does not repeat it.
-- **`yarn check-behaviour`** fails when a procedure or route has no row or has
+- **`npm run check-behaviour`** fails when a procedure or route has no row or has
   two, when a row is not called what its procedure is, when a route is on the
   row of another procedure, when a route passed to another network has
   neither a row nor a listing in the check, when a row lacks a part, when a
@@ -30,12 +30,12 @@ name the procedure has. The check works the id out from the procedure.
 ## Rules every row shares
 
 Read from the Toolbox packages as they are at Toolbox source
-`d05525247d90a792c4222d1a8f7dbbe196aa4260`, the release `@blossm/cli`
-0.0.2016 came from. None of this is tested in this repository except where an
+`6a8e9e3ae9c7a5c911e3fe50f28ec77ce43d2be2`, the release `@blossm/cli`
+0.0.2018 came from. None of this is tested in this repository except where an
 end-to-end scenario is named. The CLI pinned here fixes which versions of
 those packages a service is built with: a generated build installs, from a
 frozen lock, the versions that release resolved for its kind, and a
-procedure's own packages from its `yarn.lock`. A rule holds for
+procedure's own packages from its `package-lock.json`. A rule holds for
 a service only once it has been built again and deployed with the packages of
 that source. What is deployed, and with which versions, is not recorded here.
 
@@ -2847,7 +2847,7 @@ the caller sees for such an error is unknown.
 - Failure: a failed play is not acknowledged and Pub/Sub delivers it again
   after 10 to 600 seconds. After about 20 failed attempts the notice is moved
   to `event-dead-letters`, and is closed there by a replay and
-  `yarn dead-letters replayed`. A queued write or replay task that fails is
+  `npm run dead-letters replayed`. A queued write or replay task that fails is
   tried 200 times over about 8 days and then deleted, with one
   `cloud_task_terminal_failure` line in the service's log and nothing that
   brings it back.

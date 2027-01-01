@@ -3,7 +3,7 @@
 The Blossm core-layer services: sessions, accounts, principals, roles, scenes and
 the domains built on them. They are built with the Toolbox library, which supplies
 the procedure runtime and the `blossm` CLI. See the
-[Toolbox documentation](https://github.com/blossm-network/toolbox/blob/d05525247d90a792c4222d1a8f7dbbe196aa4260/README.md), at the source of the pinned CLI, for how
+[Toolbox documentation](https://github.com/blossm-network/toolbox/blob/6a8e9e3ae9c7a5c911e3fe50f28ec77ce43d2be2/README.md), at the source of the pinned CLI, for how
 procedures are written, tested and connected to a core layer.
 
 They are working towards providing projects built on top access to progressive
@@ -22,7 +22,7 @@ the `public-key` fact with its gateway, and two views on PostgreSQL,
 `config.yaml` holds one environment, `development` (project
 `blossm-network-development`, region `us-east1`, network `blossm.network`,
 served at `development.blossm.network`): there is no staging or production
-profile. `yarn deploy-all --plan` lists every procedure as ready for it.
+profile. `npm run deploy-all -- --plan` lists every procedure as ready for it.
 
 What is running is not recorded here. As the operator reported on 2026-12-07,
 all of the above is deployed in `development`, the SMS command
@@ -41,17 +41,17 @@ only names: no deployment has created them or granted them anything.
   the tests that bear on it and marks what none of them proves. What each
   service knowingly leaves open is in its `RISKS.md`:
   [core](services/core/RISKS.md), [system](services/system/RISKS.md),
-  [views](views/RISKS.md). `yarn check-behaviour` fails a pull request that
+  [views](views/RISKS.md). `npm run check-behaviour` fails a pull request that
   adds a procedure or route without a row, or a risks section that no row
   names. It does not check that a row or a risk is true.
 - **Comments in `blossm.yaml`.** Each covered `blossm.yaml` says, in a comment
   above it, what each setup block does and what each test case tests.
-  `yarn check-comments` fails a pull request that adds one with no comment on
+  `npm run check-comments` fails a pull request that adds one with no comment on
   the line above. It does not check that a comment is true.
-- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.2016`.
-  Install with Node 24.22.1, Yarn Classic 1.22.22 and
-  `yarn install --frozen-lockfile`. A procedure that adds packages of its
-  own keeps the `yarn.lock` that `blossm lock` writes: see
+- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.2018`.
+  Install with Node 26.15.1, bundled npm 11.21.3 and
+  `npm ci`. A procedure that adds packages of its
+  own keeps the `package-lock.json` that `blossm lock` writes: see
   [Procedure locks](docs/DEVELOPMENT_SETUP.md#procedure-locks).
 - **Setup.** How a Blossm project is set up, checked and made ready is the
   Toolbox's, linked from
@@ -68,25 +68,25 @@ only names: no deployment has created them or granted them anything.
   gateways: see [tools/e2e/README.md](tools/e2e/README.md). Run them after
   every deploy.
 - **Dead letters** are the notices no command or projection could finish. The owner runs
-  `yarn -s dead-letters check` after every deploy and once a day, sends a
-  command's again with `yarn -s dead-letters redrive <an event's hash>`, and
+  `npm run -s dead-letters check` after every deploy and once a day, sends a
+  command's again with `npm run -s dead-letters redrive <an event's hash>`, and
   closes a projection's by replaying it: see
   [Dead letters](docs/DEVELOPMENT_SETUP.md#dead-letters).
 - **Another network's node** is registered by the owner with
-  `yarn -s register-node`, which keeps the node key's secret in a file
+  `npm run -s register-node -- ...`, which keeps the node key's secret in a file
   outside every repository: see
   [Registering another network's node](docs/DEVELOPMENT_SETUP.md#registering-another-networks-node),
   the one home of the core registration sequence.
-- **Docs.** `yarn check-docs` fails a pull request with a relative link or
+- **Docs.** `npm run check-docs` fails a pull request with a relative link or
   heading anchor that is not there, an unpaired `owner-excerpt` marker, or
-  a CLI version above that is not the one `package.json` and `yarn.lock`
+  a CLI version above that is not the one `package.json` and `package-lock.json`
   pin. It does not follow links to other sites.
 
 ## Deploying
 
-`yarn deploy-all --plan` prints every procedure in the order it has to be
+`npm run deploy-all -- --plan` prints every procedure in the order it has to be
 deployed, and reads only this repository. Deploy only what a change touches:
-`yarn deploy-all --only <directory>`, once per procedure. Each deployed
+`npm run deploy-all -- --only <directory>`, once per procedure. Each deployed
 service is checked before the next starts: a new ready revision, running as
 the procedure's own identity, with no error in its log, and for a gateway an
 answer on `/_check-in`. Never use `blossm deploy -e all`.

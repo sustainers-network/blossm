@@ -12,7 +12,7 @@
 //     A block is the lines between the two, and is what another
 //     repository's guide quotes word for word;
 //   - a CLI pin that disagrees: package.json's exact `@blossm/cli`, the
-//     version yarn.lock holds for it, and every "pins `@blossm/cli` to
+//     version package-lock.json holds for it, and every "pins `@blossm/cli` to
 //     exactly `<version>`" in the docs must be one version, and each file
 //     in PIN_STATED must say it;
 //   - a concrete IAM identity, a `user:`, `group:` or `serviceAccount:`
@@ -111,7 +111,7 @@ const IDENTITY = /\b(?:user|group|serviceAccount):[\w.%+-]+@|[\w.%+-]+@[^\s"'`<>
 export const PIN_STATED = ["README.md", "docs/DEVELOPMENT_SETUP.md"];
 const STATED = /pins `@blossm\/cli` to exactly\s+`([^`]+)`/g;
 
-// Findings for the CLI pin, from the text of package.json, yarn.lock and
+// Findings for the CLI pin, from the text of package.json, package-lock.json and
 // each Markdown file by its path.
 export const pinFindings = ({ manifest, lock, docs, stated = PIN_STATED }) => {
   const found = [];
@@ -124,9 +124,12 @@ export const pinFindings = ({ manifest, lock, docs, stated = PIN_STATED }) => {
     fail("pin-manifest", "package.json", "package.json does not pin @blossm/cli to one exact version");
     return found;
   }
-  const entry = (lock ?? "").match(new RegExp(`^"?@blossm/cli@${pinned.replace(/\./g, "\\.")}"?:\\n\\s+version "([^"]+)"`, "m"));
-  if (entry?.[1] !== pinned)
-    fail("pin-lock", "yarn.lock", `yarn.lock holds ${entry?.[1] ?? "nothing"} for @blossm/cli@${pinned}, which package.json pins`);
+  let lockedVersion;
+  try {
+    lockedVersion = JSON.parse(lock)?.packages?.["node_modules/@blossm/cli"]?.version;
+  } catch {}
+  if (lockedVersion !== pinned)
+    fail("pin-lock", "package-lock.json", `package-lock.json holds ${lockedVersion ?? "nothing"} for @blossm/cli@${pinned}, which package.json pins`);
   for (const file of stated)
     if (!docs[file]?.match(STATED))
       fail("pin-unstated", file, `${file} does not say "pins \`@blossm/cli\` to exactly \`${pinned}\`"`);
@@ -215,7 +218,7 @@ export const check = (root) => {
   const read = (file) => (fs.existsSync(path.join(root, file)) ? fs.readFileSync(path.join(root, file), "utf8") : undefined);
   for (const finding of pinFindings({
     manifest: read("package.json"),
-    lock: read("yarn.lock"),
+    lock: read("package-lock.json"),
     docs: Object.fromEntries(files.map((file) => [file, read(file)])),
   }))
     findings.push(finding);

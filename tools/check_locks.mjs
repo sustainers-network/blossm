@@ -1,4 +1,4 @@
-// Offline gate verifying that every procedure's yarn.lock matches the pinned
+// Offline gate verifying that every procedure's package-lock.json matches the pinned
 // CLI release locks and covers all direct dependencies declared in blossm.yaml
 // and the release's base manifest. Zero network calls.
 // Usage: node tools/check_locks.mjs [--all]
@@ -16,8 +16,8 @@ import { report } from "./gate.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 export const KNOWN = {
-  "lock-missing-dep services/comms/domains/sms/commands/send @blossm/phone-number@*,@blossm/twilio-sms@*,chai@^5.2.0,mocha@^11.6.0,sinon@^21.0.0,sinon-chai@^4.0.0":
-    "Intentionally undeployed SMS command with wildcard dependencies and no yarn.lock; see README.md.",
+  "lock-missing-dep services/comms/domains/sms/commands/send @blossm/phone-number@*,@blossm/gcp-secret@*,@blossm/twilio-sms@*,@blossm/uuid@*,chai@^5.2.0,mocha@^11.6.0,sinon@^21.0.0,sinon-chai@^4.0.0":
+    "Intentionally undeployed SMS command with wildcard dependencies and no package-lock.json; see README.md.",
 };
 
 const CLI_DIR = {
@@ -71,18 +71,22 @@ export const check = (root) => {
       fs.readFileSync(path.join(baseDir, "base_config.json"), "utf8"),
     );
 
-    const manifest = {
-      dependencies: {
-        ...base.dependencies,
-        ...p.config.dependencies,
-      },
-      devDependencies: {
-        ...base.devDependencies,
-        ...p.config.devDependencies,
-      },
+    const dependencies = {
+      ...base.dependencies,
+      ...p.config.dependencies,
     };
+    const devDependencies = {
+      ...base.devDependencies,
+      ...p.config.devDependencies,
+    };
+    // Match @blossm/merge-cli-template's packageManifest: a runtime dependency
+    // is not also kept in devDependencies.
+    for (const key in dependencies) {
+      if (key in devDependencies) delete devDependencies[key];
+    }
+    const manifest = { dependencies, devDependencies };
 
-    const ownLock = path.join(root, p.dir, "yarn.lock");
+    const ownLock = path.join(root, p.dir, "package-lock.json");
     const hasOwn = fs.existsSync(ownLock);
     const activeLock = hasOwn ? ownLock : releaseLock;
 
@@ -93,8 +97,8 @@ export const check = (root) => {
         add(
           "lock-release-gap",
           p.dir,
-          "yarn.lock",
-          `yarn.lock ${gap}. Run blossm lock in ${p.dir}.`,
+          "package-lock.json",
+          `package-lock.json ${gap}. Run blossm lock in ${p.dir}.`,
         );
       }
     }
@@ -105,7 +109,7 @@ export const check = (root) => {
         "lock-missing-dep",
         p.dir,
         missing.join(","),
-        `${hasOwn ? "yarn.lock" : "release lock"} has no entry for ${missing.join(", ")}. Run blossm lock in ${p.dir}.`,
+        `${hasOwn ? "package-lock.json" : "release lock"} has no entry for ${missing.join(", ")}. Run blossm lock in ${p.dir}.`,
       );
     }
   }
@@ -113,7 +117,7 @@ export const check = (root) => {
   return {
     findings,
     notes: [
-      `${procedures.length} procedures checked (${checkedOwnLocks} procedure yarn.lock files verified against release ${release.cliVersion})`,
+      `${procedures.length} procedures checked (${checkedOwnLocks} procedure package-lock.json files verified against release ${release.cliVersion})`,
     ],
   };
 };

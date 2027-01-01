@@ -7,7 +7,7 @@ import path from "node:path";
 import { builtinModules } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "yaml";
-import lockEntries from "@blossm/merge-cli-template/src/yarn_lock.js";
+import lockEntries from "@blossm/merge-cli-template/src/package_lock.js";
 import { storeKind } from "@blossm/merge-cli-template/src/deployment_config.js";
 import { report } from "./gate.mjs";
 
@@ -475,8 +475,8 @@ export const check = (
 
   // e. every imported package is in the procedure's image. The image installs
   // the production dependencies of the release's base manifest and of
-  // blossm.yaml, and what they ask for in turn, from the procedure's yarn.lock
-  // or else the release's lock for its kind and store.
+  // blossm.yaml, and what they ask for in turn, from the procedure's
+  // package-lock.json or else the release's lock for its kind and store.
   const release = JSON.parse(
     fs.readFileSync(path.join(cliSrc, "build_release/release.json"), "utf8")
   );
@@ -496,39 +496,24 @@ export const check = (
       )
     );
     const selected = release.locks[p.config.procedure];
-    const own = path.join(root, p.dir, "yarn.lock");
-    const entries = new Map(
-      lockEntries(
-        fs.existsSync(own)
-          ? own
-          : path.join(
-              cliSrc,
-              "build_release",
-              typeof selected == "string" ? selected : selected[store]
-            )
-      ).flatMap((e) => e.selectors.map((s) => [s, e]))
-    );
-    // devDependencies do not count: the image installs production ones only.
-    // ponytail: a package reached in turn is counted as importable, as Yarn
-    // hoists it to the top unless two versions of it are installed.
-    const provided = new Set();
-    const visited = new Set();
-    const visit = (name, spec) => {
-      provided.add(name);
-      const entry = entries.get(`${name}@${spec}`);
-      if (!entry || visited.has(entry)) return;
-      visited.add(entry);
-      for (const [n, s] of Object.entries({
-        ...entry.dependencies,
-        ...entry.optionalDependencies,
-      }))
-        visit(n, s);
-    };
-    for (const [name, spec] of Object.entries({
-      ...base.dependencies,
-      ...p.config.dependencies,
-    }))
-      visit(name, spec);
+    const own = path.join(root, p.dir, "package-lock.json");
+    const lockfile = fs.existsSync(own)
+      ? own
+      : path.join(
+          cliSrc,
+          "build_release",
+          typeof selected == "string" ? selected : selected[store]
+        );
+    // devDependencies do not count: the image installs production ones only
+    // (`npm ci --omit=dev`). Every non-dev entry in package-lock.json is
+    // installed in node_modules alongside direct runtime dependencies.
+    const provided = new Set([
+      ...Object.keys(base.dependencies || {}),
+      ...Object.keys(p.config.dependencies || {}),
+      ...lockEntries(lockfile)
+        .filter((entry) => !entry.dev && !entry.devOptional)
+        .map((entry) => entry.name),
+    ]);
     for (const file of SOURCE_FILES) {
       const src = read(root, p.dir, file);
       for (const name of src ? importedPackages(src) : [])

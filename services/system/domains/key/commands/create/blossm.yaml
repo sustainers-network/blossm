@@ -31,10 +31,10 @@ payload:
         - NodeNetwork
 
 dependencies:
-  "@blossm/random-string-of-length": "0.0.8"
+  "@blossm/random-string-of-length": "0.0.9"
 
 devDependencies:
-  "@blossm/command-post": "0.0.320"
+  "@blossm/command-post": "0.0.321"
 
 # What the build runs against this command before deploying it.
 testing:

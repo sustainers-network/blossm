@@ -275,7 +275,7 @@ export const work = async ({ args, sources, project, run, print }) => {
       await giveBack(held);
       held = [];
       if (letters.length) {
-        print("There are dead letters. See them with: yarn -s dead-letters list");
+        print("There are dead letters. See them with: npm run -s dead-letters list");
         exit = 1;
       } else print("No dead letter was given.");
     } else if (command == "list") {
@@ -285,7 +285,7 @@ export const work = async ({ args, sources, project, run, print }) => {
         print(
           problem
             ? `not one to close: ${problem}${hash ? ` (${hash})` : ""}`
-            : `${hash}  ${topic}  from ${source}${kind == "projection" ? `  (a projection's: replay it, then: yarn -s dead-letters replayed ${source})` : ""}`
+            : `${hash}  ${topic}  from ${source}${kind == "projection" ? `  (a projection's: replay it, then: npm run -s dead-letters replayed ${source})` : ""}`
         );
       print(
         `${letters.length} dead letter${letters.length == 1 ? "" : "s"}${full ? `, and there may be more: ${limit} is the most one run pulls` : ""}.`
@@ -299,7 +299,7 @@ export const work = async ({ args, sources, project, run, print }) => {
       held = chosen;
       for (const { source } of views)
         print(
-          `Left the dead letter from ${source}, a projection's: replay it, then: yarn -s dead-letters replayed ${source}`
+          `Left the dead letter from ${source}, a projection's: replay it, then: npm run -s dead-letters replayed ${source}`
         );
       if (!chosen.length)
         refuse(

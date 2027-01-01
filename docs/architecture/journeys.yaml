@@ -28,7 +28,7 @@
 #              delivered event, the code it runs): the line to open. Two
 #              give a first and a last line.
 #
-# `yarn check-architecture` fails when a step is not exactly one step of its
+# `npm run check-architecture` fails when a step is not exactly one step of its
 # scenario, a hop's edge is not in the model, a hop starts where no earlier
 # hop of its step arrived, what it waits for disagrees with how its edge is
 # delivered, or its focus is not once in the code. `actions` may name an event

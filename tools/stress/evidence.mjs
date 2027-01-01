@@ -396,7 +396,7 @@ const main = async () => {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
   console.log(`Written to ${file}. Next:`);
-  console.log(`yarn -s stress --attach ${file} --report ${reportDir}`);
+  console.log(`npm run -s stress -- --attach ${file} --report ${reportDir}`);
 };
 
 if (process.argv[1] == fileURLToPath(import.meta.url))

@@ -48,7 +48,13 @@ test("anchors are GitHub's slugs", () => {
 
 test("the pin is checked whatever the docs say, and must agree everywhere", () => {
   const manifest = JSON.stringify({ dependencies: { "@blossm/cli": "1.0.0" } });
-  const lock = '"@blossm/cli@1.0.0":\n  version "1.0.0"\n';
+  const lock = JSON.stringify({
+    lockfileVersion: 3,
+    packages: {
+      "": { dependencies: { "@blossm/cli": "1.0.0" } },
+      "node_modules/@blossm/cli": { version: "1.0.0" },
+    },
+  });
   const said = "`package.json` pins `@blossm/cli` to exactly `1.0.0`.";
   const docs = { "README.md": said, "docs/DEVELOPMENT_SETUP.md": said };
   const keys = (given) => pinFindings({ manifest, lock, docs, ...given }).map((f) => f.key);
@@ -60,8 +66,16 @@ test("the pin is checked whatever the docs say, and must agree everywhere", () =
     "pin-unstated docs/DEVELOPMENT_SETUP.md",
   ]);
   // The lock alone disagrees, while every sentence matches the manifest.
-  assert.deepEqual(keys({ lock: '"@blossm/cli@1.0.0":\n  version "1.0.1"\n' }), ["pin-lock yarn.lock"]);
-  assert.deepEqual(keys({ lock: undefined }), ["pin-lock yarn.lock"]);
+  assert.deepEqual(
+    keys({
+      lock: JSON.stringify({
+        lockfileVersion: 3,
+        packages: { "node_modules/@blossm/cli": { version: "1.0.1" } },
+      }),
+    }),
+    ["pin-lock package-lock.json"],
+  );
+  assert.deepEqual(keys({ lock: undefined }), ["pin-lock package-lock.json"]);
   // Another file that states a pin is held to it too.
   assert.deepEqual(keys({ docs: { ...docs, "docs/x.md": "pins `@blossm/cli` to exactly `0.9.0`" } }), ["pin-stated 0.9.0 docs/x.md"]);
   // No exact pin in the manifest.
