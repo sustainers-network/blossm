@@ -363,7 +363,7 @@ it is closed.
 - **A stress canary's pass says nothing of tasks that ran out of tries.**
   The runner cannot see queues or dead letters, so its own gates end as
   incomplete, and the verdict is made by attaching what the owner's export
-  (`yarn stress-evidence`, `tools/stress/README.md`) read from Cloud
+  (`npm run stress-evidence`, `tools/stress/README.md`) read from Cloud
   Monitoring: the backlog of every subscription and queue after the drain,
   and what each subscription with a dead-letter policy forwarded to its
   dead letters. Cloud Tasks has no dead letters: a task that runs out of

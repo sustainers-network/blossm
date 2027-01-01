@@ -124,7 +124,7 @@ test("list prints each notice's hash, topic and subscription, gives every dead l
   assert.deepEqual(seen.lines, [
     `hash-key  create.key.system  from ${KEY}`,
     // A projection's says how it is closed.
-    `hash-view  register.scene.core  from ${VIEW}  (a projection's: replay it, then: yarn -s dead-letters replayed ${VIEW})`,
+    `hash-view  register.scene.core  from ${VIEW}  (a projection's: replay it, then: npm run -s dead-letters replayed ${VIEW})`,
     "2 dead letters.",
   ]);
   assert.deepEqual(ran(), [PULL, back("ack-key", "ack-view")]);
@@ -187,7 +187,7 @@ test("check pulls one dead letter, gives it back at once, and exits 1 when there
   const some = stage([key, scene]);
   assert.equal(await some.did("check"), 1);
   assert.deepEqual(some.ran(), [one, back("ack-key")]);
-  assert.deepEqual(some.seen.lines, ["There are dead letters. See them with: yarn -s dead-letters list"]);
+  assert.deepEqual(some.seen.lines, ["There are dead letters. See them with: npm run -s dead-letters list"]);
   // Whatever it is: one that is no notice is still a dead letter.
   const odd = stage([letterOf("ack-odd", "another", SECRET)]);
   assert.equal(await odd.did("check"), 1);
@@ -371,7 +371,7 @@ test("a projection's dead letter is never published again: redrive leaves it and
   );
   assert.deepEqual(only.ran(), [PULL, back("ack-view", "ack-key")]);
   assert.deepEqual(only.seen.lines, [
-    `Left the dead letter from ${VIEW}, a projection's: replay it, then: yarn -s dead-letters replayed ${VIEW}`,
+    `Left the dead letter from ${VIEW}, a projection's: replay it, then: npm run -s dead-letters replayed ${VIEW}`,
   ]);
 
   // A command's and a projection's of one event: the command's is sent
@@ -609,7 +609,7 @@ test("the command exits 0, 1 or 2, runs gcloud against the configured project, a
   const some = sandbox(`case "$3" in pull) echo '${pulled}';; esac`);
   const found = some.cli("check");
   assert.deepEqual([found.status, found.stderr], [1, ""]);
-  assert.equal(found.stdout, "There are dead letters. See them with: yarn -s dead-letters list\n");
+  assert.equal(found.stdout, "There are dead letters. See them with: npm run -s dead-letters list\n");
   assert.match(fs.readFileSync(some.ran, "utf8"), /\npubsub subscriptions modify-message-ack-deadline event-dead-letters --project=blossm-network-development --ack-deadline=0 --ack-ids=ack-key\n$/);
 
   // A gcloud that is refused, and none at all.

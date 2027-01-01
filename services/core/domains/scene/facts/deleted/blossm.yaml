@@ -7,7 +7,7 @@ contexts:
   - scene
 
 dependencies:
-  "@blossm/errors": "0.0.41"
+  "@blossm/errors": "0.0.42"
 
 # What the build runs against this fact before deploying it.
 testing:

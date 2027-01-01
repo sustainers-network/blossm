@@ -97,7 +97,7 @@ What the views setup leaves open, so nobody has to rediscover it.
   its subscription sends a failing notice again after 10 to 600 seconds and
   moves it to `event-dead-letters` after about 20 attempts, where nothing
   alerts anyone. It is closed by replaying the projection and then
-  `yarn dead-letters replayed` (`docs/DEVELOPMENT_SETUP.md`, "Dead
+  `npm run dead-letters replayed` (`docs/DEVELOPMENT_SETUP.md`, "Dead
   letters"). The row it was for stays as it was until that replay. A
   subscription made by an earlier CLI has no such policy until the deploy.
   Nothing here tests what Pub/Sub does with a play that fails every time:

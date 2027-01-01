@@ -8,17 +8,17 @@ development network.
 
 ```bash
 # What a run would send, with nothing sent:
-yarn -s stress --dry
+npm run -s stress -- --dry
 
 # A run. Both flags are needed: the network named, and where the report goes.
-yarn -s stress --confirm development.blossm.network --out <directory>
+npm run -s stress -- --confirm development.blossm.network --out <directory>
 
 # Afterwards, for the owner only: read the subscriptions and queues from
 # the cloud, which writes owner-evidence.json into the run's directory.
-yarn -s stress-evidence --report <directory>/<UTC date>-<run tag>
+npm run -s stress-evidence -- --report <directory>/<UTC date>-<run tag>
 
 # Then make the verdict with it. The export prints this line whole:
-yarn -s stress --attach <directory>/<UTC date>-<run tag>/owner-evidence.json --report <directory>/<UTC date>-<run tag>
+npm run -s stress -- --attach <directory>/<UTC date>-<run tag>/owner-evidence.json --report <directory>/<UTC date>-<run tag>
 ```
 
 - A run goes to `development.blossm.network` and nowhere else. There is no
@@ -93,7 +93,7 @@ the first request to the end of the two minutes.
 ### The export
 
 ```bash
-yarn -s stress-evidence --report <the run's directory>
+npm run -s stress-evidence -- --report <the run's directory>
 ```
 
 `evidence.mjs` is for the owner to run and nobody else, an agent included:

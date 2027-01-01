@@ -155,7 +155,7 @@ it is closed.
   answers a secret twice. The caller makes another key. Keeping a secret to
   hand out again would mean storing something as good as the credential,
   which this network does not do.
-- **`yarn register-node` can leave a key whose secret nobody holds.**
+- **`npm run register-node` can leave a key whose secret nobody holds.**
   `key.create` answers a secret once. If the answer is lost, or the owner's
   computer stops between this network storing the key and the secret
   reaching the disk, the key is there and its secret is gone. The tool
@@ -213,14 +213,14 @@ it is closed.
   `event-dead-letters`, where nothing alerts anyone. That key keeps a
   principal with no roles or no `complete`, and no secret was answered for
   it.
-- **A dead letter is found only when the owner looks.** `yarn dead-letters
+- **A dead letter is found only when the owner looks.** `npm run dead-letters --
   check`, run by the owner after every deploy and once a day
   (`docs/DEVELOPMENT_SETUP.md`, "Dead letters"), is all that finds one, for
   every command and projection of every service. A day missed is a day a notice sits
   unseen, and after 31 days it is dropped. The check is one pull, and
   Pub/Sub may give a pull nothing while something is there, so one check
   that finds nothing does not show the dead letters to be empty: the
-  backlog that `yarn stress-evidence` reads does. An alert on that backlog
+  backlog that `npm run stress-evidence` reads does. An alert on that backlog
   would close this.
 - **The dead-letter tool has not been run against the cloud.** How `gcloud`
   prints a pull, the attribute a dead letter names its subscription in and
@@ -231,7 +231,7 @@ it is closed.
   topic, and each has to be safe to run twice, as the build's event steps
   check for commands.
 - **A projection's dead letter is taken off without the view being read.**
-  `yarn dead-letters replayed` takes one off once it has read that the
+  `npm run dead-letters -- replayed` takes one off once it has read that the
   serving revision answered a replay after the dead letter was moved and
   that the projection's replay, play and view store queues are empty. It
   cannot read the view's rows: they are behind a gateway that answers a

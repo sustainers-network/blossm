@@ -6,7 +6,7 @@ these run the deployed services against each other, with the real keys,
 queues, database and mail. Run them after every deploy.
 
 ```bash
-yarn e2e --email you@example.com --node-network example.com
+npm run e2e -- --email you@example.com --node-network example.com
 ```
 
 - `--email` is the inbox that receives sign-in codes. Each actor signs in as
@@ -21,7 +21,7 @@ yarn e2e --email you@example.com --node-network example.com
   were left. Use it after a step waited for something from outside the run:
   a DNS record to publish, or a code when the run was not at a terminal.
   Without it every run starts with new people.
-- Name scenarios to run only those: `yarn e2e 1_visitor`.
+- Name scenarios to run only those: `npm run e2e -- 1_visitor`.
 
 ## Who plays
 
@@ -46,7 +46,7 @@ after a wait in the same scenario are not run. Give what is waited for and
 run again with `--resume` to go on with the same people. The run exits 1 if
 any step failed.
 
-Run it with `node tools/e2e/run.mjs` to leave out yarn's own lines.
+Run it with `node tools/e2e/run.mjs` to leave out npm's own lines.
 
 ## What is kept between runs
 

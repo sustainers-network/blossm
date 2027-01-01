@@ -1,6 +1,5 @@
 node_modules
 */**/node_modules
-package-lock.json
 .blossm-application-credentials.json
 .DS_Store
 build/
