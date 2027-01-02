@@ -181,7 +181,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           principal:
@@ -193,10 +193,9 @@ testing:
             service:
             network:
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
     # The same session asks again with the token it had before, which names no
     # principal, as a caller that never got its answer does: 202 with the same
@@ -216,7 +215,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           principal:
@@ -232,10 +231,9 @@ testing:
             service:
             network:
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
     # A session that has a principal registers a second subject: 202, with a
     # receipt naming the scene.
@@ -258,7 +256,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           scene:
@@ -286,7 +284,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           scene:
@@ -319,7 +317,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 409
     # A subject whose domain is `key`, one of the names a scene's subject can't
     # have: 400.
@@ -342,7 +340,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 400
     # A scene registered as a step of another command's work: 202 with the
     # receipt and the new principal, and no context or tokens.

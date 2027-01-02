@@ -126,7 +126,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       context:
         # Make sure the context principal is in the scene's group.
         principal:
@@ -136,11 +136,12 @@ testing:
         # Use the session that hasn't terminated.
         session:
           root: some-root
-      # Expect a new access token.
-      tokens:
-        - network:
-          type: access
-          value:
+      # Expect a new Bearer access token.
+      response:
+        context:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
     # 1. Should throw if the context principal is not in the scene's group.
     - pre:
@@ -161,7 +162,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       context:
         # Make sure the context principal is not in the scene's group.
         principal:
@@ -222,7 +223,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       context:
         # Make sure the context principal is in the scene's group.
         principal:
@@ -249,7 +250,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       context:
         # Make sure the context principal is in the scene's group.
         principal:

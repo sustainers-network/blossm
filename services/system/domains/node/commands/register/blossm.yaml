@@ -104,7 +104,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         context:
         receipt:
@@ -124,10 +124,9 @@ testing:
             root:
             service: core
             network:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
     # The same session asks again with the same value and the token it had
     # before, which names no principal, as a caller that never got its answer
@@ -144,7 +143,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         context:
         receipt:
@@ -164,10 +163,9 @@ testing:
             root:
             service: core
             network:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
     # The same value with another network: 409.
     - idempotency: node-register-1
@@ -182,7 +180,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 409
     # No idempotency value: 400.
     - payload:
@@ -196,7 +194,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 400
     # A session that has a principal registers a node: 202, with a receipt
     # naming the node, its group and its scene.
@@ -216,7 +214,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           node:

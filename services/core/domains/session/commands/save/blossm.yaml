@@ -404,7 +404,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           account:
@@ -412,10 +412,9 @@ testing:
             service: core
             network: local.network
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
 
     # The same username and password from a session that holds a role on a
@@ -474,7 +473,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           account:
@@ -484,10 +483,9 @@ testing:
         context:
           principal:
             root: some-username-principal-root
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
 
     # A wrong password for that username, from another session: 400, as the
@@ -504,7 +502,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 400
 
     # An email that was added to that username's account, from a session with
