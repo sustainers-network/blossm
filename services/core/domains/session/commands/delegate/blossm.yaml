@@ -76,6 +76,14 @@ testing:
         scopes:
           - session.core:read
 
+  # Procedures the build starts beside this command, each the real thing. The
+  # command's own event store is started too, listed or not.
+  dependencies:
+    # The account store, read to reject sessions revoked by a credential change.
+    - domain: account
+      procedure: event-store
+      service: core
+
   # Posts the build sends to the running command.
   steps:
     # A started session upgraded with a principal mints a delegated Bearer token: 200.

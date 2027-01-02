@@ -1,7 +1,7 @@
 import * as chai from "chai";
 import sinonChai from "sinon-chai";
 import { createHash } from "node:crypto";
-import { restore, replace, fake, useFakeTimers } from "sinon";
+import { restore, replace, fake, useFakeTimers, stub } from "sinon";
 
 import main from "../../main.js";
 import deps from "../../deps.js";
@@ -205,6 +205,102 @@ describe("Command handler unit tests", () => {
         },
       },
     ]);
+  });
+
+  const reusedState = {
+    network,
+    refreshHash: currentHash,
+    refreshExpires: new Date(now.getTime() + 100000).toISOString(),
+    refreshGeneration: 2,
+    previousRefreshHashes: [oldHash],
+  };
+  const compromiseEvent = (correctNumber) => [
+    {
+      root: sessionRoot,
+      action: "compromise",
+      correctNumber,
+      payload: {
+        compromised: now.toISOString(),
+        terminated: now.toISOString(),
+      },
+    },
+  ];
+  const refused = Object.assign(new Error("refused"), { statusCode: 412 });
+
+  it("retries the compromise write on 412 from the re-read number, without re-checking the rotated hashes", async () => {
+    const aggregateFn = stub();
+    aggregateFn.onCall(0).resolves({ lastEventNumber: 5, state: reusedState });
+    // A rotation took number 6 and pushed the presented hash out of the list.
+    aggregateFn.onCall(1).resolves({
+      lastEventNumber: 6,
+      state: { ...reusedState, previousRefreshHashes: [currentHash] },
+    });
+    const logEventsFn = stub();
+    logEventsFn.onCall(0).rejects(refused);
+    logEventsFn.onCall(1).resolves();
+
+    let error;
+    try {
+      await main({ token: oldToken, aggregateFn, logEventsFn, readFactFn: fake() });
+    } catch (e) {
+      error = e;
+    }
+
+    expect(error.statusCode).to.equal(401);
+    expect(error.message).to.equal("This session has been compromised.");
+    expect(logEventsFn).to.have.been.calledTwice;
+    expect(logEventsFn.firstCall).to.have.been.calledWith(compromiseEvent(6));
+    expect(logEventsFn.secondCall).to.have.been.calledWith(compromiseEvent(7));
+    expect(aggregateFn.secondCall).to.have.been.calledWith(sessionRoot, {
+      notFoundThrows: false,
+    });
+  });
+
+  it("stops without a second compromise write when the re-read after 412 shows the session already ended", async () => {
+    for (const ended of [
+      { lastEventNumber: 6, state: { ...reusedState, compromised: now.toISOString() } },
+      { lastEventNumber: 6, state: { ...reusedState, terminated: now.toISOString() } },
+      undefined,
+    ]) {
+      const aggregateFn = stub();
+      aggregateFn.onCall(0).resolves({ lastEventNumber: 5, state: reusedState });
+      aggregateFn.onCall(1).resolves(ended);
+      const logEventsFn = fake.rejects(refused);
+
+      let error;
+      try {
+        await main({ token: oldToken, aggregateFn, logEventsFn, readFactFn: fake() });
+      } catch (e) {
+        error = e;
+      }
+
+      expect(error.statusCode).to.equal(401);
+      expect(logEventsFn).to.have.been.calledOnce;
+    }
+  });
+
+  it("rethrows a compromise write error that is not 412, and 412 after three tries", async () => {
+    const aggregateFn = fake.resolves({ lastEventNumber: 5, state: reusedState });
+
+    const broken = Object.assign(new Error("broken"), { statusCode: 500 });
+    const brokenFn = fake.rejects(broken);
+    let error;
+    try {
+      await main({ token: oldToken, aggregateFn, logEventsFn: brokenFn });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).to.equal(broken);
+    expect(brokenFn).to.have.been.calledOnce;
+
+    const refusedFn = fake.rejects(refused);
+    try {
+      await main({ token: oldToken, aggregateFn, logEventsFn: refusedFn });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).to.equal(refused);
+    expect(refusedFn).to.have.been.calledThrice;
   });
 
   it("rejects missing, malformed, unknown, expired, terminated, or revoked-origin sessions", async () => {

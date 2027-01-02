@@ -342,8 +342,11 @@ the caller sees for such an error is unknown.
 - Events: `terminate` on the session root, numbered, in core.session.
 - Timing: written before the answer.
 - Idempotency: none. The payload holds the time, so a repeat is a new event.
-  It is refused all the same: 412 on the number, or 400 once terminated.
-- Concurrency: of two commands on one session at once, one is answered 412.
+  It is refused all the same, with 400 once terminated.
+- Concurrency: the command writes the event itself. When another command
+  takes the session's number first (412), the session is read again and the
+  write tried again, up to three times in all. A session the other command
+  terminated is answered 400. A third 412 is the caller's to see.
 - Failure: a store failure is thrown and the cookie is kept.
 - Tests: `services/core/domains/session/commands/terminate/test/unit/main.js`,
   `tools/e2e/scenarios/1_visitor.mjs`, `tools/e2e/scenarios/4_team.mjs`
@@ -476,7 +479,11 @@ the caller sees for such an error is unknown.
 - Idempotency: none; each call rotates the refresh secret. A concurrent second
   call with the same secret gets 412 or triggers reuse detection after rotation.
 - Concurrency: numbered against `lastEventNumber + 1`; two concurrent refreshes
-  with the same token cannot both succeed.
+  with the same token cannot both succeed. Once reuse is detected, a
+  `compromise` write refused with 412 is tried again from a re-read number, up
+  to three times in all, without checking the hashes again. It stops with no
+  second write when the re-read session is gone, compromised or terminated.
+  Every one of these ends in 401; a third 412 is thrown as it is.
 - Failure: signing failure throws before writing. Store failure throws and keeps
   the prior token active.
 - Tests: `services/core/domains/session/commands/refresh/test/unit/main.js`,
@@ -494,8 +501,11 @@ the caller sees for such an error is unknown.
   of scope strings), optional `allowedRoots` (array of root IDs), optional
   `maxCost` (non-negative number), optional `expiresIn` (seconds, default 300,
   max 900).
-- Preconditions: session is not terminated or compromised (400), context
-  principal and account match the session store (403), RFC 8693 `act` chain
+- Preconditions: session is not terminated or compromised (400), the
+  session's `credentialVersion` is not behind its account's unless this session
+  made the credential change (400), context principal and account match the
+  session store (403), the context holds no `key` or `connection` and any
+  `scene` in it is the session's stored scene (403), RFC 8693 `act` chain
   depth is under 4 (403), and any caller `scopes`, `allowedRoots`, `maxCost`
   and `exp` are strictly attenuated (403 on escalation).
 - Result: 200. Body: `accessToken` (short-lived ML-DSA-65 Bearer JWT carrying
@@ -503,7 +513,9 @@ the caller sees for such an error is unknown.
   `tokenType` (`Bearer`), `act`, `scopes`, and any effective `allowedRoots` and
   `maxCost`. No cookie is set.
 - Events: none. It writes nothing.
-- Timing: reads the session aggregate once before signing.
+- Timing: reads the session aggregate once before signing, and the account
+  aggregate once when the session holds an account. The expiry is fixed
+  before signing (`expiresAt`), so signing latency cannot extend it.
 - Idempotency: a repeat signs a fresh short-lived delegated token.
 - Concurrency: none of its own.
 - Failure: signing failure throws before answering.

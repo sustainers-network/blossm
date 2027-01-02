@@ -12,6 +12,10 @@ const ACCESS_TTL_SECONDS = ACCESS_TTL_MINUTES * SECONDS_IN_MINUTE;
 const REFRESH_TTL_MS = 90 * MILLISECONDS_IN_DAY;
 const MAX_PREVIOUS_HASHES = 20;
 
+// How many times the compromise write is tried when the session's number
+// keeps being taken. After that the refusal is the caller's to see.
+const tries = 3;
+
 const TOKEN_PATTERN = /^s_([A-Za-z0-9-]+)_([A-Za-z0-9_-]{32,})$/;
 
 const sha256 = (value) =>
@@ -58,17 +62,34 @@ export default async ({
     : [];
   if (previous.some((oldHash) => equalHash(oldHash, presentedHash))) {
     const nowIso = new Date().toISOString();
-    await logEventsFn([
-      {
-        root: sessionRoot,
-        action: "compromise",
-        correctNumber: lastEventNumber + 1,
-        payload: {
-          compromised: nowIso,
-          terminated: nowIso,
-        },
-      },
-    ]);
+    // Another writer can take the session's next number first. The reuse is
+    // already decided, so after a refused number only the number and the
+    // session's end are read again: a rotation in between can push the
+    // presented hash out of the stored list, and must not clear the theft.
+    let correctNumber = lastEventNumber + 1;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await logEventsFn([
+          {
+            root: sessionRoot,
+            action: "compromise",
+            correctNumber,
+            payload: {
+              compromised: nowIso,
+              terminated: nowIso,
+            },
+          },
+        ]);
+        break;
+      } catch (error) {
+        if (error.statusCode != 412 || attempt == tries) throw error;
+        const reread = await aggregateFn(sessionRoot, { notFoundThrows: false });
+        // Already ended by the other writer, so there is nothing to write.
+        if (!reread || reread.state.compromised || reread.state.terminated)
+          break;
+        correctNumber = reread.lastEventNumber + 1;
+      }
+    }
     throw deps.invalidCredentialsError.message("This session has been compromised.");
   }
 
