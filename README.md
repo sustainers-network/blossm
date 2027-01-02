@@ -3,7 +3,7 @@
 The Blossm core-layer services: sessions, accounts, principals, roles, scenes and
 the domains built on them. They are built with the Toolbox library, which supplies
 the procedure runtime and the `blossm` CLI. See the
-[Toolbox documentation](https://github.com/blossm-network/toolbox/blob/4ee3ab812be76596e4cb67b5bdd3aa6517bfab61/README.md), at the source of the pinned CLI, for how
+[Toolbox documentation](https://github.com/blossm-network/toolbox/blob/31497c960c5f20c7cb81c881069630882e659abc/README.md), at the source of the pinned CLI, for how
 procedures are written, tested and connected to a core layer.
 
 They are working towards providing projects built on top access to progressive
@@ -48,7 +48,7 @@ only names: no deployment has created them or granted them anything.
   above it, what each setup block does and what each test case tests.
   `npm run check-comments` fails a pull request that adds one with no comment on
   the line above. It does not check that a comment is true.
-- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.2019`.
+- **Toolbox CLI.** `package.json` pins `@blossm/cli` to exactly `0.0.2020`.
   Install with Node 26.15.1, bundled npm 11.21.3 and
   `npm ci`. A procedure that adds packages of its
   own keeps the `package-lock.json` that `blossm lock` writes: see

@@ -132,15 +132,15 @@ unset PROJECT_PARENT BILLING_ACCOUNT
 
 `blossm project setup` takes the same flags with `--project`, and plans
 unless given `--apply --adopt <project>`: see
-[Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/4ee3ab812be76596e4cb67b5bdd3aa6517bfab61/README.md#setting-up-a-projects-apis-registry-identities-and-buckets).
+[Setting up a project's APIs, registry, identities and buckets](https://github.com/blossm-network/toolbox/blob/31497c960c5f20c7cb81c881069630882e659abc/README.md#setting-up-a-projects-apis-registry-identities-and-buckets).
 It has not been run against this project. The checks that have been run
 here, and what each ended with, are under
 [Project checks run here](#project-checks-run-here).
 
 ## Toolbox release
 
-`package.json` pins `@blossm/cli` to exactly `0.0.2019`, released from
-Toolbox source `4ee3ab812be76596e4cb67b5bdd3aa6517bfab61`. Each earlier
+`package.json` pins `@blossm/cli` to exactly `0.0.2020`, released from
+Toolbox source `31497c960c5f20c7cb81c881069630882e659abc`. Each earlier
 pin, and what changed for this repository with it, is under
 [Release history](#release-history).
 
@@ -170,7 +170,7 @@ leaves out every package the release already names, in either section: the
 build refuses one. The procedure then keeps, beside its `blossm.yaml`, the
 `package-lock.json` that `blossm lock` writes. A procedure that adds no package has
 no `package-lock.json` and installs from the release's. The rule is the Toolbox's,
-under [Setup CLI](https://github.com/blossm-network/toolbox/blob/4ee3ab812be76596e4cb67b5bdd3aa6517bfab61/README.md#setup-cli).
+under [Setup CLI](https://github.com/blossm-network/toolbox/blob/31497c960c5f20c7cb81c881069630882e659abc/README.md#setup-cli).
 
 After changing a procedure's packages, and after every move of the pin,
 remake its lock from the procedure's folder and commit it:
@@ -1024,14 +1024,20 @@ verified in the registry against release source
 `bdb8a728dbf7735097817eaad9f20c3207ae1f8d`. It included `@blossm/cli`
 `0.0.1959` and `@blossm/postgres-event-store` `0.0.2`.
 
-`package.json` pins `@blossm/cli` to an exact version: `0.0.2019` on
-2027-01-01, after `0.0.2018` on 2027-01-01, after `0.0.2017` on 2026-12-31, after `0.0.2016` on
+`package.json` pins `@blossm/cli` to an exact version: `0.0.2020` on
+2027-01-01, after `0.0.2019` and `0.0.2018` on 2027-01-01, after `0.0.2017` on 2026-12-31, after `0.0.2016` on
 2026-12-23, after `0.0.2015` on 2026-12-21, `0.0.2014`, `0.0.2013` and `0.0.2012` on 2026-12-17, `0.0.2011` on 2026-12-16, `0.0.2010`, `0.0.2009`, `0.0.2008`, `0.0.2007` and
 `0.0.2006` on 2026-12-15 and `0.0.2000`, `0.0.2002`, `0.0.2003`, `0.0.2004` and
 `0.0.2005` on 2026-12-14. `0.0.2010` adds a second optional switch, a
 fixed outbound address, off here, see [The cache](#the-cache). It was
 released with new versions of the CLI's own packages only, none that
 services run with.
+
+`0.0.2020` was released from Toolbox PRs 289 and 290 (`31497c960c5f20c7cb81c881069630882e659abc`),
+updating `@blossm/postgres-event-store-storage` (`0.0.7`), `@blossm/postgres-event-store` (`0.0.18`),
+and `@blossm/postgres-view-store` (`0.0.10`) to upgrade pre-Part-2 PostgreSQL `snapshots`,
+`events`, and `view_marks` tables in place on startup without losing rows or watermarks.
+Procedure `package-lock.json` files were relocked and verified offline.
 
 `0.0.2019` was released from Toolbox PR 288 (`4ee3ab812be76596e4cb67b5bdd3aa6517bfab61`),
 fixing the generated event-store base integration suite to take its
@@ -1573,7 +1579,7 @@ done
 ##### 5. Dry run
 
 Requires steps 1, 3 and 4, and the Node 26.15.1 frozen npm install (`npm ci`) from
-[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2019` is the
+[Toolbox release](#toolbox-release) so that `@blossm/cli` `0.0.2020` is the
 installed CLI. It does not require the secret, the KMS keys or any binding from
 steps 6 to 8.
 
