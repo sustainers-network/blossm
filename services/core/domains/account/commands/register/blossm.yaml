@@ -123,7 +123,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           account:
@@ -135,10 +135,9 @@ testing:
             service:
             network:
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
     # The same session asks again with the token it had before, which names no
     # account, as a caller that never got its answer does: 202 with the same
@@ -155,7 +154,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           account:
@@ -167,10 +166,9 @@ testing:
             service:
             network:
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
     # The same session asks for another username with the token it had before:
     # 409. A session registers one username.
@@ -186,7 +184,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 409
     # Another session asks for the same username, written in capitals: 409.
     - pre:
@@ -210,7 +208,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 409
     # The command that signs in with a password asks, from that other session,
     # for the account's setup to be finished: 204 with no body. It is finished
@@ -229,7 +227,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 204
     # A username with a character that is not a letter, a digit, - or _: 409.
     - payload:
@@ -244,7 +242,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 409
     # A username nobody can register: 409, as for one that is taken.
     - payload:
@@ -259,7 +257,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 409
     # A password of 9 characters: 400.
     - payload:
@@ -274,7 +272,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 400
     # A session whose principal is already an account's: 409.
     - pre:
@@ -306,7 +304,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 409
     # A session that has a principal with no subject registers a username: 202,
     # and the account's principal is the session's.
@@ -341,7 +339,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           account:
@@ -353,10 +351,9 @@ testing:
             service: core
             network: local.network
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
     # A sixth registration from one caller within 15 minutes: 409, with
     # nothing claimed. The count's root is the one worked out from the name
@@ -420,7 +417,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 409
     # A saved `register-username` event whose request never finished the work:
     # 204 once the principal's role and subject, the session's upgrade and

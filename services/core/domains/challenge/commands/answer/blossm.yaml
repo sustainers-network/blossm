@@ -185,7 +185,7 @@ testing:
             claims:
               iss: some-iss
               aud: some-aud
-              exp: 9999-12-31T00:00:00.000Z
+              exp: 4102444800
         # The session that answers.
         - domain: session
           service: core
@@ -207,10 +207,9 @@ testing:
           network: some.network
       response:
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       revoke:
         - type: challenge
           network:
@@ -234,7 +233,7 @@ testing:
               iss: some-iss
               aud: some-aud
               sub: some-sub
-              exp: 9999-12-31T00:00:00.000Z
+              exp: 4102444800
         # The session that answers it.
         - domain: session
           service: core
@@ -256,10 +255,9 @@ testing:
           network: some.network
       response:
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       revoke:
         - type: challenge
           network:
@@ -316,10 +314,9 @@ testing:
           network: some.network
       response:
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       revoke:
         - type: challenge
           network:
@@ -432,7 +429,7 @@ testing:
         claims:
           iss: some-iss
           aud: some-aud
-          exp: 9999-12-31T00:00:00.000Z
+          exp: 4102444800
       context:
         challenge:
           root: some-pushed-root
@@ -527,7 +524,7 @@ testing:
         claims:
           iss: some-iss
           aud: some-aud
-          exp: 9999-12-31T00:00:00.000Z
+          exp: 4102444800
       context:
         challenge:
           root: some-moving-root
@@ -581,7 +578,7 @@ testing:
         claims:
           iss: some-iss
           aud: some-aud
-          exp: 9999-12-31T00:00:00.000Z
+          exp: 4102444800
       context:
         challenge:
           root: some-taken-root
@@ -631,7 +628,7 @@ testing:
         claims:
           iss: some-iss
           aud: some-aud
-          exp: 9999-12-31T00:00:00.000Z
+          exp: 4102444800
       context:
         challenge:
           root: some-ended-root
@@ -1065,7 +1062,7 @@ testing:
             claims:
               iss: some-iss
               aud: some-aud
-              exp: 9999-12-31T00:00:00.000Z
+              exp: 4102444800
         # The session that answers.
         - domain: session
           service: core
@@ -1143,10 +1140,9 @@ testing:
           network: some.network
       response:
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       revoke:
         - type: challenge
           network:
@@ -1292,7 +1288,7 @@ testing:
             claims:
               iss: some-iss
               aud: some-aud
-              exp: 9999-12-31T00:00:00.000Z
+              exp: 4102444800
         # The session that answers.
         - domain: session
           service: core
@@ -1330,10 +1326,9 @@ testing:
           network: some.network
       response:
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       revoke:
         - type: challenge
           network:
@@ -1355,10 +1350,9 @@ testing:
           network: some.network
       response:
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
 
 #don't change

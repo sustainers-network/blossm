@@ -21,7 +21,7 @@ testing:
     - claims:
         iss: some-iss
         sub: some-sub
-        exp: 9999-12-31T00:00:00.000
+        exp: 4102444800
         aud: some-aud
       context:
         some: context

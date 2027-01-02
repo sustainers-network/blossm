@@ -46,7 +46,7 @@ testing:
         session:
           root: some-root
       revoke:
-        - type: access
+        - type: refresh
           network:
       code: 202
     # The same session, with a terminate event before it: 400, it is already

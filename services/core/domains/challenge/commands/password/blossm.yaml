@@ -165,7 +165,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 400
     # A wrong password for a username that has an account: 400, as for a
     # username nobody has.
@@ -207,7 +207,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 400
     # The right password, with the username in capitals: 202, with a receipt
     # naming the account, a context and tokens. The answer comes after the
@@ -225,7 +225,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           account:
@@ -233,10 +233,9 @@ testing:
             service: core
             network: local.network
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
     # The same session sends the same again with the token it had before, as a
     # caller that never got its answer does: 202 with the same account, a
@@ -253,7 +252,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           account:
@@ -261,10 +260,9 @@ testing:
             service: core
             network: local.network
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
     # The same session sends another account's username and its right
     # password: 400, as for a wrong password. A session proves one account's.
@@ -306,7 +304,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 400
     # A session with a principal of its own signs in, and `session.save` has
     # passed the events that hand its role to the account's principal and the
@@ -422,7 +420,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       response:
         receipt:
           account:
@@ -430,10 +428,9 @@ testing:
             service: core
             network: local.network
         context:
-      tokens:
-        - network:
-          type: access
-          value:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
       code: 202
     # Another session's merge was worked out before its principal changed:
     # 409. The numbered event is refused, nothing is written, the session is
@@ -478,7 +475,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 409
     # A sixth try at one username from one caller within 15 minutes: 409,
     # with no password compared. The count's root is the one worked out from
@@ -542,7 +539,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 409
     # A session whose proof has been asked for again five times sends the
     # right password a sixth time: 409, with no password compared.
@@ -613,7 +610,7 @@ testing:
       claims:
         iss: some-iss
         aud: some-aud
-        exp: 9999-12-31T00:00:00.000Z
+        exp: 4102444800
       code: 409
     # A saved `authenticate` event whose request never finished the work: 204
     # once the session's upgrade and `complete` are stored. No token is signed:
