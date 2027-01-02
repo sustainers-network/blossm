@@ -172,8 +172,8 @@ testing:
       payload:
         account:
           root: some-account-root
-          service: some-account-service
-          network: some.account-network
+          service: core
+          network: local.network
       context:
         session:
           root: some-account-session-root
@@ -183,16 +183,16 @@ testing:
         context:
           account:
             root: some-account-root
-            service: some-account-service
-            network: some.account-network
+            service: core
+            network: local.network
       code: 202
     # The same session is asked to take another account: 409, and nothing is
     # written. A session that has an account keeps it.
     - payload:
         account:
           root: some-other-account-root
-          service: some-account-service
-          network: some.account-network
+          service: core
+          network: local.network
       context:
         session:
           root: some-account-session-root
@@ -203,8 +203,8 @@ testing:
     - payload:
         account:
           root: some-account-root
-          service: some-account-service
-          network: some.account-network
+          service: core
+          network: local.network
         principal:
           root: some-principal-root
           service: some-principal-service
