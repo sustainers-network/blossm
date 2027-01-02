@@ -50,15 +50,17 @@ payload:
     type: object
     optional: true
   principals:
-    type: array
-    of: object
+    type:
+      - root: string
+        service: string
+        network: string
     optional: true
   key:
     type: string
     optional: true
   keys:
-    type: array
-    of: string
+    type:
+      - string
     optional: true
   id: string
   trace:
