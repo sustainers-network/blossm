@@ -823,7 +823,8 @@ export default async ({
     // A view by its name, as `scenes`.
     view: (name) => viewOf[name],
     // A request to a command. Answers its status and body, or the error.
-    // `callerHmac` is the caller's name, as a gateway passes it on.
+    // `callerHmac` is the caller's name, as a gateway passes it on, and
+    // `token` the token the request came with, for a command that reads it.
     request: (
       id,
       {
@@ -834,6 +835,7 @@ export default async ({
         idempotency,
         options: sent,
         callerHmac,
+        token,
       } = {}
     ) =>
       commandOf[id]
@@ -844,6 +846,7 @@ export default async ({
           context,
           claims,
           options: sent,
+          ...(token !== undefined && { token }),
           ...(callerHmac && { tx: { callerHmac } }),
         })
         .catch((error) => ({ statusCode: error.statusCode, error })),
