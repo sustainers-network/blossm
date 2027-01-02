@@ -2,9 +2,6 @@ name: push
 domain: updates
 service: system
 
-# Stateless command and event consumer: no updates event store exists.
-store: false
-
 # Opt-in PostgreSQL viewStore connection for $0 Redis-free pg_notify fan-out.
 postgres: viewStore
 

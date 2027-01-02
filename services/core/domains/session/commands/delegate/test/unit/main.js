@@ -70,7 +70,7 @@ describe("Command handler unit tests", () => {
         issuer: `https://f.${network}`,
         subject: principal.root,
         audience: [network],
-        expiresIn: 300000,
+        expiresAt: nowSec + 300,
       },
       payload: {
         context,
@@ -120,6 +120,84 @@ describe("Command handler unit tests", () => {
     expect(result.response.expiresIn).to.equal(120);
     expect(result.response.allowedRoots).to.deep.equal(["r-1"]);
     expect(result.response.maxCost).to.equal(5);
+    expect(createJwtFake.firstCall.args[0].options.expiresAt).to.equal(
+      nowSec + 120,
+    );
+  });
+
+  it("rejects sibling sessions whose credentialVersion lags the account's, while allowing the acting session", async () => {
+    replace(deps, "signer", fake.resolves({ keyId: "access-2", signFn: fake() }));
+    replace(deps, "createJwt", fake.resolves("delegated-jwt"));
+
+    const aggregateFnFor = (credentialVersionSession) =>
+      fake(async (root, opts) =>
+        opts?.domain === "account"
+          ? { state: { credentialVersion: 1, credentialVersionSession } }
+          : { state: { principal, account, credentialVersion: 0 } },
+      );
+    const args = {
+      payload: { agent: "agent:planner", scopes: ["item.shop:read"] },
+      context,
+      claims: { exp: nowSec + 900 },
+    };
+
+    // Sibling session: another session changed the credential.
+    const siblingFn = aggregateFnFor("other-session-root");
+    let err;
+    try {
+      await main({ ...args, aggregateFn: siblingFn });
+    } catch (e) {
+      err = e;
+    }
+    expect(err.statusCode).to.equal(400);
+    expect(err.message).to.equal("This session is terminated.");
+    expect(deps.createJwt).to.not.have.been.called;
+    expect(siblingFn).to.have.been.calledWith(account.root, {
+      domain: "account",
+      service: account.service,
+      network: account.network,
+      notFoundThrows: false,
+    });
+
+    // Acting session: the one that changed the credential keeps working.
+    const result = await main({
+      ...args,
+      aggregateFn: aggregateFnFor(session.root),
+    });
+    expect(result.response.accessToken).to.equal("delegated-jwt");
+  });
+
+  it("rejects a context carrying a key, a connection, or a scene that is not the session's", async () => {
+    replace(deps, "signer", fake.resolves({ keyId: "access-2", signFn: fake() }));
+    replace(deps, "createJwt", fake.resolves("delegated-jwt"));
+
+    const scene = { root: "sc-1", service: "core", network };
+    const aggregateFn = fake.resolves({ state: { principal, account, scene } });
+    const args = {
+      payload: { agent: "agent:planner", scopes: ["item.shop:read"] },
+      claims: { exp: nowSec + 900 },
+      aggregateFn,
+    };
+
+    for (const extra of [
+      { key: { root: "k-1" } },
+      { connection: { root: "c-1" } },
+      { scene: { root: "sc-stale", service: "core", network } },
+    ]) {
+      let err;
+      try {
+        await main({ ...args, context: { ...context, ...extra } });
+      } catch (e) {
+        err = e;
+      }
+      expect(err.statusCode).to.equal(403);
+      expect(err.message).to.equal("This context isn't the session's.");
+    }
+    expect(deps.createJwt).to.not.have.been.called;
+
+    // The session's own scene is signed for.
+    const result = await main({ ...args, context: { ...context, scene } });
+    expect(result.response.accessToken).to.equal("delegated-jwt");
   });
 
   it("rejects scope escalation, root escalation, cost escalation, and depth > 4", async () => {
