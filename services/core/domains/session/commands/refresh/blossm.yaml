@@ -36,6 +36,11 @@ testing:
     - domain: account
       service: core
       procedure: event-store
+    # Read when the refreshed session is inside a scene so its group and subject
+    # context are reconstructed onto the new access token.
+    - domain: scene
+      service: core
+      procedure: event-store
 
   # Payloads for the validation made from `payload` above.
   validate:
