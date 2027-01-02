@@ -22,11 +22,10 @@ contexts:
 payload:
   agent: string
   scopes:
-    type: array
-    of: string
+    - string
   allowedRoots:
-    type: array
-    of: string
+    type:
+      - string
     optional: true
   maxCost:
     type: number
