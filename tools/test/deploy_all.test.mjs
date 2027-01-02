@@ -245,6 +245,11 @@ test("tells a clash between two builds from a failure of its own", () => {
       "ERROR: (gcloud.run.services.add-iam-policy-binding) ABORTED: There were concurrent policy changes. Please retry"
     )
   );
+  assert.ok(
+    conflicted(
+      "ERROR: (gcloud.pubsub.subscriptions.update) ABORTED: The request raced with another user request. Please try again."
+    )
+  );
   assert.ok(!conflicted("AssertionError: expected 500 to equal 202"));
 });
 

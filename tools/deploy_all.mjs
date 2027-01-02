@@ -137,9 +137,12 @@ export const run = async (procedures, deploy, jobs) => {
   return procedures.filter((p) => !done.has(p));
 };
 
-// Two builds that grant access on the same thing at the same moment: Google
-// refuses the second and asks for it to be tried again.
-export const conflicted = (output) => /concurrent policy changes/i.test(output);
+// Two builds that grant access or update a Pub/Sub subscription at the same
+// moment: Google refuses the second and asks for it to be tried again.
+export const conflicted = (output) =>
+  /concurrent policy changes|the request raced with another user request/i.test(
+    output
+  );
 
 // The procedures named, and every procedure that calls one of them. Takes
 // the procedures in deploy order.

@@ -78,11 +78,70 @@ testing:
 
   # Posts the build sends to the running command.
   steps:
-    # A missing session or principal context is refused with 403.
+    # A started session upgraded with a principal mints a delegated Bearer token: 200.
+    - pre:
+        # A started session.
+        - domain: session
+          service: core
+          root: some-delegate-session-root
+          action: start
+          payload: {}
+        # The session is given a principal.
+        - domain: session
+          service: core
+          root: some-delegate-session-root
+          action: upgrade
+          payload:
+            principal:
+              root: some-delegate-principal-root
+              service: core
+              network: local.network
+      payload:
+        agent: agent:planner
+        scopes:
+          - session.core:read
+      claims:
+        iss: https://f.dianet.work
+        aud:
+          - dianet.work
+        exp: 4102444800
+      context:
+        session:
+          root: some-delegate-session-root
+          service: core
+          network: dianet.work
+        principal:
+          root: some-delegate-principal-root
+          service: core
+          network: local.network
+      response:
+        accessToken:
+        expiresIn:
+        tokenType: Bearer
+        act:
+          sub: agent:planner
+        scopes:
+          - session.core:read
+      code: 200
+    # A principal that does not belong to the session is refused with 403.
     - payload:
         agent: agent:planner
         scopes:
           - session.core:read
+      claims:
+        iss: https://f.dianet.work
+        aud:
+          - dianet.work
+        exp: 4102444800
+      context:
+        session:
+          root: some-delegate-session-root
+          service: core
+          network: dianet.work
+        principal:
+          root: some-other-principal-root
+          service: core
+          network: local.network
       code: 403
 
 #don't change
